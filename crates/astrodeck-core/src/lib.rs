@@ -1,5 +1,7 @@
 //! Framework-independent AstroDeck data structures.
 
+pub mod detection;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
