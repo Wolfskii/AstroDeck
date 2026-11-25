@@ -1,0 +1,12 @@
+[package]
+name = "astrodeck-gpui"
+version = "0.2.7"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+gpui = "0.2.2"
+chrono = "0.4"
+astrodeck-core = { path = "../../crates/astrodeck-core" }
