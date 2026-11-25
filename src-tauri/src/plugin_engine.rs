@@ -105,4 +105,3 @@ pub fn load_plugins(app_handle: &tauri::AppHandle) {
             .len()
     );
 }
-
