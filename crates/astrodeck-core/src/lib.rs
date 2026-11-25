@@ -2,6 +2,7 @@
 
 pub mod detection;
 pub mod plugins;
+pub mod preferences;
 
 use serde::{Deserialize, Serialize};
 
