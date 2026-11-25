@@ -200,8 +200,9 @@ dependencies = [
 
 [[package]]
 name = "astrodeck"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
+ "astrodeck-core",
  "base64 0.22.1",
  "bytes",
  "dotenv",
@@ -236,6 +237,13 @@ dependencies = [
  "wasapi",
  "windows 0.58.0",
  "ytmusic",
+]
+
+[[package]]
+name = "astrodeck-core"
+version = "0.2.7"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

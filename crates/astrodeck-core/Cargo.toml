@@ -1,0 +1,11 @@
+[package]
+name = "astrodeck-core"
+version = "0.2.7"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
