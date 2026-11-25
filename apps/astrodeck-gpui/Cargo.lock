@@ -193,7 +193,10 @@ dependencies = [
 name = "astrodeck-core"
 version = "0.2.7"
 dependencies = [
+ "base64",
+ "log",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
