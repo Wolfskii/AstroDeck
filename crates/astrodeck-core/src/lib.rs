@@ -3,6 +3,7 @@
 pub mod detection;
 pub mod plugins;
 pub mod preferences;
+pub mod system_stats;
 
 use serde::{Deserialize, Serialize};
 
