@@ -3,6 +3,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod autostart;
 mod editor;
 mod icons;
 mod media;
@@ -79,6 +80,8 @@ struct Home {
     teams_error: String,
     settings_result: Option<Receiver<Result<AppPreferences, String>>>,
     settings_status: String,
+    autostart_enabled: Option<bool>,
+    autostart_result: Option<Receiver<Result<bool, String>>>,
 }
 
 struct WeatherJob {
@@ -198,16 +201,32 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.autostart_result.is_some() || self.settings_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = autostart::set_enabled(enabled).and_then(|_| autostart::is_enabled());
+            let _ = tx.send(result);
+        });
+        self.autostart_result = Some(rx);
+        self.settings_status = "Saving…".into();
+        cx.notify();
+    }
     fn show_settings(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Settings;
         self.pause_teams();
         self.pause_sampling();
         self.plugin_image_updates = None;
+        if self.autostart_result.is_none() {
+            self.autostart_enabled = autostart::is_enabled().ok();
+        }
         cx.notify();
     }
 
     fn save_setting(&mut self, change: settings::Change, cx: &mut Context<Self>) {
-        if self.settings_result.is_some() {
+        if self.settings_result.is_some() || self.autostart_result.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -486,6 +505,22 @@ impl Render for Home {
                 }
             }
             self.settings_result = None;
+        }
+        if let Some(result) = self
+            .autostart_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            match result {
+                Ok(enabled) => {
+                    self.autostart_enabled = Some(enabled);
+                    self.settings_status = "Saved".into();
+                }
+                Err(error) => {
+                    self.settings_status = format!("Could not save: {error}");
+                }
+            }
+            self.autostart_result = None;
         }
         if let Some(rx) = &self.plugin_image_updates {
             while let Ok((index, image)) = rx.try_recv() {
@@ -783,7 +818,7 @@ impl Render for Home {
                 !self.media_status.is_empty() && self.media_snapshot.is_some(),
                 |view| view.child(self.media_status.clone()),
             );
-        let ready = self.settings_result.is_none();
+        let ready = self.settings_result.is_none() && self.autostart_result.is_none();
         let temp_unit = self.preferences.temperature_unit.as_str();
         let mut settings_view = div()
             .id("settings-view")
@@ -806,6 +841,29 @@ impl Render for Home {
                 settings::Change::StartMinimized(!enabled),
                 ready,
             ));
+            let mut button = div()
+                .id("start-with-windows")
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(rgb(if ready && self.autostart_enabled.is_some() {
+                    0x303a4a
+                } else {
+                    0x222936
+                }))
+                .child(format!(
+                    "Start GPUI with Windows: {}",
+                    self.autostart_enabled
+                        .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
+                ));
+            if ready {
+                if let Some(enabled) = self.autostart_enabled {
+                    button = button.cursor_pointer().on_click(
+                        cx.listener(move |this, _, _, cx| this.set_autostart(!enabled, cx)),
+                    );
+                }
+            }
+            settings_view = settings_view.child(button);
         }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Home"))
@@ -1276,6 +1334,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     teams_error: String::new(),
                     settings_result: None,
                     settings_status: String::new(),
+                    autostart_enabled: autostart::is_enabled().ok(),
+                    autostart_result: None,
                 };
                 home.resume_weather();
                 home.resume_media();
@@ -1308,7 +1368,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
 fn main() {
     #[cfg(windows)]
     let Some(_instance) = tray::single_instance(&IDENTITY) else {
-        if !tray::forward_action(&IDENTITY, "show") {
+        if !std::env::args().any(|arg| arg == "--autostart")
+            && !tray::forward_action(&IDENTITY, "show")
+        {
             eprintln!("Could not contact the running AstroDeck GPUI experiment");
         }
         return;
@@ -1432,6 +1494,8 @@ mod tests {
             teams_error: String::new(),
             settings_result: None,
             settings_status: String::new(),
+            autostart_enabled: None,
+            autostart_result: None,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

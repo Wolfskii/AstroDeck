@@ -3,10 +3,10 @@
 This is an early standalone GPUI window, not a replacement for AstroDeck. It
 currently shows a clock, a basic weather forecast, system media controls on
 Windows, a VS Code / Cursor shortcut page, and a system statistics view. Its
-partial Settings page changes tray startup, temperature units, clock color
-presets, and visibility of the available apps. It reads
-the existing clock foreground and custom background colors without writing
-preferences. On Windows it can start in the tray, reopen on left-click, and
+partial Settings page changes tray startup, Windows sign-in startup,
+temperature units, clock color presets, and visibility of the available apps.
+It reads the existing clock foreground and custom background colors. On Windows
+it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and
 launch actions and display raster or SVG button images. Built-in integration actions, automatic scene
@@ -21,8 +21,10 @@ match for the Tauri app. Keep using the existing app for normal operation.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
 not coordinate simultaneous preference writes. Avoid editing settings in both
-at the same time. Most settings, including location editing and autostart, are
-not yet available in GPUI.
+at the same time. Most settings, including location editing, are not yet
+available in GPUI. The GPUI Windows startup entry is separate from Tauri's;
+enabling or disabling it does not change the Tauri entry. Debug builds cannot
+be added to startup.
 
 The editor page sends Windows default VS Code shortcuts to a verified VS Code
 or Cursor window. Custom keybindings or keyboard layouts can change their effect;
