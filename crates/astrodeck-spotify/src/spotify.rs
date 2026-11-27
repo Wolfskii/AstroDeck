@@ -2161,6 +2161,12 @@ pub fn start_auth_flow(spotify: &SpotifyState) -> Result<String, String> {
 }
 
 pub fn complete_auth_via_callback(spotify: &SpotifyState) -> Result<(), String> {
+    let listener = bind_auth_callback(spotify)?;
+    complete_auth_with_listener(spotify, listener)
+}
+
+/// Reserve the callback port before opening the browser.
+pub fn bind_auth_callback(spotify: &SpotifyState) -> Result<TcpListener, String> {
     let config = spotify.config.lock().map_err(|e| e.to_string())?.clone();
     let redirect_uri = Url::parse(&config.redirect_uri).map_err(|e| e.to_string())?;
     let host = redirect_uri
@@ -2169,17 +2175,40 @@ pub fn complete_auth_via_callback(spotify: &SpotifyState) -> Result<(), String> 
     let port = redirect_uri
         .port_or_known_default()
         .ok_or_else(|| "SPOTIFY_REDIRECT_URI must include a port".to_string())?;
-    let expected_path = redirect_uri.path().to_string();
-
     let listener = TcpListener::bind((host, port)).map_err(|e| e.to_string())?;
     listener
-        .set_nonblocking(false)
+        .set_nonblocking(true)
         .map_err(|e| e.to_string())?;
     listener
         .set_ttl(64)
         .map_err(|e| e.to_string())?;
 
-    let (mut stream, _) = listener.accept().map_err(|e| e.to_string())?;
+    Ok(listener)
+}
+
+pub fn complete_auth_with_listener(
+    spotify: &SpotifyState,
+    listener: TcpListener,
+) -> Result<(), String> {
+    let config = spotify.config.lock().map_err(|e| e.to_string())?.clone();
+    let expected_path = Url::parse(&config.redirect_uri)
+        .map_err(|e| e.to_string())?
+        .path()
+        .to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let (mut stream, _) = loop {
+        match listener.accept() {
+            Ok(connection) => break connection,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    return Err("Spotify sign-in timed out. Please try again.".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .map_err(|e| e.to_string())?;
@@ -4714,6 +4743,19 @@ fn current_scopes(spotify: &SpotifyState) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_auth_listener_rejects_unexpected_callback_path() {
+        let spotify = Arc::new(SpotifyState::default());
+        spotify.config.lock().unwrap().redirect_uri = "http://127.0.0.1:0/callback".into();
+        let listener = bind_auth_callback(&spotify).unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker_state = spotify.clone();
+        let worker = std::thread::spawn(move || complete_auth_with_listener(&worker_state, listener));
+        let mut client = std::net::TcpStream::connect(address).unwrap();
+        client.write_all(b"GET /unexpected HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        assert!(worker.join().unwrap().unwrap_err().contains("path"));
+    }
 
     #[test]
     fn status_can_be_published_without_a_tauri_handle() {

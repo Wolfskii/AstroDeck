@@ -132,6 +132,7 @@ pub fn apply_scene_change(
 }
 
 pub fn launch_spotify_auth(app: &tauri::AppHandle, state: &AppState) -> Result<String, String> {
+    let listener = spotify::bind_auth_callback(&state.spotify)?;
     let auth_url = spotify::start_auth_flow(&state.spotify)?;
     app.opener()
         .open_url(&auth_url, None::<&str>)
@@ -141,7 +142,7 @@ pub fn launch_spotify_auth(app: &tauri::AppHandle, state: &AppState) -> Result<S
     std::thread::spawn(move || {
         let app_state = app_handle.state::<AppState>();
         let spotify_state = &app_state.spotify;
-        match spotify::complete_auth_via_callback(spotify_state) {
+        match spotify::complete_auth_with_listener(spotify_state, listener) {
             Ok(()) => {
                 let payload = serde_json::json!({
                     "type": "spotifyStatus",
