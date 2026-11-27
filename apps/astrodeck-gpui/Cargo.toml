@@ -13,6 +13,8 @@ winresource = "0.1"
 gpui = "0.2.2"
 chrono = "0.4"
 futures-lite = "2"
+dirs = "6"
+tempfile = "3"
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
 base64 = "0.22"
 resvg = "0.45"

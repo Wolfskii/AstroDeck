@@ -1,6 +1,5 @@
 //! Experimental GPUI shell. It does not yet replace the Tauri app.
 
-#[cfg(windows)]
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
@@ -8,6 +7,7 @@ mod editor;
 mod icons;
 mod media;
 mod plugins;
+mod settings;
 mod teams;
 #[cfg(windows)]
 mod tray;
@@ -54,6 +54,7 @@ enum Page {
     Media,
     Editor,
     Teams,
+    Settings,
     Plugin(usize),
 }
 
@@ -76,6 +77,8 @@ struct Home {
     teams_job: Option<teams::TeamsJob>,
     teams_status: astrodeck_core::teams::TeamsStatus,
     teams_error: String,
+    settings_result: Option<Receiver<Result<AppPreferences, String>>>,
+    settings_status: String,
 }
 
 struct WeatherJob {
@@ -161,12 +164,31 @@ fn media_controls(cx: &mut Context<Home>, prefix: &'static str, playing: bool) -
         }))
 }
 
+fn setting_button(
+    cx: &mut Context<Home>,
+    id: &'static str,
+    label: String,
+    change: settings::Change,
+    ready: bool,
+) -> impl IntoElement {
+    let button = div()
+        .id(id)
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(8.))
+        .bg(rgb(if ready { 0x303a4a } else { 0x222936 }))
+        .child(label);
+    if ready {
+        button
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.save_setting(change.clone(), cx)))
+    } else {
+        button
+    }
+}
+
 fn existing_preferences() -> AppPreferences {
-    #[cfg(windows)]
-    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        let path = std::path::PathBuf::from(local_app_data)
-            .join("com.astrodeck.app")
-            .join("preferences.json");
+    if let Some(path) = settings::path() {
         return load_preferences(&path).unwrap_or_else(|error| {
             eprintln!("Unable to load AstroDeck preferences: {error}");
             AppPreferences::default()
@@ -176,6 +198,29 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Settings;
+        self.pause_teams();
+        self.pause_sampling();
+        self.plugin_image_updates = None;
+        cx.notify();
+    }
+
+    fn save_setting(&mut self, change: settings::Change, cx: &mut Context<Self>) {
+        if self.settings_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = settings::path()
+                .ok_or_else(|| "Could not locate preferences".to_string())
+                .and_then(|path| settings::apply(&path, change));
+            let _ = tx.send(result);
+        });
+        self.settings_result = Some(rx);
+        self.settings_status = "Saving…".into();
+        cx.notify();
+    }
     fn resume_teams(&mut self) {
         if self.page != Page::Teams || self.teams_job.is_some() {
             return;
@@ -416,6 +461,31 @@ impl Render for Home {
             while let Ok(status) = job.updates.try_recv() {
                 self.teams_status = status;
             }
+        }
+        if let Some(result) = self
+            .settings_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            match result {
+                Ok(preferences) => {
+                    let weather_changed = preferences.temperature_unit
+                        != self.preferences.temperature_unit
+                        || preferences.clock_location != self.preferences.clock_location;
+                    self.preferences = preferences;
+                    if weather_changed {
+                        self.pause_weather();
+                        self.weather = None;
+                        self.weather_status = "Loading weather…".into();
+                        self.resume_weather();
+                    }
+                    self.settings_status = "Saved".into();
+                }
+                Err(error) => {
+                    self.settings_status = format!("Could not save: {error}");
+                }
+            }
+            self.settings_result = None;
         }
         if let Some(rx) = &self.plugin_image_updates {
             while let Ok((index, image)) = rx.try_recv() {
@@ -713,6 +783,104 @@ impl Render for Home {
                 !self.media_status.is_empty() && self.media_snapshot.is_some(),
                 |view| view.child(self.media_status.clone()),
             );
+        let ready = self.settings_result.is_none();
+        let temp_unit = self.preferences.temperature_unit.as_str();
+        let mut settings_view = div()
+            .id("settings-view")
+            .w_full()
+            .h_full()
+            .p(px(28.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .text_color(rgb(0xf5f5f7))
+            .child(div().text_size(px(28.)).child("Settings"))
+            .child(div().text_size(px(18.)).child("General"));
+        if cfg!(windows) {
+            let enabled = self.preferences.start_minimized;
+            settings_view = settings_view.child(setting_button(
+                cx,
+                "start-minimized",
+                format!("Start in tray: {}", if enabled { "On" } else { "Off" }),
+                settings::Change::StartMinimized(!enabled),
+                ready,
+            ));
+        }
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Home"))
+            .child(setting_button(
+                cx,
+                "temperature-unit",
+                format!(
+                    "Temperature: {}",
+                    if temp_unit == "fahrenheit" {
+                        "°F"
+                    } else {
+                        "°C"
+                    }
+                ),
+                settings::Change::TemperatureUnit(if temp_unit == "fahrenheit" {
+                    "celsius"
+                } else {
+                    "fahrenheit"
+                }),
+                ready,
+            ))
+            .child(div().child("Clock color"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(setting_button(
+                        cx,
+                        "color-gold",
+                        "Gold".into(),
+                        settings::Change::ClockColor("#f3d37a"),
+                        ready,
+                    ))
+                    .child(setting_button(
+                        cx,
+                        "color-white",
+                        "White".into(),
+                        settings::Change::ClockColor("#ffffff"),
+                        ready,
+                    ))
+                    .child(setting_button(
+                        cx,
+                        "color-blue",
+                        "Blue".into(),
+                        settings::Change::ClockColor("#8ec5ff"),
+                        ready,
+                    )),
+            )
+            .child(div().text_size(px(18.)).child("Apps"));
+        for (id, label) in [
+            ("media", "System media"),
+            ("performance", "Performance"),
+            ("teams", "Teams"),
+            ("vscode", "VS Code"),
+            ("weather", "Weather"),
+        ] {
+            let enabled = !self
+                .preferences
+                .disabled_apps
+                .iter()
+                .any(|disabled| disabled == id);
+            settings_view = settings_view.child(setting_button(
+                cx,
+                id,
+                format!("{label}: {}", if enabled { "On" } else { "Off" }),
+                settings::Change::AppEnabled {
+                    id,
+                    enabled: !enabled,
+                },
+                ready,
+            ));
+        }
+        if !self.settings_status.is_empty() {
+            settings_view = settings_view.child(self.settings_status.clone());
+        }
         let mut teams_view = div()
             .id("teams-view")
             .w_full()
@@ -1005,6 +1173,13 @@ impl Render for Home {
                                     }))
                                     .child(plugin.name.clone())
                             }),
+                    )
+                    .child(
+                        div()
+                            .id("settings")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.show_settings(cx)))
+                            .child("Settings"),
                     ),
             )
             .child(
@@ -1019,6 +1194,9 @@ impl Render for Home {
                     .when(self.page == Page::Media, |view| view.child(media_panel))
                     .when(self.page == Page::Editor, |view| view.child(editor_view))
                     .when(self.page == Page::Teams, |view| view.child(teams_view))
+                    .when(self.page == Page::Settings, |view| {
+                        view.child(settings_view)
+                    })
                     .when(plugin_index.is_some(), |view| view.child(plugin_view))
                     .when(self.page == Page::Home, |view| {
                         view.child(
@@ -1096,6 +1274,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     teams_job: None,
                     teams_status: astrodeck_core::teams::TeamsStatus::default(),
                     teams_error: String::new(),
+                    settings_result: None,
+                    settings_status: String::new(),
                 };
                 home.resume_weather();
                 home.resume_media();
@@ -1250,6 +1430,8 @@ mod tests {
             teams_job: None,
             teams_status: astrodeck_core::teams::TeamsStatus::default(),
             teams_error: String::new(),
+            settings_result: None,
+            settings_status: String::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

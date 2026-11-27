@@ -1,0 +1,116 @@
+//! Small, explicit changes to the shared preference file.
+use astrodeck_core::preferences::AppPreferences;
+use serde_json::{Map, Value};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone)]
+pub enum Change {
+    StartMinimized(bool),
+    TemperatureUnit(&'static str),
+    ClockColor(&'static str),
+    AppEnabled { id: &'static str, enabled: bool },
+}
+
+pub fn path() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|base| base.join("com.astrodeck.app").join("preferences.json"))
+}
+
+pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
+    let mut object = match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .map_err(|_| "Preferences are not valid JSON".to_string())?
+            .as_object()
+            .cloned()
+            .ok_or("Preferences must be a JSON object")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        Err(error) => return Err(format!("Could not read preferences: {error}")),
+    };
+    // Do not overwrite a file that the app itself cannot parse.
+    serde_json::from_value::<AppPreferences>(Value::Object(object.clone()))
+        .map_err(|_| "Preferences have an unsupported format")?;
+    match change {
+        Change::StartMinimized(value) => {
+            object.insert("start_minimized".into(), value.into());
+        }
+        Change::TemperatureUnit(value) if matches!(value, "celsius" | "fahrenheit") => {
+            object.insert("temperature_unit".into(), value.into());
+        }
+        Change::ClockColor(value) if matches!(value, "#f3d37a" | "#ffffff" | "#8ec5ff") => {
+            object.insert("clock_digit_color".into(), value.into());
+        }
+        Change::AppEnabled { id, enabled }
+            if matches!(id, "media" | "performance" | "teams" | "vscode" | "weather") =>
+        {
+            let mut disabled = object
+                .get("disabled_apps")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            disabled.retain(|item| item.as_str() != Some(id));
+            if !enabled {
+                disabled.push(id.into());
+            }
+            object.insert("disabled_apps".into(), disabled.into());
+        }
+        _ => return Err("Unsupported preference value".into()),
+    }
+    let value = Value::Object(object);
+    let prefs = serde_json::from_value::<AppPreferences>(value.clone())
+        .map_err(|_| "Preferences have an unsupported format")?;
+    let parent = path.parent().ok_or("Invalid preferences path")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    if let Ok(metadata) = std::fs::metadata(path) {
+        file.as_file()
+            .set_permissions(metadata.permissions())
+            .map_err(|e| e.to_string())?;
+    }
+    serde_json::to_writer_pretty(&mut file, &value).map_err(|e| e.to_string())?;
+    file.write_all(b"\n")
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    file.persist(path)
+        .map_err(|e| format!("Could not save preferences: {}", e.error))?;
+    Ok(prefs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserves_unrelated_fields_and_unknown_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        std::fs::write(
+            &path,
+            r#"{"copilot_token":"private","future":{"value":1},"disabled_apps":["spotify"]}"#,
+        )
+        .unwrap();
+        let prefs = apply(
+            &path,
+            Change::AppEnabled {
+                id: "weather",
+                enabled: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(prefs.disabled_apps, ["spotify", "weather"]);
+        let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(value["copilot_token"], "private");
+        assert_eq!(value["future"]["value"], 1);
+    }
+    #[test]
+    fn refuses_corrupt_or_unsupported_inputs_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        std::fs::write(&path, b"{broken").unwrap();
+        assert!(apply(&path, Change::StartMinimized(false)).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
+        std::fs::write(&path, b"{}").unwrap();
+        assert!(apply(&path, Change::TemperatureUnit("kelvin")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    }
+}

@@ -2,7 +2,9 @@
 
 This is an early standalone GPUI window, not a replacement for AstroDeck. It
 currently shows a clock, a basic weather forecast, system media controls on
-Windows, a VS Code / Cursor shortcut page, and a system statistics view. On Windows it reads
+Windows, a VS Code / Cursor shortcut page, and a system statistics view. Its
+partial Settings page changes tray startup, temperature units, clock color
+presets, and visibility of the available apps. It reads
 the existing clock foreground and custom background colors without writing
 preferences. On Windows it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
@@ -16,6 +18,11 @@ are not yet connected. Weather uses the existing GeoJS and Open-Meteo
 providers, but the browser geolocation fallback, weather icons, and animated
 backgrounds are not yet ported. Its appearance is not yet a
 match for the Tauri app. Keep using the existing app for normal operation.
+
+Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
+not coordinate simultaneous preference writes. Avoid editing settings in both
+at the same time. Most settings, including location editing and autostart, are
+not yet available in GPUI.
 
 The editor page sends Windows default VS Code shortcuts to a verified VS Code
 or Cursor window. Custom keybindings or keyboard layouts can change their effect;
