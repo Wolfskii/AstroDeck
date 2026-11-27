@@ -209,6 +209,7 @@ dependencies = [
  "chrono",
  "futures-lite 2.6.1",
  "gpui",
+ "image",
  "raw-window-handle",
  "reqwest",
  "serde_json",

@@ -480,6 +480,14 @@ impl Render for Home {
                     progress.saturating_add(10_000)
                 };
                 let view = view
+                    .when_some(media.artwork.clone(), |view, artwork| {
+                        view.child(
+                            gpui::img(artwork)
+                                .size(px(180.))
+                                .rounded(px(12.))
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                    })
                     .child(div().text_size(px(28.)).child(media.title.clone()))
                     .child(div().text_size(px(20.)).child(media.artist.clone()))
                     .child(media_controls(cx, "media", media.playing))

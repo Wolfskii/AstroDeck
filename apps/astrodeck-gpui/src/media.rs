@@ -10,6 +10,7 @@ pub struct Snapshot {
     pub progress_ms: Option<i64>,
     pub duration_ms: Option<i64>,
     pub volume: Option<u8>,
+    pub artwork: Option<std::sync::Arc<gpui::RenderImage>>,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +88,59 @@ fn extrapolate_position(
 #[cfg(windows)]
 thread_local! {
     static MANAGER: std::cell::RefCell<Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager>> = const { std::cell::RefCell::new(None) };
+    static ARTWORK: std::cell::RefCell<Option<ArtworkCache>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(windows)]
+struct ArtworkCache {
+    key: (String, String, String, String),
+    image: Option<std::sync::Arc<gpui::RenderImage>>,
+    checked_at: std::time::Instant,
+}
+
+fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    if bytes.is_empty() || bytes.len() > 4_000_000 {
+        return None;
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let mut image = reader.decode().ok()?.into_rgba8();
+    for pixel in image.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
+        image::Frame::new(image),
+    ])))
+}
+
+#[cfg(windows)]
+fn read_artwork(
+    props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    use windows::core::Interface;
+    use windows::Storage::Streams::{DataReader, IInputStream};
+    let stream =
+        futures_lite::future::block_on(async { props.Thumbnail()?.OpenReadAsync()?.await }).ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 4_000_000 {
+        return None;
+    }
+    let input = stream.cast::<IInputStream>().ok()?;
+    let reader = DataReader::CreateDataReader(&input).ok()?;
+    let loaded =
+        futures_lite::future::block_on(async { reader.LoadAsync(size as u32)?.await }).ok()?;
+    if loaded == 0 || u64::from(loaded) > size {
+        return None;
+    }
+    let mut bytes = vec![0u8; loaded as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    decode_artwork(&bytes)
 }
 
 #[cfg(windows)]
@@ -149,6 +203,31 @@ fn read() -> Result<Option<Snapshot>, String> {
         .Artist()
         .map(|s| s.to_string())
         .unwrap_or_default();
+    let album = properties
+        .AlbumTitle()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let source = session
+        .SourceAppUserModelId()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let key = (source, title.clone(), artist.clone(), album);
+    let artwork = ARTWORK.with(|cache| {
+        let cached = cache.borrow();
+        if let Some(entry) = cached.as_ref() {
+            if entry.key == key && entry.checked_at.elapsed() < Duration::from_secs(60) {
+                return entry.image.clone();
+            }
+        }
+        drop(cached);
+        let image = read_artwork(&properties);
+        *cache.borrow_mut() = Some(ArtworkCache {
+            key,
+            image: image.clone(),
+            checked_at: std::time::Instant::now(),
+        });
+        image
+    });
     let playing = session
         .GetPlaybackInfo()
         .ok()
@@ -199,6 +278,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         progress_ms,
         duration_ms,
         volume: output_volume().ok(),
+        artwork,
     }))
 }
 
@@ -283,6 +363,19 @@ mod tests {
         assert_eq!(extrapolate_position(1000, Some(5000), true, 9000), 5000);
         assert_eq!(extrapolate_position(1000, None, false, 3000), 1000);
         assert_eq!(extrapolate_position(1000, None, true, -1), 1000);
+    }
+
+    #[test]
+    fn artwork_decoder_converts_pixels_and_rejects_invalid_data() {
+        let image = image::RgbaImage::from_pixel(1, 1, image::Rgba([10, 20, 30, 255]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let image = decode_artwork(bytes.get_ref()).unwrap();
+        assert_eq!(image.as_bytes(0).unwrap(), &[30, 20, 10, 255]);
+        assert!(decode_artwork(b"not an image").is_none());
+        assert!(decode_artwork(&vec![0; 4_000_001]).is_none());
     }
 
     #[cfg(windows)]

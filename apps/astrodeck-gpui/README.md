@@ -9,8 +9,8 @@ hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and
 launch actions. Built-in integration actions, plugin images, automatic scene
 switching, and live plugin reload are not yet supported. System media currently
-supports title, artist, previous/play/next, timed seeking, and system volume on
-Windows. Artwork, sliders, and non-Windows media support are still missing.
+supports title, artist, artwork, previous/play/next, timed seeking, and system
+volume on Windows. Sliders and non-Windows media support are still missing.
 Spotify and YouTube integrations
 are not yet connected. Weather uses the existing GeoJS and Open-Meteo
 providers, but the browser geolocation fallback, weather icons, and animated
