@@ -4,6 +4,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod plugins;
 #[cfg(windows)]
 mod tray;
 mod weather;
@@ -46,6 +47,7 @@ enum Page {
     Home,
     Performance,
     Weather,
+    Plugin(usize),
 }
 
 struct Home {
@@ -56,6 +58,9 @@ struct Home {
     weather_job: Option<WeatherJob>,
     weather: Option<weather::Weather>,
     weather_status: String,
+    plugins: Vec<astrodeck_core::PluginConfig>,
+    action_result: Option<Receiver<Result<(), String>>>,
+    action_status: String,
 }
 
 struct WeatherJob {
@@ -174,6 +179,23 @@ impl Home {
         self.pause_sampling();
         cx.notify();
     }
+
+    fn show_plugin(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.page = Page::Plugin(index);
+        self.action_status.clear();
+        self.pause_sampling();
+        cx.notify();
+    }
+
+    fn run_plugin_action(&mut self, action: astrodeck_core::ActionSpec, cx: &mut Context<Self>) {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(plugins::execute(&action));
+        });
+        self.action_result = Some(rx);
+        self.action_status = "Opening…".into();
+        cx.notify();
+    }
 }
 
 impl Render for Home {
@@ -196,6 +218,17 @@ impl Render for Home {
                     }
                 }
             }
+        }
+        if let Some(result) = self
+            .action_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.action_status = match result {
+                Ok(()) => String::new(),
+                Err(error) => format!("Action failed: {error}"),
+            };
+            self.action_result = None;
         }
         let now = Local::now();
         let background = if self.preferences.clock_bg_color_custom {
@@ -343,21 +376,77 @@ impl Render for Home {
             .when(self.weather.is_none(), |view| {
                 view.child(self.weather_status.clone())
             });
+        let plugin_index = if let Page::Plugin(index) = self.page {
+            Some(index)
+        } else {
+            None
+        };
+        let mut plugin_view = div()
+            .id("plugin-view")
+            .h_full()
+            .w_full()
+            .p(px(24.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .text_color(rgb(0xf5f5f7));
+        if let Some(plugin) = plugin_index.and_then(|index| self.plugins.get(index)) {
+            plugin_view = plugin_view.child(div().text_size(px(28.)).child(plugin.name.clone()));
+            let columns = (plugin.layout.grid.1 as usize).clamp(1, 8);
+            for (row_index, buttons) in plugin.layout.buttons.chunks(columns).enumerate() {
+                let mut row = div().flex().gap(px(12.));
+                for (column_index, button) in buttons.iter().enumerate() {
+                    let caption = match &button.emoji {
+                        Some(emoji) => format!("{emoji}  {}", button.label),
+                        None => button.label.clone(),
+                    };
+                    let mut tile = div()
+                        .id(gpui::SharedString::from(format!(
+                            "plugin-button-{row_index}-{column_index}"
+                        )))
+                        .flex_1()
+                        .p(px(18.))
+                        .rounded(px(12.))
+                        .bg(rgb(0x252b35))
+                        .child(caption);
+                    if let Some(action) = button.action_spec.clone() {
+                        tile =
+                            tile.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_plugin_action(action.clone(), cx)
+                                }));
+                    } else {
+                        tile = tile.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(0x9ba3af))
+                                .child("Action not yet supported"),
+                        );
+                    }
+                    row = row.child(tile);
+                }
+                plugin_view = plugin_view.child(row);
+            }
+            if !self.action_status.is_empty() {
+                plugin_view = plugin_view.child(self.action_status.clone());
+            }
+        }
         div()
             .size_full()
             .flex()
-            .bg(rgb(
-                if self.page == Page::Performance || self.page == Page::Weather {
-                    0x101116
-                } else {
-                    background
-                },
-            ))
+            .bg(rgb(if self.page != Page::Home {
+                0x101116
+            } else {
+                background
+            }))
             .font_family("Segoe UI")
             .child(
                 div()
+                    .id("navigation")
                     .w(px(80.))
                     .h_full()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(16.))
@@ -396,7 +485,24 @@ impl Render for Home {
                                 .on_click(cx.listener(|this, _, _, cx| this.show_weather(cx)))
                                 .child("Weather"),
                         )
-                    }),
+                    })
+                    .children(
+                        self.plugins
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, plugin)| {
+                                !self.preferences.disabled_apps.contains(&plugin.id)
+                            })
+                            .map(|(index, plugin)| {
+                                div()
+                                    .id(gpui::SharedString::from(format!("plugin-{index}")))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.show_plugin(index, cx)
+                                    }))
+                                    .child(plugin.name.clone())
+                            }),
+                    ),
             )
             .child(
                 div()
@@ -407,6 +513,7 @@ impl Render for Home {
                     .justify_center()
                     .when(self.page == Page::Performance, |view| view.child(panel))
                     .when(self.page == Page::Weather, |view| view.child(forecast))
+                    .when(plugin_index.is_some(), |view| view.child(plugin_view))
                     .when(self.page == Page::Home, |view| {
                         view.child(
                             div()
@@ -472,6 +579,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     weather_job: None,
                     weather: None,
                     weather_status: "Finding location…".into(),
+                    plugins: plugins::load_external(),
+                    action_result: None,
+                    action_status: String::new(),
                 };
                 home.resume_weather();
                 home
@@ -608,6 +718,9 @@ mod tests {
             weather_job: None,
             weather: None,
             weather_status: String::new(),
+            plugins: Vec::new(),
+            action_result: None,
+            action_status: String::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
