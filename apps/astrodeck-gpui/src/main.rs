@@ -4,6 +4,34 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+#[cfg(windows)]
+mod tray;
+
+#[cfg(windows)]
+struct Identity {
+    name: &'static str,
+    key: &'static str,
+}
+#[cfg(windows)]
+impl Identity {
+    fn mutex_name(&self) -> String {
+        format!("Local\\{}-single-instance", self.key)
+    }
+    fn window_class(&self) -> String {
+        format!("{}TrayWindow", self.key)
+    }
+    fn data_tag(&self) -> usize {
+        self.key.bytes().fold(0x5649_414cusize, |h, b| {
+            h.wrapping_mul(31).wrapping_add(usize::from(b))
+        })
+    }
+}
+#[cfg(windows)]
+const IDENTITY: Identity = Identity {
+    name: "AstroDeck GPUI experiment",
+    key: "AstroDeckGpui",
+};
+
 use chrono::Local;
 use gpui::{
     div, point, prelude::*, px, rgb, size, App, AppContext, Application, Bounds, Context, Window,
@@ -187,39 +215,136 @@ impl Render for Home {
     }
 }
 
-fn main() {
-    Application::new().run(|cx: &mut App| {
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(120.), px(80.)),
-                    size(px(800.), px(600.)),
-                ))),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("AstroDeck GPUI experiment".into()),
-                    ..Default::default()
-                }),
+#[cfg(windows)]
+fn set_window_visible(window: &Window, visible: bool) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return false;
+    };
+    let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
+    unsafe {
+        let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+    }
+    true
+}
+
+fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(120.), px(80.)),
+                size(px(800.), px(600.)),
+            ))),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("AstroDeck GPUI experiment".into()),
                 ..Default::default()
-            },
-            |_, cx| {
-                cx.new(|cx| {
-                    cx.spawn(async move |this, cx| loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
-                            break;
+            }),
+            ..Default::default()
+        },
+        move |window, cx| {
+            #[cfg(windows)]
+            if tray_available {
+                window.on_window_should_close(cx, |window, _| !set_window_visible(window, false));
+            }
+            #[cfg(not(windows))]
+            let _ = (window, tray_available);
+            cx.new(|cx| {
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                })
+                .detach();
+                Home {
+                    preferences: existing_preferences(),
+                    performance: None,
+                    snapshot: None,
+                }
+            })
+        },
+    )
+    .expect("open GPUI window")
+}
+
+fn main() {
+    #[cfg(windows)]
+    let Some(_instance) = tray::single_instance(&IDENTITY) else {
+        if !tray::forward_action(&IDENTITY, "show") {
+            eprintln!("Could not contact the running AstroDeck GPUI experiment");
+        }
+        return;
+    };
+
+    Application::new().run(|cx: &mut App| {
+        #[cfg(windows)]
+        {
+            use std::{cell::RefCell, rc::Rc};
+            let (tx, rx) = mpsc::channel();
+            match tray::start(&IDENTITY, &["Open AstroDeck", "Quit"], tx) {
+                Ok(tray) => {
+                    let window = Rc::new(RefCell::new(None::<gpui::WindowHandle<Home>>));
+                    if !existing_preferences().start_minimized {
+                        *window.borrow_mut() = Some(open_window(cx, true));
+                        cx.activate(true);
+                    }
+                    cx.spawn(async move |cx| {
+                        let _tray = tray;
+                        loop {
+                            while let Ok(event) = rx.try_recv() {
+                                match event {
+                                    event
+                                        if event == tray::Event::Menu(0)
+                                            || event == tray::Event::Action("show".into()) =>
+                                    {
+                                        let window = window.clone();
+                                        let _ = cx.update(|cx| {
+                                            let active =
+                                                window.borrow().as_ref().is_some_and(|handle| {
+                                                    handle
+                                                        .update(cx, |_, window, _| {
+                                                            set_window_visible(window, true);
+                                                            window.activate_window()
+                                                        })
+                                                        .is_ok()
+                                                });
+                                            if !active {
+                                                *window.borrow_mut() = Some(open_window(cx, true));
+                                            }
+                                            cx.activate(true);
+                                        });
+                                    }
+                                    tray::Event::Menu(1) => {
+                                        let _ = cx.update(|cx| cx.quit());
+                                        return;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            cx.background_executor()
+                                .timer(Duration::from_millis(100))
+                                .await;
                         }
                     })
                     .detach();
-                    Home {
-                        preferences: existing_preferences(),
-                        performance: None,
-                        snapshot: None,
-                    }
-                })
-            },
-        )
-        .expect("open GPUI window");
-        cx.activate(true);
+                }
+                Err(error) => {
+                    eprintln!("Could not start tray: {error}");
+                    open_window(cx, false);
+                    cx.activate(true);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            open_window(cx, false);
+            cx.activate(true);
+        }
     });
 }
 
