@@ -360,6 +360,32 @@ pub fn add_track_to_playlist(
     Ok(library)
 }
 
+/// Add a search result and its metadata together so playlist entries remain playable.
+pub fn add_track_with_metadata(
+    state: &YouTubeMusicState,
+    playlist_id: String,
+    track: YouTubeSearchTrack,
+) -> Result<YouTubeLocalLibrary, String> {
+    let mut library = get_library(state)?;
+    let playlist = library
+        .playlists
+        .iter_mut()
+        .find(|p| p.id == playlist_id)
+        .ok_or_else(|| "Local YouTube playlist was not found.".to_string())?;
+    if !playlist.track_ids.iter().any(|id| id == &track.video_id) {
+        playlist.track_ids.push(track.video_id.clone());
+    }
+    if !library
+        .saved_tracks
+        .iter()
+        .any(|saved| saved.video_id == track.video_id)
+    {
+        library.saved_tracks.insert(0, track);
+    }
+    save_library(state, &library)?;
+    Ok(library)
+}
+
 pub fn remove_track_from_playlist(
     state: &YouTubeMusicState,
     playlist_id: String,
@@ -661,51 +687,68 @@ pub fn toggle_shuffle(state: &YouTubeMusicState) -> Result<bool, String> {
 }
 
 pub fn navigate(state: &YouTubeMusicState, direction: i32) -> Result<(), String> {
-    let current_id = state
-        .playback
-        .lock()
-        .map_err(|error| error.to_string())?
-        .track
-        .as_ref()
-        .map(|track| track.video_id.clone())
-        .ok_or_else(|| "YouTube Music has no selected track.".to_string())?;
+    let (current_id, playlist_id, shuffle) = {
+        let playback = state.playback.lock().map_err(|error| error.to_string())?;
+        let current_id = playback
+            .track
+            .as_ref()
+            .map(|track| track.video_id.clone())
+            .ok_or_else(|| "YouTube Music has no selected track.".to_string())?;
+        (
+            current_id,
+            playback.current_playlist_id.clone(),
+            playback.shuffle,
+        )
+    };
     let library = get_library(state)?;
-    let index = library
-        .saved_tracks
+    let queue = playback_queue(&library, playlist_id.as_deref(), &current_id);
+    let index = queue
         .iter()
         .position(|track| track.video_id == current_id)
         .ok_or_else(|| "Save more songs to use previous and next.".to_string())?;
-    if library.saved_tracks.is_empty() {
+    if queue.is_empty() {
         return Err("Save more songs to use previous and next.".to_string());
     }
-    let shuffle = state
-        .playback
-        .lock()
-        .map(|playback| playback.shuffle)
-        .unwrap_or(false);
-    let next = if shuffle && library.saved_tracks.len() > 1 {
+    let next = if shuffle && queue.len() > 1 {
         let mut rng = rand::thread_rng();
-        let mut selected = rng.gen_range(0..library.saved_tracks.len());
+        let mut selected = rng.gen_range(0..queue.len());
         while selected == index {
-            selected = rng.gen_range(0..library.saved_tracks.len());
+            selected = rng.gen_range(0..queue.len());
         }
         selected
     } else if direction > 0 {
-        (index + 1) % library.saved_tracks.len()
+        (index + 1) % queue.len()
     } else if index == 0 {
-        library.saved_tracks.len() - 1
+        queue.len() - 1
     } else {
         index - 1
     };
-    play(
-        state,
-        library.saved_tracks[next].clone(),
-        state
-            .playback
-            .lock()
-            .ok()
-            .and_then(|playback| playback.current_playlist_id.clone()),
-    )
+    play(state, queue[next].clone(), playlist_id)
+}
+
+fn playback_queue<'a>(
+    library: &'a YouTubeLocalLibrary,
+    playlist_id: Option<&str>,
+    current_id: &str,
+) -> Vec<&'a YouTubeSearchTrack> {
+    if let Some(playlist) =
+        playlist_id.and_then(|id| library.playlists.iter().find(|playlist| playlist.id == id))
+    {
+        let tracks: Vec<_> = playlist
+            .track_ids
+            .iter()
+            .filter_map(|id| {
+                library
+                    .saved_tracks
+                    .iter()
+                    .find(|track| &track.video_id == id)
+            })
+            .collect();
+        if tracks.iter().any(|track| track.video_id == current_id) {
+            return tracks;
+        }
+    }
+    library.saved_tracks.iter().collect()
 }
 
 pub fn seek(state: &YouTubeMusicState, position_ms: u64) -> Result<(), String> {
@@ -779,5 +822,35 @@ mod tests {
         let updates = updates.lock().unwrap();
         assert_eq!(updates.len(), 1);
         assert!(!updates[0].is_playing);
+    }
+
+    #[test]
+    fn playlist_addition_keeps_metadata_and_navigation_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = YouTubeMusicState::default();
+        init(&state, Some(dir.path()), None, None);
+        let track = |id: &str| YouTubeSearchTrack {
+            video_id: id.into(),
+            title: id.into(),
+            artist_name: "Artist".into(),
+            album_name: None,
+            cover_art_url: None,
+            duration_ms: None,
+        };
+        let library = create_playlist(&state, "Mix".into()).unwrap();
+        let id = library.playlists[0].id.clone();
+        add_track_with_metadata(&state, id.clone(), track("first")).unwrap();
+        let library = add_track_with_metadata(&state, id.clone(), track("second")).unwrap();
+        let queue = playback_queue(&library, Some(&id), "first");
+        assert_eq!(
+            queue
+                .iter()
+                .map(|t| t.video_id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(library.saved_tracks.len(), 2);
+        assert!(add_track_with_metadata(&state, "missing".into(), track("third")).is_err());
+        assert_eq!(get_library(&state).unwrap().saved_tracks.len(), 2);
     }
 }
