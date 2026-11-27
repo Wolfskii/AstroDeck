@@ -9,9 +9,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Manager};
 use url::Url;
 
 
@@ -245,11 +244,17 @@ pub struct SpotifyState {
     pub(crate) desktop_mixer: Mutex<Option<Arc<dyn librespot_playback::mixer::Mixer>>>,
     pub(crate) desktop_queue: Arc<Mutex<crate::spotify_desktop::PlayQueue>>,
     pub(crate) desktop_playback: Arc<Mutex<crate::spotify_desktop::OfficialPlayback>>,
-    pub(crate) app_handle: Mutex<Option<tauri::AppHandle>>,
+    hooks: OnceLock<SpotifyHooks>,
+    pub(crate) self_ref: OnceLock<Weak<SpotifyState>>,
     /// Queue row details for AstroDeck's own player, by track id.
     pub(crate) desktop_track_meta: Mutex<HashMap<String, TrackPreview>>,
     lyrics_cache: Mutex<Option<SpotifyTrackLyrics>>,
     current_user_id: Mutex<Option<String>>,
+}
+
+pub(crate) struct SpotifyHooks {
+    pub publish_status: Box<dyn Fn(&SpotifyStatus) + Send + Sync>,
+    pub pinned_playlists: Box<dyn Fn() -> Vec<String> + Send + Sync>,
 }
 
 pub fn invalidate_playback_cache(spotify: &SpotifyState) {
@@ -977,26 +982,16 @@ fn migrate_legacy_spotify_files(home: &std::path::Path, new_base: &std::path::Pa
     }
 }
 
-pub fn init(app: &tauri::AppHandle, spotify: &SpotifyState) -> Result<(), String> {
-    let base = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| e.to_string())?;
-    let home = app.path().home_dir().ok();
-    init_from_paths(spotify, &base, home.as_deref())?;
-
-    let mut handle = spotify.app_handle.lock().map_err(|e| e.to_string())?;
-    *handle = Some(app.clone());
-    Ok(())
-}
-
 /// Load the Spotify service independently of the UI framework.
-fn init_from_paths(
-    spotify: &SpotifyState,
+pub(crate) fn init_from_paths(
+    spotify: &Arc<SpotifyState>,
     base: &std::path::Path,
     home: Option<&std::path::Path>,
+    hooks: SpotifyHooks,
 ) -> Result<(), String> {
     fs::create_dir_all(base).map_err(|e| e.to_string())?;
+    let _ = spotify.self_ref.set(Arc::downgrade(spotify));
+    let _ = spotify.hooks.set(hooks);
     if let Some(home) = home {
         migrate_legacy_spotify_files(home, base);
     }
@@ -1750,19 +1745,8 @@ pub(crate) fn publish_status(spotify: &SpotifyState) {
     let Ok(status) = get_status(spotify) else {
         return;
     };
-    let Ok(guard) = spotify.app_handle.lock() else {
-        return;
-    };
-    let Some(app) = guard.as_ref() else {
-        return;
-    };
-    let _ = app.emit("spotify-status", &status);
-    if let Some(state) = app.try_state::<crate::AppState>() {
-        let payload = serde_json::json!({
-            "type": "spotifyStatus",
-            "payload": status,
-        });
-        let _ = state.log_bus.send(payload.to_string());
+    if let Some(hooks) = spotify.hooks.get() {
+        (hooks.publish_status)(&status);
     }
 }
 
@@ -3437,10 +3421,9 @@ fn current_playlist_anywhere(spotify: &SpotifyState) -> Option<String> {
 /// played, then the rest in library order.
 fn order_playlists(spotify: &SpotifyState, items: Vec<SpotifyPlaylist>) -> Vec<SpotifyPlaylist> {
     let pinned = spotify
-        .app_handle
-        .lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(crate::prefs::pinned_playlists))
+        .hooks
+        .get()
+        .map(|hooks| (hooks.pinned_playlists)())
         .unwrap_or_default();
 
     let mut recent: Vec<String> = Vec::new();
@@ -4270,16 +4253,14 @@ pub fn warm_library(spotify: &SpotifyState) {
     {
         return;
     }
-    let app = spotify.app_handle.lock().ok().and_then(|guard| guard.clone());
-    let Some(app) = app else {
+    let Some(spotify) = spotify.self_ref.get().and_then(Weak::upgrade) else {
         spotify
             .library_warming
             .store(false, std::sync::atomic::Ordering::SeqCst);
         return;
     };
     std::thread::spawn(move || {
-        let state = app.state::<crate::AppState>();
-        let spotify = &state.spotify;
+        let spotify = spotify.as_ref();
         match load_owned_playlists(spotify) {
             Ok(owned) => {
                 let stale = owned
@@ -4733,6 +4714,21 @@ fn current_scopes(spotify: &SpotifyState) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_can_be_published_without_a_tauri_handle() {
+        let spotify = SpotifyState::default();
+        let published = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed = published.clone();
+        assert!(spotify.hooks.set(SpotifyHooks {
+            publish_status: Box::new(move |_| {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+            pinned_playlists: Box::new(Vec::new),
+        }).is_ok());
+        publish_status(&spotify);
+        assert!(published.load(std::sync::atomic::Ordering::SeqCst));
+    }
 
     #[test]
     fn official_status_describes_in_app_playback() {

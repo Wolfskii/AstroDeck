@@ -25,7 +25,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::Manager;
 use tokio::runtime::Runtime;
 
 use crate::spotify::{
@@ -1127,11 +1126,7 @@ fn start_player(
     let playback = spotify.desktop_playback.clone();
     let queue = spotify.desktop_queue.clone();
     let player_slot = spotify.desktop_player.clone();
-    let app_handle = spotify
-        .app_handle
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone());
+    let spotify_ref = spotify.self_ref.get().cloned();
 
     runtime().spawn(async move {
         while let Some(event) = events.recv().await {
@@ -1144,10 +1139,10 @@ fn start_player(
             let position_tick = matches!(event, PlayerEvent::PositionChanged { .. });
             apply_player_event(&playback, event);
             if publish {
-                publish_status_from_app(app_handle.clone());
+                publish_status_from_state(spotify_ref.clone());
             } else if position_tick {
-                if let Some(app) = app_handle.as_ref() {
-                    persist_queue_progress(&app.state::<crate::AppState>().spotify);
+                if let Some(spotify) = spotify_ref.as_ref().and_then(|state| state.upgrade()) {
+                    persist_queue_progress(&spotify);
                 }
             }
             if let Some(track_id) = finished {
@@ -1258,13 +1253,12 @@ fn player_event_publishes_status(event: &PlayerEvent) -> bool {
     )
 }
 
-fn publish_status_from_app(app: Option<tauri::AppHandle>) {
-    let Some(app) = app else {
+fn publish_status_from_state(spotify: Option<std::sync::Weak<SpotifyState>>) {
+    let Some(spotify) = spotify.and_then(|state| state.upgrade()) else {
         return;
     };
     std::thread::spawn(move || {
-        let state = app.state::<crate::AppState>();
-        crate::spotify::publish_status(&state.spotify);
+        crate::spotify::publish_status(&spotify);
     });
 }
 
