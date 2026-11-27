@@ -3027,6 +3027,21 @@ pub fn try_remote_transport(spotify: &SpotifyState, command: &str) -> Option<Res
     Some(send_remote_transport(spotify, command, &remote))
 }
 
+/// Control the active device using the API for custom login, or the desktop player otherwise.
+pub fn transport(spotify: &SpotifyState, command: &str) -> Result<(), String> {
+    if !matches!(command, "togglePlay" | "nextTrack" | "prevTrack") {
+        return Err(format!("Unknown Spotify player command: {command}"));
+    }
+    if uses_web_api(spotify) {
+        let remote = get_playback_for_mutation(spotify)?;
+        return send_remote_transport(spotify, command, &remote);
+    }
+    if let Some(result) = try_remote_transport(spotify, command) {
+        return result;
+    }
+    crate::spotify_desktop::handle_transport(spotify, command)
+}
+
 fn send_remote_transport(
     spotify: &SpotifyState,
     command: &str,
@@ -4743,6 +4758,12 @@ fn current_scopes(spotify: &SpotifyState) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_rejects_unknown_commands_before_network_access() {
+        let spotify = SpotifyState::default();
+        assert!(transport(&spotify, "unexpected").unwrap_err().contains("Unknown"));
+    }
 
     #[test]
     fn reserved_auth_listener_rejects_unexpected_callback_path() {

@@ -108,6 +108,7 @@ struct Home {
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
     spotify_message: String,
     spotify_signing_in: bool,
+    spotify_visible: bool,
 }
 
 struct WeatherJob {
@@ -344,7 +345,13 @@ impl Home {
     }
 
     fn send_youtube(&mut self, command: youtube::Command, cx: &mut Context<Self>) {
-        if matches!(command, youtube::Command::Play(_, _)) {
+        let starts_playback = matches!(command, youtube::Command::Play(_, _))
+            || (matches!(command, youtube::Command::Toggle)
+                && self
+                    .youtube_status
+                    .as_ref()
+                    .is_some_and(|status| !status.is_playing));
+        if starts_playback {
             if let Some(job) = &self.spotify_job {
                 if let Err(error) = job.send(spotify::Command::StopLocal) {
                     self.youtube_message = error;
@@ -388,7 +395,13 @@ impl Home {
     }
 
     fn send_spotify(&mut self, command: spotify::Command, cx: &mut Context<Self>) {
-        if matches!(command, spotify::Command::PlayPlaylist(_)) {
+        let starts_playback = matches!(command, spotify::Command::PlayPlaylist(_))
+            || (matches!(command, spotify::Command::Transport("togglePlay"))
+                && self
+                    .spotify_status
+                    .as_ref()
+                    .is_some_and(|status| !status.is_playing));
+        if starts_playback {
             if let Some(job) = &self.youtube_job {
                 if self
                     .youtube_status
@@ -694,6 +707,15 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_fullscreen(window);
+        let spotify_visible = self.page == Page::Spotify;
+        if self.spotify_visible != spotify_visible {
+            self.spotify_visible = spotify_visible;
+            if let Some(job) = &self.spotify_job {
+                if let Err(error) = job.send(spotify::Command::SetVisible(spotify_visible)) {
+                    self.spotify_message = error;
+                }
+            }
+        }
         if let Some(rx) = &self.performance {
             while let Ok(snapshot) = rx.try_recv() {
                 self.snapshot = Some(snapshot);
@@ -778,11 +800,14 @@ impl Render for Home {
                             self.spotify_playlists = None;
                         }
                         self.spotify_status = Some(status);
-                        self.spotify_message.clear();
+                        if self.spotify_message == "Working…" {
+                            self.spotify_message.clear();
+                        }
                     }
                     spotify::Update::Status(Err(error)) => self.spotify_message = error,
                     spotify::Update::Playlists(Ok(playlists)) => {
-                        self.spotify_playlists = Some(playlists)
+                        self.spotify_playlists = Some(playlists);
+                        self.spotify_message.clear();
                     }
                     spotify::Update::Playlists(Err(error)) => self.spotify_message = error,
                     spotify::Update::Action(Ok(())) => self.spotify_message.clear(),
@@ -1625,6 +1650,89 @@ impl Render for Home {
                             .child(label)
                     }),
                 ));
+                if let Some(position) = status.progress_ms {
+                    let duration = status.duration_ms;
+                    let earlier = position.saturating_sub(15_000);
+                    let later = duration.map_or(position.saturating_add(15_000), |end| {
+                        position.saturating_add(15_000).min(end)
+                    });
+                    let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60);
+                    let time = duration.map_or_else(
+                        || clock(position),
+                        |end| format!("{} / {}", clock(position), clock(end)),
+                    );
+                    spotify_view = spotify_view.child(
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("spotify-seek-back")
+                                    .cursor_pointer()
+                                    .p(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x303a4a))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_spotify(spotify::Command::Seek(earlier), cx)
+                                    }))
+                                    .child("−15s"),
+                            )
+                            .child(time)
+                            .child(
+                                div()
+                                    .id("spotify-seek-forward")
+                                    .cursor_pointer()
+                                    .p(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x303a4a))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_spotify(spotify::Command::Seek(later), cx)
+                                    }))
+                                    .child("+15s"),
+                            ),
+                    );
+                }
+                let shuffle_label = if status.is_shuffle {
+                    "Shuffle: on"
+                } else {
+                    "Shuffle: off"
+                };
+                spotify_view = spotify_view.child(
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .id("spotify-shuffle")
+                                .cursor_pointer()
+                                .p(px(8.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.send_spotify(spotify::Command::Shuffle, cx)
+                                }))
+                                .child(shuffle_label),
+                        )
+                        .when(status.current_item_id.is_some(), |row| {
+                            row.child(
+                                div()
+                                    .id("spotify-like")
+                                    .cursor_pointer()
+                                    .p(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x303a4a))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.send_spotify(spotify::Command::Like, cx)
+                                    }))
+                                    .child(if status.is_current_track_saved == Some(true) {
+                                        "Unlike"
+                                    } else {
+                                        "Like"
+                                    }),
+                            )
+                        }),
+                );
                 if let Some(volume) = status.current_volume_percent {
                     spotify_view = spotify_view.child(
                         div()
@@ -1724,9 +1832,47 @@ impl Render for Home {
                         .child(playlist.name.clone()),
                 );
             }
-            if playlists.next_offset.is_some() {
-                spotify_view = spotify_view.child("Showing the first 50 playlists.");
+            let mut pages = div().flex().gap(px(12.)).items_center();
+            if playlists.offset > 0 {
+                let previous = playlists.offset.saturating_sub(50);
+                pages = pages.child(
+                    div()
+                        .id("spotify-playlists-previous")
+                        .cursor_pointer()
+                        .p(px(8.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Playlists(previous), cx)
+                        }))
+                        .child("Previous"),
+                );
             }
+            pages = pages.child(format!(
+                "{}–{} of {}",
+                playlists
+                    .offset
+                    .saturating_add(u32::from(!playlists.items.is_empty())),
+                playlists
+                    .offset
+                    .saturating_add(playlists.items.len() as u32),
+                playlists.total
+            ));
+            if let Some(next) = playlists.next_offset {
+                pages = pages.child(
+                    div()
+                        .id("spotify-playlists-next")
+                        .cursor_pointer()
+                        .p(px(8.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Playlists(next), cx)
+                        }))
+                        .child("Next"),
+                );
+            }
+            spotify_view = spotify_view.child(pages);
         }
         if !self.spotify_message.is_empty() {
             spotify_view = spotify_view.child(self.spotify_message.clone());
@@ -2375,6 +2521,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_playlists: None,
                         spotify_message: String::new(),
                         spotify_signing_in: false,
+                        spotify_visible: false,
                     };
                     home.resume_weather();
                     home.resume_media();
@@ -2574,6 +2721,7 @@ mod tests {
             spotify_playlists: None,
             spotify_message: String::new(),
             spotify_signing_in: false,
+            spotify_visible: false,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

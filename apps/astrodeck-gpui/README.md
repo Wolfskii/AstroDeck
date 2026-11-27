@@ -18,9 +18,8 @@ YouTube Music can search, save songs to the existing guest library, play songs
 with basic transport and volume controls, and create and manage guest playlists.
 Removing songs from the special Liked songs playlist and the full player layout
 are not yet available in GPUI. The experimental Spotify page can connect an
-account, show the first 50 playlists, and offer basic playback and volume
-controls. Custom-login transport controls, the full player layout, and playlist
-pagination are not yet ported. Spotify sign-in and playback have not yet been
+account, browse playlists, and offer basic playback, seeking, shuffle, like,
+and volume controls. The full player layout is not yet ported. Spotify sign-in and playback have not yet been
 verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo
 providers, but the browser geolocation fallback, weather icons, and animated
