@@ -9,12 +9,18 @@ use std::{
 #[derive(Clone)]
 pub enum Change {
     StartMinimized(bool),
+    StartFullscreen(bool),
+    HideTaskbar(bool),
     TemperatureUnit(&'static str),
     ClockColor(&'static str),
     AppEnabled { id: &'static str, enabled: bool },
 }
 
 pub fn path() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("ASTRODECK_GPUI_PREFERENCES") {
+        return Some(PathBuf::from(path));
+    }
     dirs::data_local_dir().map(|base| base.join("com.astrodeck.app").join("preferences.json"))
 }
 
@@ -34,6 +40,12 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
     match change {
         Change::StartMinimized(value) => {
             object.insert("start_minimized".into(), value.into());
+        }
+        Change::StartFullscreen(value) => {
+            object.insert("start_fullscreen".into(), value.into());
+        }
+        Change::HideTaskbar(value) => {
+            object.insert("hide_taskbar_icon".into(), value.into());
         }
         Change::TemperatureUnit(value) if matches!(value, "celsius" | "fahrenheit") => {
             object.insert("temperature_unit".into(), value.into());
@@ -112,5 +124,17 @@ mod tests {
         std::fs::write(&path, b"{}").unwrap();
         assert!(apply(&path, Change::TemperatureUnit("kelvin")).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn saves_fullscreen_and_taskbar_without_losing_other_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        std::fs::write(&path, r#"{"future":7}"#).unwrap();
+        apply(&path, Change::StartFullscreen(true)).unwrap();
+        let prefs = apply(&path, Change::HideTaskbar(true)).unwrap();
+        assert!(prefs.start_fullscreen && prefs.hide_taskbar_icon);
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["future"], 7);
     }
 }

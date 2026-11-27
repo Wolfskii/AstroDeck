@@ -4,7 +4,8 @@ This is an early standalone GPUI window, not a replacement for AstroDeck. It
 currently shows a clock, a basic weather forecast, system media controls on
 Windows, a VS Code / Cursor shortcut page, and a system statistics view. Its
 partial Settings page changes tray startup, Windows sign-in startup,
-temperature units, clock color presets, and visibility of the available apps.
+fullscreen and taskbar options, temperature units, clock color presets, and
+visibility of the available apps. F11 toggles fullscreen and Escape exits it.
 It reads the existing clock foreground and custom background colors. On Windows
 it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from

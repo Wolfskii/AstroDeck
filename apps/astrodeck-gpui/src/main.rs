@@ -13,6 +13,7 @@ mod teams;
 #[cfg(windows)]
 mod tray;
 mod weather;
+mod window_ops;
 
 #[cfg(windows)]
 struct Identity {
@@ -82,6 +83,9 @@ struct Home {
     settings_status: String,
     autostart_enabled: Option<bool>,
     autostart_result: Option<Receiver<Result<bool, String>>>,
+    focus: Option<gpui::FocusHandle>,
+    tray_available: bool,
+    pending_fullscreen: bool,
 }
 
 struct WeatherJob {
@@ -201,6 +205,14 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn apply_pending_fullscreen(&mut self, window: &Window) {
+        if self.pending_fullscreen && window_ops::is_visible(window) {
+            self.pending_fullscreen = false;
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        }
+    }
     fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.autostart_result.is_some() || self.settings_result.is_some() {
             return;
@@ -455,7 +467,8 @@ impl Home {
 }
 
 impl Render for Home {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_pending_fullscreen(window);
         if let Some(rx) = &self.performance {
             while let Ok(snapshot) = rx.try_recv() {
                 self.snapshot = Some(snapshot);
@@ -491,6 +504,8 @@ impl Render for Home {
                     let weather_changed = preferences.temperature_unit
                         != self.preferences.temperature_unit
                         || preferences.clock_location != self.preferences.clock_location;
+                    let taskbar_changed =
+                        preferences.hide_taskbar_icon != self.preferences.hide_taskbar_icon;
                     self.preferences = preferences;
                     if weather_changed {
                         self.pause_weather();
@@ -498,7 +513,17 @@ impl Render for Home {
                         self.weather_status = "Loading weather…".into();
                         self.resume_weather();
                     }
-                    self.settings_status = "Saved".into();
+                    self.settings_status = if taskbar_changed && self.tray_available {
+                        match window_ops::set_taskbar_hidden(
+                            window,
+                            self.preferences.hide_taskbar_icon,
+                        ) {
+                            Ok(()) => "Saved".into(),
+                            Err(error) => format!("Saved, but could not update taskbar: {error}"),
+                        }
+                    } else {
+                        "Saved".into()
+                    };
                 }
                 Err(error) => {
                     self.settings_status = format!("Could not save: {error}");
@@ -864,7 +889,40 @@ impl Render for Home {
                 }
             }
             settings_view = settings_view.child(button);
+            if self.tray_available {
+                let hidden = self.preferences.hide_taskbar_icon;
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    "hide-taskbar",
+                    format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
+                    settings::Change::HideTaskbar(!hidden),
+                    ready,
+                ));
+            }
         }
+        let fullscreen = self.preferences.start_fullscreen;
+        settings_view = settings_view
+            .child(setting_button(
+                cx,
+                "start-fullscreen",
+                format!(
+                    "Start fullscreen: {}",
+                    if fullscreen { "On" } else { "Off" }
+                ),
+                settings::Change::StartFullscreen(!fullscreen),
+                ready,
+            ))
+            .child(
+                div()
+                    .id("toggle-fullscreen")
+                    .cursor_pointer()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x303a4a))
+                    .on_click(|_, window, _| window.toggle_fullscreen())
+                    .child("Toggle fullscreen (F11)"),
+            );
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Home"))
             .child(setting_button(
@@ -1114,6 +1172,17 @@ impl Render for Home {
             }
         }
         div()
+            .id("astrodeck-root")
+            .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
+            .on_key_down(|event: &gpui::KeyDownEvent, window, cx| {
+                if !event.is_held
+                    && ((event.keystroke.key == "escape" && window.is_fullscreen())
+                        || event.keystroke.key == "f11")
+                {
+                    window.toggle_fullscreen();
+                    cx.stop_propagation();
+                }
+            })
             .size_full()
             .flex()
             .bg(rgb(if self.page != Page::Home {
@@ -1290,79 +1359,89 @@ fn set_window_visible(window: &Window, visible: bool) -> bool {
 }
 
 fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                point(px(120.), px(80.)),
-                size(px(800.), px(600.)),
-            ))),
-            titlebar: Some(gpui::TitlebarOptions {
-                title: Some("AstroDeck GPUI experiment".into()),
+    let preferences = existing_preferences();
+    let hide_taskbar = tray_available && preferences.hide_taskbar_icon;
+    let start_fullscreen = preferences.start_fullscreen;
+    let bounds = Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.)));
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("AstroDeck GPUI experiment".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        },
-        move |window, cx| {
-            #[cfg(not(windows))]
-            let _ = (window, tray_available);
-            let view = cx.new(|cx| {
-                cx.spawn(async move |this, cx| loop {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                })
-                .detach();
-                let mut home = Home {
-                    preferences: existing_preferences(),
-                    page: Page::Home,
-                    performance: None,
-                    snapshot: None,
-                    weather_job: None,
-                    weather: None,
-                    weather_status: "Finding location…".into(),
-                    plugins: plugins::load_external(),
-                    action_result: None,
-                    action_status: String::new(),
-                    media_job: None,
-                    media_snapshot: None,
-                    media_status: String::new(),
-                    plugin_images: std::collections::HashMap::new(),
-                    plugin_image_updates: None,
-                    teams_job: None,
-                    teams_status: astrodeck_core::teams::TeamsStatus::default(),
-                    teams_error: String::new(),
-                    settings_result: None,
-                    settings_status: String::new(),
-                    autostart_enabled: autostart::is_enabled().ok(),
-                    autostart_result: None,
-                };
-                home.resume_weather();
-                home.resume_media();
-                home
-            });
-            #[cfg(windows)]
-            if tray_available {
-                let view = view.downgrade();
-                window.on_window_should_close(cx, move |window, cx| {
-                    if !set_window_visible(window, false) {
-                        return true;
-                    }
-                    let _ = view.update(cx, |view, cx| {
-                        view.pause_sampling();
-                        view.pause_weather();
-                        view.pause_media();
-                        view.pause_teams();
-                        view.plugin_image_updates = None;
-                        cx.notify();
-                    });
-                    false
+            },
+            move |window, cx| {
+                let view = cx.new(|cx| {
+                    cx.spawn(async move |this, cx| loop {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    })
+                    .detach();
+                    let mut home = Home {
+                        preferences,
+                        page: Page::Home,
+                        performance: None,
+                        snapshot: None,
+                        weather_job: None,
+                        weather: None,
+                        weather_status: "Finding location…".into(),
+                        plugins: plugins::load_external(),
+                        action_result: None,
+                        action_status: String::new(),
+                        media_job: None,
+                        media_snapshot: None,
+                        media_status: String::new(),
+                        plugin_images: std::collections::HashMap::new(),
+                        plugin_image_updates: None,
+                        teams_job: None,
+                        teams_status: astrodeck_core::teams::TeamsStatus::default(),
+                        teams_error: String::new(),
+                        settings_result: None,
+                        settings_status: String::new(),
+                        autostart_enabled: autostart::is_enabled().ok(),
+                        autostart_result: None,
+                        focus: Some(cx.focus_handle()),
+                        tray_available,
+                        pending_fullscreen: start_fullscreen,
+                    };
+                    home.resume_weather();
+                    home.resume_media();
+                    home
                 });
-            }
-            view
-        },
-    )
-    .expect("open GPUI window")
+                if let Some(focus) = view.read(cx).focus.as_ref() {
+                    window.focus(focus);
+                }
+                if hide_taskbar {
+                    let _ = window_ops::set_taskbar_hidden(window, true);
+                }
+                #[cfg(windows)]
+                if tray_available {
+                    let view = view.downgrade();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        if !set_window_visible(window, false) {
+                            return true;
+                        }
+                        let _ = view.update(cx, |view, cx| {
+                            view.pause_sampling();
+                            view.pause_weather();
+                            view.pause_media();
+                            view.pause_teams();
+                            view.plugin_image_updates = None;
+                            cx.notify();
+                        });
+                        false
+                    });
+                }
+                view
+            },
+        )
+        .expect("open GPUI window");
+    handle
 }
 
 fn main() {
@@ -1404,6 +1483,17 @@ fn main() {
                                                     handle
                                                         .update(cx, |view, window, cx| {
                                                             set_window_visible(window, true);
+                                                            view.apply_pending_fullscreen(window);
+                                                            if view.tray_available
+                                                                && view
+                                                                    .preferences
+                                                                    .hide_taskbar_icon
+                                                            {
+                                                                let _ =
+                                                                    window_ops::set_taskbar_hidden(
+                                                                        window, true,
+                                                                    );
+                                                            }
                                                             view.resume_sampling();
                                                             view.resume_weather();
                                                             view.resume_media();
@@ -1496,6 +1586,9 @@ mod tests {
             settings_status: String::new(),
             autostart_enabled: None,
             autostart_result: None,
+            focus: None,
+            tray_available: false,
+            pending_fullscreen: false,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
