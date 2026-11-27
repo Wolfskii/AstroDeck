@@ -4,6 +4,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod media;
 mod plugins;
 #[cfg(windows)]
 mod tray;
@@ -47,6 +48,7 @@ enum Page {
     Home,
     Performance,
     Weather,
+    Media,
     Plugin(usize),
 }
 
@@ -61,6 +63,9 @@ struct Home {
     plugins: Vec<astrodeck_core::PluginConfig>,
     action_result: Option<Receiver<Result<(), String>>>,
     action_status: String,
+    media_job: Option<media::MediaJob>,
+    media_snapshot: Option<media::Snapshot>,
+    media_status: String,
 }
 
 struct WeatherJob {
@@ -100,6 +105,31 @@ fn format_home_date(date: chrono::NaiveDate) -> String {
     )
 }
 
+fn media_controls(cx: &mut Context<Home>, prefix: &'static str, playing: bool) -> impl IntoElement {
+    let buttons = [
+        ("previous", "⏮", media::Command::Previous),
+        (
+            "toggle",
+            if playing { "⏸" } else { "▶" },
+            media::Command::Toggle,
+        ),
+        ("next", "⏭", media::Command::Next),
+    ];
+    div()
+        .flex()
+        .gap(px(16.))
+        .children(buttons.into_iter().map(|(id, label, command)| {
+            div()
+                .id(gpui::SharedString::from(format!("{prefix}-{id}")))
+                .cursor_pointer()
+                .p(px(10.))
+                .rounded(px(18.))
+                .bg(rgb(0x30343b))
+                .on_click(cx.listener(move |this, _, _, cx| this.send_media(command, cx)))
+                .child(label)
+        }))
+}
+
 fn existing_preferences() -> AppPreferences {
     #[cfg(windows)]
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
@@ -115,6 +145,28 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn resume_media(&mut self) {
+        if self.media_job.is_none() {
+            self.media_job = Some(media::start());
+        }
+    }
+
+    fn pause_media(&mut self) {
+        self.media_job = None;
+        self.media_snapshot = None;
+    }
+
+    fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
+        if self
+            .media_job
+            .as_ref()
+            .is_none_or(|job| job.commands.send(command).is_err())
+        {
+            self.media_status = "System media unavailable.".into();
+        }
+        cx.notify();
+    }
+
     fn resume_weather(&mut self) {
         if self.weather_job.is_some() {
             return;
@@ -180,6 +232,12 @@ impl Home {
         cx.notify();
     }
 
+    fn show_media(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Media;
+        self.pause_sampling();
+        cx.notify();
+    }
+
     fn show_plugin(&mut self, index: usize, cx: &mut Context<Self>) {
         self.page = Page::Plugin(index);
         self.action_status.clear();
@@ -203,6 +261,19 @@ impl Render for Home {
         if let Some(rx) = &self.performance {
             while let Ok(snapshot) = rx.try_recv() {
                 self.snapshot = Some(snapshot);
+            }
+        }
+        if let Some(job) = &self.media_job {
+            while let Ok(update) = job.updates.try_recv() {
+                match update {
+                    Ok(snapshot) => {
+                        self.media_snapshot = snapshot;
+                        self.media_status.clear();
+                    }
+                    Err(error) => {
+                        self.media_status = error;
+                    }
+                }
             }
         }
         if let Some(job) = &self.weather_job {
@@ -254,7 +325,16 @@ impl Render for Home {
                         0xf3d37a,
                     )))
                     .child(now.format("%H:%M").to_string()),
-            );
+            )
+            .when_some(self.media_snapshot.as_ref(), |view, media| {
+                view.child(
+                    div()
+                        .text_size(px(18.))
+                        .text_color(rgb(0xf5f5f7))
+                        .child(format!("{}  ·  {}", media.title, media.artist)),
+                )
+                .child(media_controls(cx, "home-media", media.playing))
+            });
         let details = if let Some(stats) = &self.snapshot {
             let gpu = stats
                 .gpu_percent
@@ -376,6 +456,24 @@ impl Render for Home {
             .when(self.weather.is_none(), |view| {
                 view.child(self.weather_status.clone())
             });
+        let media_panel = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .text_color(rgb(0xf5f5f7))
+            .child(div().text_size(px(28.)).child("System media"))
+            .when_some(self.media_snapshot.as_ref(), |view, media| {
+                view.child(div().text_size(px(28.)).child(media.title.clone()))
+                    .child(div().text_size(px(20.)).child(media.artist.clone()))
+                    .child(media_controls(cx, "media", media.playing))
+            })
+            .when(self.media_snapshot.is_none(), |view| {
+                view.child(if self.media_status.is_empty() {
+                    "No local media playing".to_string()
+                } else {
+                    self.media_status.clone()
+                })
+            });
         let plugin_index = if let Page::Plugin(index) = self.page {
             Some(index)
         } else {
@@ -486,6 +584,22 @@ impl Render for Home {
                                 .child("Weather"),
                         )
                     })
+                    .when(
+                        !self
+                            .preferences
+                            .disabled_apps
+                            .iter()
+                            .any(|id| id == "media"),
+                        |nav| {
+                            nav.child(
+                                div()
+                                    .id("system-media")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_media(cx)))
+                                    .child("Media"),
+                            )
+                        },
+                    )
                     .children(
                         self.plugins
                             .iter()
@@ -513,6 +627,7 @@ impl Render for Home {
                     .justify_center()
                     .when(self.page == Page::Performance, |view| view.child(panel))
                     .when(self.page == Page::Weather, |view| view.child(forecast))
+                    .when(self.page == Page::Media, |view| view.child(media_panel))
                     .when(plugin_index.is_some(), |view| view.child(plugin_view))
                     .when(self.page == Page::Home, |view| {
                         view.child(
@@ -582,8 +697,12 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     plugins: plugins::load_external(),
                     action_result: None,
                     action_status: String::new(),
+                    media_job: None,
+                    media_snapshot: None,
+                    media_status: String::new(),
                 };
                 home.resume_weather();
+                home.resume_media();
                 home
             });
             #[cfg(windows)]
@@ -596,6 +715,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let _ = view.update(cx, |view, cx| {
                         view.pause_sampling();
                         view.pause_weather();
+                        view.pause_media();
                         cx.notify();
                     });
                     false
@@ -646,6 +766,7 @@ fn main() {
                                                             set_window_visible(window, true);
                                                             view.resume_sampling();
                                                             view.resume_weather();
+                                                            view.resume_media();
                                                             cx.notify();
                                                             window.activate_window()
                                                         })
@@ -721,6 +842,9 @@ mod tests {
             plugins: Vec::new(),
             action_result: None,
             action_status: String::new(),
+            media_job: None,
+            media_snapshot: None,
+            media_status: String::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

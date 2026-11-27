@@ -207,6 +207,7 @@ version = "0.2.7"
 dependencies = [
  "astrodeck-core",
  "chrono",
+ "futures-lite 2.6.1",
  "gpui",
  "raw-window-handle",
  "reqwest",
