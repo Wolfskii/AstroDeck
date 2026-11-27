@@ -32,7 +32,7 @@ const IDENTITY: Identity = Identity {
     key: "AstroDeckGpui",
 };
 
-use chrono::Local;
+use chrono::{Datelike, Local};
 use gpui::{
     div, point, prelude::*, px, rgb, size, App, AppContext, Application, Bounds, Context, Window,
     WindowBounds, WindowOptions,
@@ -42,6 +42,7 @@ use std::time::Duration;
 
 struct Home {
     preferences: AppPreferences,
+    performance_selected: bool,
     performance: Option<Receiver<SystemSnapshot>>,
     snapshot: Option<SystemSnapshot>,
 }
@@ -52,6 +53,24 @@ fn parse_color(value: &str, fallback: u32) -> u32 {
         return fallback;
     }
     u32::from_str_radix(&value[1..], 16).unwrap_or(fallback)
+}
+
+fn format_home_date(date: chrono::NaiveDate) -> String {
+    let day = date.day();
+    let suffix = match day % 100 {
+        11..=13 => "th",
+        _ => match day % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        },
+    };
+    format!(
+        "{}, {day}{suffix} of {}",
+        date.format("%A"),
+        date.format("%B")
+    )
 }
 
 fn existing_preferences() -> AppPreferences {
@@ -70,6 +89,15 @@ fn existing_preferences() -> AppPreferences {
 
 impl Home {
     fn show_performance(&mut self, cx: &mut Context<Self>) {
+        self.performance_selected = true;
+        self.resume_sampling();
+        cx.notify();
+    }
+
+    fn resume_sampling(&mut self) {
+        if !self.performance_selected {
+            return;
+        }
         if self.performance.is_some() {
             return;
         }
@@ -81,12 +109,16 @@ impl Home {
             std::thread::sleep(Duration::from_secs(1));
         });
         self.performance = Some(rx);
-        cx.notify();
+    }
+
+    fn pause_sampling(&mut self) {
+        self.performance = None;
+        self.snapshot = None;
     }
 
     fn show_home(&mut self, cx: &mut Context<Self>) {
-        self.performance = None;
-        self.snapshot = None;
+        self.performance_selected = false;
+        self.pause_sampling();
         cx.notify();
     }
 }
@@ -112,7 +144,7 @@ impl Render for Home {
                 div()
                     .text_size(px(22.))
                     .text_color(rgb(0xf5f5f7))
-                    .child(now.format("%A, %B %e").to_string()),
+                    .child(format_home_date(now.date_naive())),
             )
             .child(
                 div()
@@ -133,8 +165,12 @@ impl Render for Home {
             } else {
                 stats.memory_used as f64 / stats.memory_total as f64 * 100.0
             };
-            vec![
-                format!("CPU  {:.0}%  ·  {}", stats.cpu_percent, stats.cpu_name),
+            let mut lines = vec![
+                format!(
+                    "CPU  {:.0}%  ·  {:.2} GHz  ·  {} cores",
+                    stats.cpu_percent, stats.cpu_ghz, stats.cpu_cores
+                ),
+                stats.cpu_name.clone(),
                 format!(
                     "Memory  {memory:.0}%  ·  {:.1} / {:.1} GiB",
                     stats.memory_used as f64 / 1073741824.0,
@@ -146,13 +182,26 @@ impl Render for Home {
                     stats.net_down_bps as f64 / 1048576.0,
                     stats.net_up_bps as f64 / 1048576.0
                 ),
-            ]
+            ];
+            for disk in &stats.disks {
+                lines.push(format!(
+                    "{}  {:.1} / {:.1} GiB",
+                    disk.name,
+                    disk.used as f64 / 1073741824.0,
+                    disk.total as f64 / 1073741824.0
+                ));
+            }
+            lines
         } else {
             vec!["Collecting system statistics…".into()]
         };
         let panel = div()
+            .id("performance-panel")
             .flex()
             .flex_col()
+            .h_full()
+            .py(px(24.))
+            .overflow_y_scroll()
             .gap(px(18.))
             .text_color(rgb(0xf5f5f7))
             .text_size(px(20.))
@@ -161,7 +210,7 @@ impl Render for Home {
         div()
             .size_full()
             .flex()
-            .bg(rgb(if self.performance.is_some() {
+            .bg(rgb(if self.performance_selected {
                 0x101116
             } else {
                 background
@@ -209,8 +258,8 @@ impl Render for Home {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(self.performance.is_some(), |view| view.child(panel))
-                    .when(self.performance.is_none(), |view| view.child(clock)),
+                    .when(self.performance_selected, |view| view.child(panel))
+                    .when(!self.performance_selected, |view| view.child(clock)),
             )
     }
 }
@@ -247,13 +296,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
             ..Default::default()
         },
         move |window, cx| {
-            #[cfg(windows)]
-            if tray_available {
-                window.on_window_should_close(cx, |window, _| !set_window_visible(window, false));
-            }
             #[cfg(not(windows))]
             let _ = (window, tray_available);
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 cx.spawn(async move |this, cx| loop {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -263,10 +308,26 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                 .detach();
                 Home {
                     preferences: existing_preferences(),
+                    performance_selected: false,
                     performance: None,
                     snapshot: None,
                 }
-            })
+            });
+            #[cfg(windows)]
+            if tray_available {
+                let view = view.downgrade();
+                window.on_window_should_close(cx, move |window, cx| {
+                    if !set_window_visible(window, false) {
+                        return true;
+                    }
+                    let _ = view.update(cx, |view, cx| {
+                        view.pause_sampling();
+                        cx.notify();
+                    });
+                    false
+                });
+            }
+            view
         },
     )
     .expect("open GPUI window")
@@ -307,8 +368,10 @@ fn main() {
                                             let active =
                                                 window.borrow().as_ref().is_some_and(|handle| {
                                                     handle
-                                                        .update(cx, |_, window, _| {
+                                                        .update(cx, |view, window, cx| {
                                                             set_window_visible(window, true);
+                                                            view.resume_sampling();
+                                                            cx.notify();
                                                             window.activate_window()
                                                         })
                                                         .is_ok()
@@ -350,7 +413,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_color;
+    use super::{format_home_date, parse_color, AppPreferences, Home};
+
+    #[test]
+    fn date_matches_home_ordinal_format() {
+        let date = |day| chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap();
+        assert_eq!(format_home_date(date(1)), "Sunday, 1st of November");
+        assert_eq!(format_home_date(date(2)), "Monday, 2nd of November");
+        assert_eq!(format_home_date(date(3)), "Tuesday, 3rd of November");
+        assert_eq!(format_home_date(date(11)), "Wednesday, 11th of November");
+        assert_eq!(format_home_date(date(21)), "Saturday, 21st of November");
+    }
 
     #[test]
     fn invalid_colors_fall_back() {
@@ -358,5 +431,23 @@ mod tests {
         assert_eq!(parse_color("#xyzxyz", 42), 42);
         assert_eq!(parse_color("#fff", 42), 42);
         assert_eq!(parse_color("ééé", 42), 42);
+    }
+
+    #[test]
+    fn sampling_can_pause_and_resume_without_losing_selected_view() {
+        let mut view = Home {
+            preferences: AppPreferences::default(),
+            performance_selected: true,
+            performance: None,
+            snapshot: None,
+        };
+        view.resume_sampling();
+        assert!(view.performance.is_some());
+        view.pause_sampling();
+        assert!(view.performance.is_none());
+        assert!(view.performance_selected);
+        view.resume_sampling();
+        assert!(view.performance.is_some());
+        view.pause_sampling();
     }
 }
