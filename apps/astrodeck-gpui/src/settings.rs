@@ -54,7 +54,10 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             object.insert("clock_digit_color".into(), value.into());
         }
         Change::AppEnabled { id, enabled }
-            if matches!(id, "media" | "performance" | "teams" | "vscode" | "weather") =>
+            if matches!(
+                id,
+                "media" | "performance" | "teams" | "vscode" | "weather" | "youtubeMusic"
+            ) =>
         {
             let mut disabled = object
                 .get("disabled_apps")

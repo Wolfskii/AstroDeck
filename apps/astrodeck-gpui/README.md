@@ -14,8 +14,10 @@ launch actions and display raster or SVG button images. Built-in integration act
 switching, and live plugin reload are not yet supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.
-Spotify and YouTube integrations
-are not yet connected. Weather uses the existing GeoJS and Open-Meteo
+YouTube Music can play songs already saved in the existing guest library and
+offers basic transport and volume controls. YouTube search, playlists, and
+library editing are not yet available in GPUI; Spotify is not yet connected.
+Weather uses the existing GeoJS and Open-Meteo
 providers, but the browser geolocation fallback, weather icons, and animated
 backgrounds are not yet ported. Its appearance is not yet a
 match for the Tauri app. Keep using the existing app for normal operation.

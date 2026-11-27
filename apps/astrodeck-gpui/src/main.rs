@@ -14,6 +14,7 @@ mod teams;
 mod tray;
 mod weather;
 mod window_ops;
+mod youtube;
 
 #[cfg(windows)]
 struct Identity {
@@ -56,6 +57,7 @@ enum Page {
     Media,
     Editor,
     Teams,
+    YouTube,
     Settings,
     Plugin(usize),
 }
@@ -86,6 +88,10 @@ struct Home {
     focus: Option<gpui::FocusHandle>,
     tray_available: bool,
     pending_fullscreen: bool,
+    youtube_job: Option<youtube::YouTubeJob>,
+    youtube_status: Option<astrodeck_youtube::YouTubeStatus>,
+    youtube_library: Option<astrodeck_youtube::YouTubeLocalLibrary>,
+    youtube_message: String,
 }
 
 struct WeatherJob {
@@ -171,6 +177,35 @@ fn media_controls(cx: &mut Context<Home>, prefix: &'static str, playing: bool) -
         }))
 }
 
+fn youtube_controls(
+    cx: &mut Context<Home>,
+    prefix: &'static str,
+    playing: bool,
+) -> impl IntoElement {
+    let buttons = [
+        ("previous", "⏮", youtube::Command::Previous),
+        (
+            "toggle",
+            if playing { "⏸" } else { "▶" },
+            youtube::Command::Toggle,
+        ),
+        ("next", "⏭", youtube::Command::Next),
+    ];
+    div()
+        .flex()
+        .gap(px(16.))
+        .children(buttons.into_iter().map(|(id, label, command)| {
+            div()
+                .id(gpui::SharedString::from(format!("{prefix}-{id}")))
+                .cursor_pointer()
+                .p(px(10.))
+                .rounded(px(18.))
+                .bg(rgb(0x30343b))
+                .on_click(cx.listener(move |this, _, _, cx| this.send_youtube(command.clone(), cx)))
+                .child(label)
+        }))
+}
+
 fn setting_button(
     cx: &mut Context<Home>,
     id: &'static str,
@@ -205,6 +240,39 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn show_youtube(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::YouTube;
+        self.pause_teams();
+        self.pause_sampling();
+        self.plugin_image_updates = None;
+        if self.youtube_job.is_none() {
+            let base =
+                settings::path().and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+            match youtube::start(base) {
+                Ok(job) => self.youtube_job = Some(job),
+                Err(error) => self.youtube_message = error,
+            }
+        }
+        if let Some(job) = &self.youtube_job {
+            if let Err(error) = job.send(youtube::Command::RefreshLibrary) {
+                self.youtube_message = error;
+            }
+        }
+        cx.notify();
+    }
+
+    fn send_youtube(&mut self, command: youtube::Command, cx: &mut Context<Self>) {
+        self.youtube_message = match self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(command))
+        {
+            Ok(()) => "Working…".into(),
+            Err(error) => error,
+        };
+        cx.notify();
+    }
     fn apply_pending_fullscreen(&mut self, window: &Window) {
         if self.pending_fullscreen && window_ops::is_visible(window) {
             self.pending_fullscreen = false;
@@ -305,6 +373,22 @@ impl Home {
 
     fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
         self.media_status.clear();
+        if matches!(
+            command,
+            media::Command::Toggle | media::Command::Next | media::Command::Previous
+        ) && self
+            .youtube_status
+            .as_ref()
+            .is_some_and(|status| status.is_playing)
+        {
+            if let Some(job) = &self.youtube_job {
+                if let Err(error) = job.send(youtube::Command::Pause) {
+                    self.media_status = error;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         if self
             .media_job
             .as_ref()
@@ -494,6 +578,24 @@ impl Render for Home {
                 self.teams_status = status;
             }
         }
+        if let Some(job) = &self.youtube_job {
+            while let Ok(update) = job.updates.try_recv() {
+                match update {
+                    youtube::Update::Status(status) => self.youtube_status = Some(status),
+                    youtube::Update::Library(result) => match result {
+                        Ok(library) => {
+                            self.youtube_library = Some(library);
+                        }
+                        Err(error) => {
+                            self.youtube_message = error;
+                        }
+                    },
+                    youtube::Update::Action(result) => {
+                        self.youtube_message = result.err().unwrap_or_default();
+                    }
+                }
+            }
+        }
         if let Some(result) = self
             .settings_result
             .as_ref()
@@ -604,15 +706,48 @@ impl Render for Home {
                     )))
                     .child(now.format("%H:%M").to_string()),
             )
-            .when_some(self.media_snapshot.as_ref(), |view, media| {
-                view.child(
-                    div()
-                        .text_size(px(18.))
-                        .text_color(rgb(0xf5f5f7))
-                        .child(format!("{}  ·  {}", media.title, media.artist)),
-                )
-                .child(media_controls(cx, "home-media", media.playing))
-            });
+            .when_some(
+                self.media_snapshot.as_ref().filter(|_| {
+                    !self
+                        .youtube_status
+                        .as_ref()
+                        .is_some_and(|status| status.is_playing)
+                }),
+                |view, media| {
+                    view.child(
+                        div()
+                            .text_size(px(18.))
+                            .text_color(rgb(0xf5f5f7))
+                            .child(format!("{}  ·  {}", media.title, media.artist)),
+                    )
+                    .child(media_controls(cx, "home-media", media.playing))
+                },
+            )
+            .when_some(
+                self.youtube_status
+                    .as_ref()
+                    .filter(|status| status.is_playing),
+                |view, status| {
+                    view.child(
+                        div()
+                            .text_size(px(18.))
+                            .text_color(rgb(0xf5f5f7))
+                            .child(format!(
+                                "{}  ·  {}",
+                                status
+                                    .current_track_name
+                                    .as_deref()
+                                    .unwrap_or("YouTube Music"),
+                                status.current_artist_name.as_deref().unwrap_or("")
+                            )),
+                    )
+                    .child(youtube_controls(
+                        cx,
+                        "home-youtube",
+                        status.is_playing,
+                    ))
+                },
+            );
         let details = if let Some(stats) = &self.snapshot {
             let gpu = stats
                 .gpu_percent
@@ -843,6 +978,91 @@ impl Render for Home {
                 !self.media_status.is_empty() && self.media_snapshot.is_some(),
                 |view| view.child(self.media_status.clone()),
             );
+        let mut youtube_view = div()
+            .id("youtube-view")
+            .w_full()
+            .h_full()
+            .p(px(24.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .bg(rgb(0x171719))
+            .text_color(rgb(0xf5f5f7))
+            .child(div().text_size(px(28.)).child("YouTube Music"));
+        if let Some(status) = &self.youtube_status {
+            if status.current_item_id.is_some() {
+                let volume = status.current_volume_percent;
+                youtube_view = youtube_view
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .child(status.current_track_name.clone().unwrap_or_default()),
+                    )
+                    .child(status.current_artist_name.clone().unwrap_or_default())
+                    .child(youtube_controls(cx, "youtube", status.is_playing))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("youtube-volume-down")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_youtube(
+                                            youtube::Command::Volume(volume.saturating_sub(5)),
+                                            cx,
+                                        )
+                                    }))
+                                    .child("−"),
+                            )
+                            .child(format!("Volume {volume}%"))
+                            .child(
+                                div()
+                                    .id("youtube-volume-up")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_youtube(
+                                            youtube::Command::Volume(
+                                                volume.saturating_add(5).min(100),
+                                            ),
+                                            cx,
+                                        )
+                                    }))
+                                    .child("+"),
+                            ),
+                    );
+            }
+        }
+        if !self.youtube_message.is_empty() {
+            youtube_view = youtube_view.child(self.youtube_message.clone());
+        }
+        youtube_view = youtube_view.child(div().text_size(px(20.)).child("Saved songs"));
+        if let Some(library) = &self.youtube_library {
+            if library.saved_tracks.is_empty() {
+                youtube_view =
+                    youtube_view.child("No saved songs. Search is not yet available in GPUI.");
+            }
+            for (index, track) in library.saved_tracks.iter().enumerate() {
+                let selected = track.clone();
+                youtube_view = youtube_view.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("youtube-track-{index}")))
+                        .p(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x29292d))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_youtube(youtube::Command::Play(selected.clone()), cx)
+                        }))
+                        .child(format!("{}  ·  {}", track.title, track.artist_name)),
+                );
+            }
+        } else {
+            youtube_view = youtube_view.child("Loading saved songs…");
+        }
         let ready = self.settings_result.is_none() && self.autostart_result.is_none();
         let temp_unit = self.preferences.temperature_unit.as_str();
         let mut settings_view = div()
@@ -972,6 +1192,7 @@ impl Render for Home {
             )
             .child(div().text_size(px(18.)).child("Apps"));
         for (id, label) in [
+            ("youtubeMusic", "YouTube Music"),
             ("media", "System media"),
             ("performance", "Performance"),
             ("teams", "Teams"),
@@ -1232,6 +1453,22 @@ impl Render for Home {
                             .preferences
                             .disabled_apps
                             .iter()
+                            .any(|id| id == "youtubeMusic"),
+                        |nav| {
+                            nav.child(
+                                div()
+                                    .id("youtube-music")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_youtube(cx)))
+                                    .child("YouTube"),
+                            )
+                        },
+                    )
+                    .when(
+                        !self
+                            .preferences
+                            .disabled_apps
+                            .iter()
                             .any(|id| id == "teams"),
                         |nav| {
                             nav.child(
@@ -1319,6 +1556,7 @@ impl Render for Home {
                     .when(self.page == Page::Performance, |view| view.child(panel))
                     .when(self.page == Page::Weather, |view| view.child(forecast))
                     .when(self.page == Page::Media, |view| view.child(media_panel))
+                    .when(self.page == Page::YouTube, |view| view.child(youtube_view))
                     .when(self.page == Page::Editor, |view| view.child(editor_view))
                     .when(self.page == Page::Teams, |view| view.child(teams_view))
                     .when(self.page == Page::Settings, |view| {
@@ -1408,6 +1646,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         focus: Some(cx.focus_handle()),
                         tray_available,
                         pending_fullscreen: start_fullscreen,
+                        youtube_job: None,
+                        youtube_status: None,
+                        youtube_library: None,
+                        youtube_message: String::new(),
                     };
                     home.resume_weather();
                     home.resume_media();
@@ -1589,6 +1831,10 @@ mod tests {
             focus: None,
             tray_available: false,
             pending_fullscreen: false,
+            youtube_job: None,
+            youtube_status: None,
+            youtube_library: None,
+            youtube_message: String::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
