@@ -1,0 +1,143 @@
+//! Background access to the shared Spotify service.
+use astrodeck_spotify::{spotify as service, spotify_desktop};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+};
+
+#[derive(Clone)]
+pub enum Command {
+    Refresh,
+    SignIn,
+    Disconnect,
+    PlayPlaylist(String),
+    Transport(&'static str),
+    Volume(u8),
+    StopLocal,
+}
+
+pub enum Update {
+    Status(Result<service::SpotifyStatus, String>),
+    Playlists(Result<service::SpotifyPlaylistPage, String>),
+    Action(Result<(), String>),
+    SigningIn(bool),
+}
+
+pub struct SpotifyJob {
+    commands: mpsc::Sender<Command>,
+    pub updates: mpsc::Receiver<Update>,
+}
+
+impl SpotifyJob {
+    pub fn send(&self, command: Command) -> Result<(), String> {
+        self.commands
+            .send(command)
+            .map_err(|_| "Spotify worker is unavailable".into())
+    }
+}
+
+pub fn start(
+    base: PathBuf,
+    home: Option<PathBuf>,
+    preferences: Option<PathBuf>,
+) -> Result<SpotifyJob, String> {
+    let (commands, rx) = mpsc::channel();
+    let (tx, updates) = mpsc::channel();
+    std::thread::Builder::new().name("spotify-gpui".into()).spawn(move || {
+        let state = Arc::new(service::SpotifyState::default());
+        let status_tx = tx.clone();
+        let hooks = service::SpotifyHooks {
+            publish_status: Box::new(move |status| { let _ = status_tx.send(Update::Status(Ok(status.clone()))); }),
+            pinned_playlists: Box::new(move || preferences.as_deref()
+                .and_then(|path| astrodeck_core::preferences::load_preferences(path).ok())
+                .map(|prefs| prefs.pinned_playlists).unwrap_or_default()),
+        };
+        if let Err(error) = service::init_from_paths(&state, &base, home.as_deref(), hooks) {
+            let _ = tx.send(Update::Status(Err(error)));
+            return;
+        }
+        let signing_in = Arc::new(AtomicBool::new(false));
+        while let Ok(command) = rx.recv() {
+            match command {
+                Command::Refresh => {
+                    let status = service::get_status(&state);
+                    let authenticated = status.as_ref().is_ok_and(|status| status.is_authenticated);
+                    let _ = tx.send(Update::Status(status));
+                    if authenticated { let _ = tx.send(Update::Playlists(service::list_playlists(&state, 0, 50))); }
+                }
+                Command::SignIn => {
+                    if signing_in.swap(true, Ordering::SeqCst) { continue; }
+                    let result = (|| {
+                        let listener = service::bind_auth_callback(&state)?;
+                        let url = service::start_auth_flow(&state)?;
+                        crate::plugins::execute(&astrodeck_core::ActionSpec::OpenUrl { url })?;
+                        let auth_state = state.clone();
+                        let auth_tx = tx.clone();
+                        let auth_flag = signing_in.clone();
+                        let _ = tx.send(Update::SigningIn(true));
+                        std::thread::Builder::new().name("spotify-auth".into()).spawn(move || {
+                            let result = service::complete_auth_with_listener(&auth_state, listener);
+                            auth_flag.store(false, Ordering::SeqCst);
+                            let _ = auth_tx.send(Update::SigningIn(false));
+                            if result.is_ok() {
+                                let _ = auth_tx.send(Update::Status(service::get_status(&auth_state)));
+                                let _ = auth_tx.send(Update::Playlists(service::list_playlists(&auth_state, 0, 50)));
+                            }
+                            let _ = auth_tx.send(Update::Action(result));
+                        }).map_err(|error| error.to_string())?;
+                        Ok(())
+                    })();
+                    match result {
+                        Ok(()) => {}
+                        Err(error) => { signing_in.store(false, Ordering::SeqCst); let _ = tx.send(Update::SigningIn(false)); let _ = tx.send(Update::Action(Err(error))); }
+                    }
+                }
+                action => {
+                    let result = match action {
+                        Command::Disconnect if signing_in.load(Ordering::SeqCst) => Err("Wait for sign-in to finish before disconnecting.".into()),
+                        Command::Disconnect => service::disconnect(&state),
+                        Command::PlayPlaylist(id) => service::play_playlist(&state, &id),
+                        Command::Transport(command) => {
+                            if service::uses_web_api(&state) {
+                                Err("Transport controls for custom Spotify login are not yet supported here.".into())
+                            } else if let Some(result) = service::try_remote_transport(&state, command) {
+                                result
+                            } else {
+                                spotify_desktop::handle_transport(&state, command)
+                            }
+                        }
+                        Command::Volume(value) => service::set_volume(&state, value, None).map(|_| ()),
+                        Command::StopLocal => { spotify_desktop::stop(&state); Ok(()) },
+                        Command::Refresh | Command::SignIn => unreachable!(),
+                    };
+                    if result.is_ok() { let _ = tx.send(Update::Status(service::get_status(&state))); }
+                    let _ = tx.send(Update::Action(result));
+                }
+            }
+        }
+    }).map_err(|e| e.to_string())?;
+    Ok(SpotifyJob { commands, updates })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_loads_disconnected_status_without_network() {
+        let temp = tempfile::tempdir().unwrap();
+        let job = start(temp.path().to_path_buf(), None, None).unwrap();
+        job.send(Command::Refresh).unwrap();
+        match job
+            .updates
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+        {
+            Update::Status(Ok(status)) => assert!(!status.is_authenticated),
+            _ => panic!("expected disconnected status"),
+        }
+    }
+}

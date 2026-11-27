@@ -17,15 +17,19 @@ volume on Windows. Sliders and non-Windows media support are still missing.
 YouTube Music can search, save songs to the existing guest library, play songs
 with basic transport and volume controls, and create and manage guest playlists.
 Removing songs from the special Liked songs playlist and the full player layout
-are not yet available in GPUI; Spotify is not yet connected.
+are not yet available in GPUI. The experimental Spotify page can connect an
+account, show the first 50 playlists, and offer basic playback and volume
+controls. Custom-login transport controls, the full player layout, and playlist
+pagination are not yet ported. Spotify sign-in and playback have not yet been
+verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo
 providers, but the browser geolocation fallback, weather icons, and animated
 backgrounds are not yet ported. Its appearance is not yet a
 match for the Tauri app. Keep using the existing app for normal operation.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
-not coordinate simultaneous preference or guest-library writes. Avoid editing
-the same settings or library in both at the same time. Most settings, including location editing, are not yet
+not coordinate simultaneous preference, guest-library, or Spotify data writes.
+Avoid using the same settings or music services in both at the same time. Most settings, including location editing, are not yet
 available in GPUI. The GPUI Windows startup entry is separate from Tauri's;
 enabling or disabling it does not change the Tauri entry. Debug builds cannot
 be added to startup.

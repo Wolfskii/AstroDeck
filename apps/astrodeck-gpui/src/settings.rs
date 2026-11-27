@@ -56,7 +56,13 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         Change::AppEnabled { id, enabled }
             if matches!(
                 id,
-                "media" | "performance" | "teams" | "vscode" | "weather" | "youtubeMusic"
+                "media"
+                    | "performance"
+                    | "teams"
+                    | "vscode"
+                    | "weather"
+                    | "youtubeMusic"
+                    | "spotify"
             ) =>
         {
             let mut disabled = object
