@@ -7,7 +7,7 @@ the existing clock foreground and custom background colors without writing
 preferences. On Windows it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and
-launch actions. Built-in integration actions, plugin images, automatic scene
+launch actions and display raster or SVG button images. Built-in integration actions, automatic scene
 switching, and live plugin reload are not yet supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.

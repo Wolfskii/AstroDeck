@@ -98,7 +98,14 @@ struct ArtworkCache {
     checked_at: std::time::Instant,
 }
 
-fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+pub(crate) fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    decode_image(bytes, None)
+}
+
+pub(crate) fn decode_image(
+    bytes: &[u8],
+    max_size: Option<u32>,
+) -> Option<std::sync::Arc<gpui::RenderImage>> {
     if bytes.is_empty() || bytes.len() > 4_000_000 {
         return None;
     }
@@ -110,7 +117,13 @@ fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let mut image = reader.decode().ok()?.into_rgba8();
+    let decoded = reader.decode().ok()?;
+    let mut image = match max_size {
+        Some(size) if decoded.width() > size || decoded.height() > size => {
+            decoded.thumbnail(size, size).into_rgba8()
+        }
+        _ => decoded.into_rgba8(),
+    };
     for pixel in image.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }

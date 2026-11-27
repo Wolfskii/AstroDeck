@@ -4,6 +4,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod icons;
 mod media;
 mod plugins;
 #[cfg(windows)]
@@ -66,6 +67,8 @@ struct Home {
     media_job: Option<media::MediaJob>,
     media_snapshot: Option<media::Snapshot>,
     media_status: String,
+    plugin_images: std::collections::HashMap<usize, std::sync::Arc<gpui::RenderImage>>,
+    plugin_image_updates: Option<Receiver<(usize, Option<std::sync::Arc<gpui::RenderImage>>)>>,
 }
 
 struct WeatherJob {
@@ -200,6 +203,7 @@ impl Home {
 
     fn show_performance(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Performance;
+        self.plugin_image_updates = None;
         self.resume_sampling();
         cx.notify();
     }
@@ -228,18 +232,21 @@ impl Home {
 
     fn show_home(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Home;
+        self.plugin_image_updates = None;
         self.pause_sampling();
         cx.notify();
     }
 
     fn show_weather(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Weather;
+        self.plugin_image_updates = None;
         self.pause_sampling();
         cx.notify();
     }
 
     fn show_media(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Media;
+        self.plugin_image_updates = None;
         self.pause_sampling();
         cx.notify();
     }
@@ -248,7 +255,41 @@ impl Home {
         self.page = Page::Plugin(index);
         self.action_status.clear();
         self.pause_sampling();
+        self.plugin_images.clear();
+        self.plugin_image_updates = None;
+        self.resume_plugin_images();
         cx.notify();
+    }
+
+    fn resume_plugin_images(&mut self) {
+        let Page::Plugin(index) = self.page else {
+            return;
+        };
+        if self.plugin_image_updates.is_some() {
+            return;
+        }
+        let Some(plugin) = self.plugins.get(index) else {
+            return;
+        };
+        let images: Vec<_> = plugin
+            .layout
+            .buttons
+            .iter()
+            .enumerate()
+            .filter_map(|(index, button)| button.image.clone().map(|source| (index, source)))
+            .collect();
+        if images.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for (index, source) in images {
+                if tx.send((index, icons::load(&source))).is_err() {
+                    break;
+                }
+            }
+        });
+        self.plugin_image_updates = Some(rx);
     }
 
     fn run_plugin_action(&mut self, action: astrodeck_core::ActionSpec, cx: &mut Context<Self>) {
@@ -281,6 +322,13 @@ impl Render for Home {
                     Err(error) => {
                         self.media_status = error;
                     }
+                }
+            }
+        }
+        if let Some(rx) = &self.plugin_image_updates {
+            while let Ok((index, image)) = rx.try_recv() {
+                if let Some(image) = image {
+                    self.plugin_images.insert(index, image);
                 }
             }
         }
@@ -594,19 +642,36 @@ impl Render for Home {
             for (row_index, buttons) in plugin.layout.buttons.chunks(columns).enumerate() {
                 let mut row = div().flex().gap(px(12.));
                 for (column_index, button) in buttons.iter().enumerate() {
-                    let caption = match &button.emoji {
-                        Some(emoji) => format!("{emoji}  {}", button.label),
-                        None => button.label.clone(),
-                    };
+                    let image = self
+                        .plugin_images
+                        .get(&(row_index * columns + column_index))
+                        .cloned();
                     let mut tile = div()
                         .id(gpui::SharedString::from(format!(
                             "plugin-button-{row_index}-{column_index}"
                         )))
                         .flex_1()
                         .p(px(18.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.))
                         .rounded(px(12.))
                         .bg(rgb(0x252b35))
-                        .child(caption);
+                        .when_some(image, |tile, image| {
+                            tile.child(
+                                gpui::img(image)
+                                    .size(px(40.))
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                        })
+                        .when(button.image.is_none(), |tile| {
+                            tile.when_some(button.emoji.clone(), |tile, emoji| {
+                                tile.child(div().text_size(px(32.)).child(emoji))
+                            })
+                        })
+                        .child(button.label.clone());
                     if let Some(action) = button.action_spec.clone() {
                         tile =
                             tile.cursor_pointer()
@@ -799,6 +864,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     media_job: None,
                     media_snapshot: None,
                     media_status: String::new(),
+                    plugin_images: std::collections::HashMap::new(),
+                    plugin_image_updates: None,
                 };
                 home.resume_weather();
                 home.resume_media();
@@ -815,6 +882,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         view.pause_sampling();
                         view.pause_weather();
                         view.pause_media();
+                        view.plugin_image_updates = None;
                         cx.notify();
                     });
                     false
@@ -866,6 +934,7 @@ fn main() {
                                                             view.resume_sampling();
                                                             view.resume_weather();
                                                             view.resume_media();
+                                                            view.resume_plugin_images();
                                                             cx.notify();
                                                             window.activate_window()
                                                         })
@@ -944,6 +1013,8 @@ mod tests {
             media_job: None,
             media_snapshot: None,
             media_status: String::new(),
+            plugin_images: std::collections::HashMap::new(),
+            plugin_image_updates: None,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
