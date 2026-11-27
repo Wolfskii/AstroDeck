@@ -8,6 +8,7 @@ mod editor;
 mod icons;
 mod media;
 mod plugins;
+mod teams;
 #[cfg(windows)]
 mod tray;
 mod weather;
@@ -52,6 +53,7 @@ enum Page {
     Weather,
     Media,
     Editor,
+    Teams,
     Plugin(usize),
 }
 
@@ -71,6 +73,9 @@ struct Home {
     media_status: String,
     plugin_images: std::collections::HashMap<usize, std::sync::Arc<gpui::RenderImage>>,
     plugin_image_updates: Option<Receiver<(usize, Option<std::sync::Arc<gpui::RenderImage>>)>>,
+    teams_job: Option<teams::TeamsJob>,
+    teams_status: astrodeck_core::teams::TeamsStatus,
+    teams_error: String,
 }
 
 struct WeatherJob {
@@ -115,6 +120,14 @@ fn editor_plugin() -> &'static astrodeck_core::PluginConfig {
     PLUGIN.get_or_init(|| {
         serde_json::from_str(include_str!("../../../plugins/vscode/plugin.json"))
             .expect("bundled VS Code plugin")
+    })
+}
+
+fn teams_plugin() -> &'static astrodeck_core::PluginConfig {
+    static PLUGIN: std::sync::OnceLock<astrodeck_core::PluginConfig> = std::sync::OnceLock::new();
+    PLUGIN.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../plugins/teams/plugin.json"))
+            .expect("bundled Teams plugin")
     })
 }
 
@@ -163,6 +176,46 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn resume_teams(&mut self) {
+        if self.page != Page::Teams || self.teams_job.is_some() {
+            return;
+        }
+        match teams::start() {
+            Ok(job) => {
+                self.teams_job = Some(job);
+                self.teams_error.clear();
+            }
+            Err(error) => {
+                self.teams_error = error;
+            }
+        }
+    }
+
+    fn pause_teams(&mut self) {
+        self.teams_job = None;
+        self.teams_status = astrodeck_core::teams::TeamsStatus::default();
+    }
+
+    fn show_teams(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Teams;
+        self.plugin_image_updates = None;
+        self.pause_sampling();
+        self.resume_teams();
+        cx.notify();
+    }
+
+    fn run_teams_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        self.teams_error = self
+            .teams_job
+            .as_ref()
+            .ok_or_else(|| "Teams is not connected".to_string())
+            .and_then(|job| {
+                astrodeck_core::teams::command(&job.state, action.trim_start_matches("teams."))
+            })
+            .err()
+            .unwrap_or_default();
+        cx.notify();
+    }
     fn resume_media(&mut self) {
         if self.media_job.is_none() {
             self.media_job = Some(media::start());
@@ -213,6 +266,7 @@ impl Home {
 
     fn show_performance(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Performance;
+        self.pause_teams();
         self.plugin_image_updates = None;
         self.resume_sampling();
         cx.notify();
@@ -242,6 +296,7 @@ impl Home {
 
     fn show_home(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Home;
+        self.pause_teams();
         self.plugin_image_updates = None;
         self.pause_sampling();
         cx.notify();
@@ -249,6 +304,7 @@ impl Home {
 
     fn show_weather(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Weather;
+        self.pause_teams();
         self.plugin_image_updates = None;
         self.pause_sampling();
         cx.notify();
@@ -256,6 +312,7 @@ impl Home {
 
     fn show_media(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Media;
+        self.pause_teams();
         self.plugin_image_updates = None;
         self.pause_sampling();
         cx.notify();
@@ -263,6 +320,7 @@ impl Home {
 
     fn show_editor(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Editor;
+        self.pause_teams();
         self.action_status.clear();
         self.plugin_image_updates = None;
         self.pause_sampling();
@@ -281,6 +339,7 @@ impl Home {
 
     fn show_plugin(&mut self, index: usize, cx: &mut Context<Self>) {
         self.page = Page::Plugin(index);
+        self.pause_teams();
         self.action_status.clear();
         self.pause_sampling();
         self.plugin_images.clear();
@@ -351,6 +410,11 @@ impl Render for Home {
                         self.media_status = error;
                     }
                 }
+            }
+        }
+        if let Some(job) = &self.teams_job {
+            while let Ok(status) = job.updates.try_recv() {
+                self.teams_status = status;
             }
         }
         if let Some(rx) = &self.plugin_image_updates {
@@ -649,6 +713,59 @@ impl Render for Home {
                 !self.media_status.is_empty() && self.media_snapshot.is_some(),
                 |view| view.child(self.media_status.clone()),
             );
+        let mut teams_view = div()
+            .id("teams-view")
+            .w_full()
+            .h_full()
+            .p(px(24.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .bg(rgb(0x20243a))
+            .text_color(rgb(0xf3f3f3))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .text_color(rgb(0xb8bfff))
+                    .child("MICROSOFT TEAMS"),
+            )
+            .child(div().text_size(px(24.)).child("Meeting"))
+            .child(if self.teams_error.is_empty() {
+                self.teams_status.message.clone()
+            } else {
+                self.teams_error.clone()
+            });
+        for (row_index, buttons) in teams_plugin().layout.buttons.chunks(3).enumerate() {
+            let mut row = div().flex().gap(px(12.));
+            for (column_index, button) in buttons.iter().enumerate() {
+                let enabled = teams::enabled(&self.teams_status, &button.action);
+                let action = button.action.clone();
+                let mut tile = div()
+                    .id(gpui::SharedString::from(format!(
+                        "teams-{row_index}-{column_index}"
+                    )))
+                    .flex_1()
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(12.))
+                    .bg(rgb(if enabled { 0x555b91 } else { 0x303447 }))
+                    .when_some(button.emoji.clone(), |tile, emoji| {
+                        tile.child(div().text_size(px(26.)).child(emoji))
+                    })
+                    .child(button.label.clone());
+                if enabled {
+                    tile = tile.cursor_pointer().on_click(
+                        cx.listener(move |this, _, _, cx| this.run_teams_action(&action, cx)),
+                    );
+                }
+                row = row.child(tile);
+            }
+            teams_view = teams_view.child(row);
+        }
         let mut editor_view = div()
             .w_full()
             .h_full()
@@ -815,6 +932,22 @@ impl Render for Home {
                             )
                         },
                     )
+                    .when(
+                        !self
+                            .preferences
+                            .disabled_apps
+                            .iter()
+                            .any(|id| id == "teams"),
+                        |nav| {
+                            nav.child(
+                                div()
+                                    .id("teams")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_teams(cx)))
+                                    .child("Teams"),
+                            )
+                        },
+                    )
                     .when(weather_enabled, |nav| {
                         nav.child(
                             div()
@@ -885,6 +1018,7 @@ impl Render for Home {
                     .when(self.page == Page::Weather, |view| view.child(forecast))
                     .when(self.page == Page::Media, |view| view.child(media_panel))
                     .when(self.page == Page::Editor, |view| view.child(editor_view))
+                    .when(self.page == Page::Teams, |view| view.child(teams_view))
                     .when(plugin_index.is_some(), |view| view.child(plugin_view))
                     .when(self.page == Page::Home, |view| {
                         view.child(
@@ -959,6 +1093,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     media_status: String::new(),
                     plugin_images: std::collections::HashMap::new(),
                     plugin_image_updates: None,
+                    teams_job: None,
+                    teams_status: astrodeck_core::teams::TeamsStatus::default(),
+                    teams_error: String::new(),
                 };
                 home.resume_weather();
                 home.resume_media();
@@ -975,6 +1112,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         view.pause_sampling();
                         view.pause_weather();
                         view.pause_media();
+                        view.pause_teams();
                         view.plugin_image_updates = None;
                         cx.notify();
                     });
@@ -1027,6 +1165,7 @@ fn main() {
                                                             view.resume_sampling();
                                                             view.resume_weather();
                                                             view.resume_media();
+                                                            view.resume_teams();
                                                             view.resume_plugin_images();
                                                             cx.notify();
                                                             window.activate_window()
@@ -1108,6 +1247,9 @@ mod tests {
             media_status: String::new(),
             plugin_images: std::collections::HashMap::new(),
             plugin_image_updates: None,
+            teams_job: None,
+            teams_status: astrodeck_core::teams::TeamsStatus::default(),
+            teams_error: String::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

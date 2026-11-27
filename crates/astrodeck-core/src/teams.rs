@@ -113,7 +113,7 @@ pub fn setup() -> Result<TeamsSetupStatus, String> {
     Ok(setup_status())
 }
 
-const TEAMS_URL: &str = "ws://127.0.0.1:8124";
+const TEAMS_URL: &str = "ws://127.0.0.1:8124/";
 const PROTOCOL_VERSION: &str = "2.0.0";
 
 #[derive(Debug, Clone, Serialize)]
@@ -339,13 +339,23 @@ pub fn command(state: &TeamsState, command: &str) -> Result<(), String> {
         .map_err(|_| "Microsoft Teams connection is unavailable.".to_string())
 }
 
-pub async fn connection_loop(callback: StatusCallback, state: TeamsState, mut token: String) {
+pub async fn connection_loop(callback: StatusCallback, state: TeamsState, token: String) {
+    connection_loop_at(callback, state, token, TEAMS_URL).await;
+}
+
+async fn connection_loop_at(
+    callback: StatusCallback,
+    state: TeamsState,
+    mut token: String,
+    endpoint: &str,
+) {
     let mut reconnect_delay = Duration::from_secs(2);
     loop {
         let encoded_token =
             url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>();
         let url = format!(
-            "{TEAMS_URL}?token={}&protocol-version={PROTOCOL_VERSION}&manufacturer=AstroDeck&device=AstroDeck&app=AstroDeck&app-version={}",
+            "{}/?token={}&protocol-version={PROTOCOL_VERSION}&manufacturer=AstroDeck&device=AstroDeck&app=AstroDeck&app-version={}",
+            endpoint.trim_end_matches('/'),
             encoded_token,
             env!("CARGO_PKG_VERSION")
         );
@@ -510,5 +520,53 @@ mod tests {
         let status = observed.lock().unwrap().clone().unwrap();
         assert!(status.is_in_meeting && status.is_muted && status.can_react);
         assert!(!status.is_sharing);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn connects_queries_state_and_sends_reaction() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let query = socket.next().await.unwrap().unwrap().into_text().unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&query).unwrap()["action"],
+                "query-state"
+            );
+            let update = serde_json::json!({"meetingUpdate": {
+                "meetingState": {"isMuted":false,"isHandRaised":false,"isInMeeting":true,"isRecordingOn":false,"isBackgroundBlurred":false,"isSharing":false,"hasUnreadMessages":false,"isVideoOn":true},
+                "meetingPermissions": {"canToggleMute":true,"canToggleVideo":true,"canToggleHand":true,"canToggleBlur":false,"canLeave":true,"canReact":true,"canToggleShareTray":false,"canToggleChat":true,"canStopSharing":false,"canPair":true}
+            }});
+            socket
+                .send(Message::Text(update.to_string()))
+                .await
+                .unwrap();
+            let reaction = socket.next().await.unwrap().unwrap().into_text().unwrap();
+            let reaction: Value = serde_json::from_str(&reaction).unwrap();
+            assert_eq!(reaction["action"], "send-reaction");
+            assert_eq!(reaction["parameters"]["type"], "like");
+        });
+        let state = TeamsState::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TeamsStatus>();
+        let callback: StatusCallback = Arc::new(move |status| {
+            let _ = tx.send(status);
+        });
+        let worker_state = state.clone();
+        let worker = tokio::spawn(async move {
+            connection_loop_at(callback, worker_state, String::new(), &endpoint).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if rx.recv().await.unwrap().is_in_meeting {
+                    break;
+                }
+            }
+            command(&state, "reaction.like").unwrap();
+            server.await.unwrap();
+        })
+        .await
+        .expect("mock Teams exchange timed out");
+        worker.abort();
     }
 }

@@ -21,6 +21,13 @@ The editor page sends Windows default VS Code shortcuts to a verified VS Code
 or Cursor window. Custom keybindings or keyboard layouts can change their effect;
 editor shortcuts on other platforms are not yet implemented.
 
+The experimental Teams page connects to the local Teams device API only while
+open and uses a separate GPUI pairing token. Enable the device API using the
+existing AstroDeck settings and approve the GPUI pairing request in Teams.
+Available meeting actions depend on Teams permissions; Calendar and Activity
+shortcuts and the existing setup controls are not yet ported. The new page has
+not yet been verified in a live meeting.
+
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
 repository root. Do not use it for performance comparisons until it implements
 equivalent functionality and visuals.
