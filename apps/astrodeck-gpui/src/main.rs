@@ -4,6 +4,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod editor;
 mod icons;
 mod media;
 mod plugins;
@@ -50,6 +51,7 @@ enum Page {
     Performance,
     Weather,
     Media,
+    Editor,
     Plugin(usize),
 }
 
@@ -106,6 +108,14 @@ fn format_home_date(date: chrono::NaiveDate) -> String {
         date.format("%A"),
         date.format("%B")
     )
+}
+
+fn editor_plugin() -> &'static astrodeck_core::PluginConfig {
+    static PLUGIN: std::sync::OnceLock<astrodeck_core::PluginConfig> = std::sync::OnceLock::new();
+    PLUGIN.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../plugins/vscode/plugin.json"))
+            .expect("bundled VS Code plugin")
+    })
 }
 
 fn media_time(milliseconds: i64) -> String {
@@ -248,6 +258,24 @@ impl Home {
         self.page = Page::Media;
         self.plugin_image_updates = None;
         self.pause_sampling();
+        cx.notify();
+    }
+
+    fn show_editor(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Editor;
+        self.action_status.clear();
+        self.plugin_image_updates = None;
+        self.pause_sampling();
+        cx.notify();
+    }
+
+    fn run_editor_action(&mut self, action: String, cx: &mut Context<Self>) {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(editor::execute(&action));
+        });
+        self.action_result = Some(rx);
+        self.action_status = "Sending shortcut…".into();
         cx.notify();
     }
 
@@ -621,6 +649,54 @@ impl Render for Home {
                 !self.media_status.is_empty() && self.media_snapshot.is_some(),
                 |view| view.child(self.media_status.clone()),
             );
+        let mut editor_view = div()
+            .w_full()
+            .h_full()
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .bg(rgb(0x1e1e1e))
+            .text_color(rgb(0xf3f3f3))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .text_color(rgb(0x9cdcfe))
+                    .child("VS CODE / CURSOR"),
+            )
+            .child(div().text_size(px(24.)).child("Workspace"));
+        for (row_index, buttons) in editor_plugin().layout.buttons.chunks(3).enumerate() {
+            let mut row = div().flex().flex_1().gap(px(14.));
+            for (column_index, button) in buttons.iter().enumerate() {
+                let action = button.action.clone();
+                row = row.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "editor-{row_index}-{column_index}"
+                        )))
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.))
+                        .rounded(px(16.))
+                        .bg(rgb(0x292d34))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_editor_action(action.clone(), cx)
+                        }))
+                        .when_some(button.emoji.clone(), |tile, emoji| {
+                            tile.child(div().text_size(px(32.)).child(emoji))
+                        })
+                        .child(button.label.clone()),
+                );
+            }
+            editor_view = editor_view.child(row);
+        }
+        if !self.action_status.is_empty() && self.page == Page::Editor {
+            editor_view = editor_view.child(self.action_status.clone());
+        }
         let plugin_index = if let Page::Plugin(index) = self.page {
             Some(index)
         } else {
@@ -764,6 +840,22 @@ impl Render for Home {
                             )
                         },
                     )
+                    .when(
+                        !self
+                            .preferences
+                            .disabled_apps
+                            .iter()
+                            .any(|id| id == "vscode"),
+                        |nav| {
+                            nav.child(
+                                div()
+                                    .id("editor")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_editor(cx)))
+                                    .child("VS Code"),
+                            )
+                        },
+                    )
                     .children(
                         self.plugins
                             .iter()
@@ -792,6 +884,7 @@ impl Render for Home {
                     .when(self.page == Page::Performance, |view| view.child(panel))
                     .when(self.page == Page::Weather, |view| view.child(forecast))
                     .when(self.page == Page::Media, |view| view.child(media_panel))
+                    .when(self.page == Page::Editor, |view| view.child(editor_view))
                     .when(plugin_index.is_some(), |view| view.child(plugin_view))
                     .when(self.page == Page::Home, |view| {
                         view.child(
