@@ -105,6 +105,11 @@ fn format_home_date(date: chrono::NaiveDate) -> String {
     )
 }
 
+fn media_time(milliseconds: i64) -> String {
+    let seconds = milliseconds.max(0) / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 fn media_controls(cx: &mut Context<Home>, prefix: &'static str, playing: bool) -> impl IntoElement {
     let buttons = [
         ("previous", "⏮", media::Command::Previous),
@@ -157,6 +162,7 @@ impl Home {
     }
 
     fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
+        self.media_status.clear();
         if self
             .media_job
             .as_ref()
@@ -268,7 +274,9 @@ impl Render for Home {
                 match update {
                     Ok(snapshot) => {
                         self.media_snapshot = snapshot;
-                        self.media_status.clear();
+                        if !self.media_status.starts_with("Action failed:") {
+                            self.media_status.clear();
+                        }
                     }
                     Err(error) => {
                         self.media_status = error;
@@ -463,9 +471,88 @@ impl Render for Home {
             .text_color(rgb(0xf5f5f7))
             .child(div().text_size(px(28.)).child("System media"))
             .when_some(self.media_snapshot.as_ref(), |view, media| {
-                view.child(div().text_size(px(28.)).child(media.title.clone()))
+                let progress = media.progress_ms.unwrap_or(0);
+                let duration = media.duration_ms.unwrap_or(0);
+                let before = progress.saturating_sub(10_000);
+                let after = if duration > 0 {
+                    progress.saturating_add(10_000).min(duration)
+                } else {
+                    progress.saturating_add(10_000)
+                };
+                let view = view
+                    .child(div().text_size(px(28.)).child(media.title.clone()))
                     .child(div().text_size(px(20.)).child(media.artist.clone()))
                     .child(media_controls(cx, "media", media.playing))
+                    .when(media.progress_ms.is_some(), |view| {
+                        view.child(
+                            div()
+                                .flex()
+                                .gap(px(12.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .id("seek-back")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_media(media::Command::Seek(before), cx)
+                                        }))
+                                        .child("−10s"),
+                                )
+                                .child(format!(
+                                    "{} / {}",
+                                    media_time(progress),
+                                    if duration > 0 {
+                                        media_time(duration)
+                                    } else {
+                                        "—".into()
+                                    }
+                                ))
+                                .child(
+                                    div()
+                                        .id("seek-forward")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_media(media::Command::Seek(after), cx)
+                                        }))
+                                        .child("+10s"),
+                                ),
+                        )
+                    });
+                view.when_some(media.volume, |view, volume| {
+                    view.child(
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("volume-down")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_media(
+                                            media::Command::Volume(volume.saturating_sub(5)),
+                                            cx,
+                                        )
+                                    }))
+                                    .child("−"),
+                            )
+                            .child(format!("System volume {volume}%"))
+                            .child(
+                                div()
+                                    .id("volume-up")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_media(
+                                            media::Command::Volume(
+                                                volume.saturating_add(5).min(100),
+                                            ),
+                                            cx,
+                                        )
+                                    }))
+                                    .child("+"),
+                            ),
+                    )
+                })
             })
             .when(self.media_snapshot.is_none(), |view| {
                 view.child(if self.media_status.is_empty() {
@@ -473,7 +560,11 @@ impl Render for Home {
                 } else {
                     self.media_status.clone()
                 })
-            });
+            })
+            .when(
+                !self.media_status.is_empty() && self.media_snapshot.is_some(),
+                |view| view.child(self.media_status.clone()),
+            );
         let plugin_index = if let Page::Plugin(index) = self.page {
             Some(index)
         } else {

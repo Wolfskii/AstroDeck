@@ -7,6 +7,9 @@ pub struct Snapshot {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+    pub progress_ms: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub volume: Option<u8>,
 }
 
 #[derive(Clone, Copy)]
@@ -14,6 +17,8 @@ pub enum Command {
     Toggle,
     Previous,
     Next,
+    Seek(i64),
+    Volume(u8),
 }
 
 pub struct MediaJob {
@@ -39,7 +44,7 @@ pub fn start() -> MediaJob {
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(command) => {
                     if let Err(error) = control(command) {
-                        let _ = tx.send(Err(error));
+                        let _ = tx.send(Err(format!("Action failed: {error}")));
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -62,6 +67,21 @@ fn ignored_source(source: &str) -> bool {
         ]
         .iter()
         .any(|name| source.contains(name))
+}
+
+fn extrapolate_position(
+    position: i64,
+    duration: Option<i64>,
+    playing: bool,
+    elapsed_ms: i64,
+) -> i64 {
+    let elapsed_ms = if playing && (0..12 * 3_600_000).contains(&elapsed_ms) {
+        elapsed_ms
+    } else {
+        0
+    };
+    let position = position.saturating_add(elapsed_ms).max(0);
+    duration.map_or(position, |duration| position.min(duration))
 }
 
 #[cfg(windows)]
@@ -137,21 +157,71 @@ fn read() -> Result<Option<Snapshot>, String> {
     if title.is_empty() && !playing {
         return Ok(None);
     }
+    let (progress_ms, duration_ms) = session
+        .GetTimelineProperties()
+        .ok()
+        .map(|timeline| {
+            let start = timeline
+                .StartTime()
+                .ok()
+                .map(|t| t.Duration / 10_000)
+                .unwrap_or(0);
+            let mut progress = timeline
+                .Position()
+                .ok()
+                .map(|t| (t.Duration / 10_000 - start).max(0));
+            let duration = timeline
+                .EndTime()
+                .ok()
+                .map(|t| (t.Duration / 10_000 - start).max(0))
+                .filter(|d| *d > 0);
+            if let (Some(position), Ok(updated)) = (progress, timeline.LastUpdatedTime()) {
+                const EPOCH_GAP_TICKS: i64 = 116_444_736_000_000_000;
+                let now_ticks = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| (elapsed.as_nanos() / 100).min(i64::MAX as u128) as i64)
+                    .unwrap_or(0)
+                    .saturating_add(EPOCH_GAP_TICKS);
+                let elapsed_ms = now_ticks.saturating_sub(updated.UniversalTime) / 10_000;
+                if updated.UniversalTime > 0 {
+                    progress = Some(extrapolate_position(
+                        position, duration, playing, elapsed_ms,
+                    ));
+                }
+            }
+            (progress, duration)
+        })
+        .unwrap_or((None, None));
     Ok(Some(Snapshot {
         title,
         artist,
         playing,
+        progress_ms,
+        duration_ms,
+        volume: output_volume().ok(),
     }))
 }
 
 #[cfg(windows)]
 fn control(command: Command) -> Result<(), String> {
+    if let Command::Volume(volume) = command {
+        let endpoint = endpoint_volume()?;
+        return unsafe {
+            endpoint
+                .SetMasterVolumeLevelScalar(f32::from(volume.min(100)) / 100.0, std::ptr::null())
+        }
+        .map_err(|e| e.to_string());
+    }
     let session = select_session()?.ok_or("No local media session is available")?;
     let accepted = futures_lite::future::block_on(async {
         match command {
             Command::Toggle => session.TryTogglePlayPauseAsync(),
             Command::Previous => session.TrySkipPreviousAsync(),
             Command::Next => session.TrySkipNextAsync(),
+            Command::Seek(position) => {
+                session.TryChangePlaybackPositionAsync(position.max(0).saturating_mul(10_000))
+            }
+            Command::Volume(_) => unreachable!(),
         }?
         .await
     })
@@ -161,6 +231,30 @@ fn control(command: Command) -> Result<(), String> {
     } else {
         Err("The current player rejected that media command".into())
     }
+}
+
+#[cfg(windows)]
+fn endpoint_volume() -> Result<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume, String>
+{
+    use windows::Win32::Media::Audio::{
+        eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .map_err(|e| e.to_string())?;
+        device.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(windows)]
+fn output_volume() -> Result<u8, String> {
+    let level =
+        unsafe { endpoint_volume()?.GetMasterVolumeLevelScalar() }.map_err(|e| e.to_string())?;
+    Ok((level * 100.0).round().clamp(0.0, 100.0) as u8)
 }
 
 #[cfg(not(windows))]
@@ -183,6 +277,14 @@ mod tests {
         assert!(!ignored_source("Example.Player"));
     }
 
+    #[test]
+    fn extrapolated_position_respects_play_state_and_duration() {
+        assert_eq!(extrapolate_position(1000, Some(5000), true, 3000), 4000);
+        assert_eq!(extrapolate_position(1000, Some(5000), true, 9000), 5000);
+        assert_eq!(extrapolate_position(1000, None, false, 3000), 1000);
+        assert_eq!(extrapolate_position(1000, None, true, -1), 1000);
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore = "requires the Windows media service"]
@@ -194,5 +296,18 @@ mod tests {
             );
         }
         assert!(read().is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a Windows audio output endpoint"]
+    fn windows_volume_can_be_read() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
+        }
+        assert!(output_volume().unwrap() <= 100);
     }
 }
