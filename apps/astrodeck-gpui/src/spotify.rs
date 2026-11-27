@@ -13,6 +13,10 @@ pub enum Command {
     Refresh,
     SetVisible(bool),
     Playlists(u32),
+    Queue(u32),
+    QueuePlay(usize, String, u32),
+    QueueRemove(usize, String, u32),
+    QueueMove(usize, usize, String, u32),
     SignIn,
     Disconnect,
     PlayPlaylist(String),
@@ -27,6 +31,7 @@ pub enum Command {
 pub enum Update {
     Status(Result<service::SpotifyStatus, String>),
     Playlists(Result<service::SpotifyPlaylistPage, String>),
+    Queue(Result<service::SpotifyQueueView, String>),
     Action(Result<(), String>),
     SigningIn(bool),
 }
@@ -102,6 +107,24 @@ pub fn start(
                             &state, offset, 50,
                         )));
                     }
+                    Command::Queue(offset) => {
+                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                    }
+                    Command::QueuePlay(index, id, offset) => {
+                        let result = service::play_queue_item(&state, index, &id);
+                        let _ = tx.send(Update::Action(result));
+                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                    }
+                    Command::QueueRemove(index, id, offset) => {
+                        let result = service::remove_queue_item(&state, index, &id);
+                        let _ = tx.send(Update::Action(result));
+                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                    }
+                    Command::QueueMove(from, to, id, offset) => {
+                        let result = service::move_queue_item(&state, from, to, &id);
+                        let _ = tx.send(Update::Action(result));
+                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                    }
                     Command::SignIn => {
                         if signing_in.swap(true, Ordering::SeqCst) {
                             continue;
@@ -171,6 +194,10 @@ pub fn start(
                             Command::Refresh
                             | Command::SetVisible(_)
                             | Command::Playlists(_)
+                            | Command::Queue(_)
+                            | Command::QueuePlay(_, _, _)
+                            | Command::QueueRemove(_, _, _)
+                            | Command::QueueMove(_, _, _, _)
                             | Command::SignIn => unreachable!(),
                         };
                         if result.is_ok() {
@@ -201,6 +228,21 @@ mod tests {
         {
             Update::Status(Ok(status)) => assert!(!status.is_authenticated),
             _ => panic!("expected disconnected status"),
+        }
+    }
+
+    #[test]
+    fn worker_reads_empty_local_queue_without_network() {
+        let temp = tempfile::tempdir().unwrap();
+        let job = start(temp.path().to_path_buf(), None, None).unwrap();
+        job.send(Command::Queue(0)).unwrap();
+        match job
+            .updates
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+        {
+            Update::Queue(Ok(queue)) => assert!(queue.up_next.is_empty()),
+            _ => panic!("expected empty queue"),
         }
     }
 

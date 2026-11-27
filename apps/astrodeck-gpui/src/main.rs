@@ -106,6 +106,7 @@ struct Home {
     spotify_job: Option<spotify::SpotifyJob>,
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
+    spotify_queue: Option<astrodeck_spotify::spotify::SpotifyQueueView>,
     spotify_message: String,
     spotify_signing_in: bool,
     spotify_visible: bool,
@@ -395,12 +396,14 @@ impl Home {
     }
 
     fn send_spotify(&mut self, command: spotify::Command, cx: &mut Context<Self>) {
-        let starts_playback = matches!(command, spotify::Command::PlayPlaylist(_))
-            || (matches!(command, spotify::Command::Transport("togglePlay"))
-                && self
-                    .spotify_status
-                    .as_ref()
-                    .is_some_and(|status| !status.is_playing));
+        let starts_playback = matches!(
+            command,
+            spotify::Command::PlayPlaylist(_) | spotify::Command::QueuePlay(_, _, _)
+        ) || (matches!(command, spotify::Command::Transport("togglePlay"))
+            && self
+                .spotify_status
+                .as_ref()
+                .is_some_and(|status| !status.is_playing));
         if starts_playback {
             if let Some(job) = &self.youtube_job {
                 if self
@@ -798,6 +801,7 @@ impl Render for Home {
                     spotify::Update::Status(Ok(status)) => {
                         if !status.is_authenticated {
                             self.spotify_playlists = None;
+                            self.spotify_queue = None;
                         }
                         self.spotify_status = Some(status);
                         if self.spotify_message == "Working…" {
@@ -810,6 +814,13 @@ impl Render for Home {
                         self.spotify_message.clear();
                     }
                     spotify::Update::Playlists(Err(error)) => self.spotify_message = error,
+                    spotify::Update::Queue(Ok(queue)) => {
+                        self.spotify_queue = Some(queue);
+                        if self.spotify_message == "Working…" {
+                            self.spotify_message.clear();
+                        }
+                    }
+                    spotify::Update::Queue(Err(error)) => self.spotify_message = error,
                     spotify::Update::Action(Ok(())) => self.spotify_message.clear(),
                     spotify::Update::Action(Err(error)) => self.spotify_message = error,
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
@@ -1773,6 +1784,18 @@ impl Render for Home {
                 }
                 spotify_view = spotify_view.child(
                     div()
+                        .id("spotify-show-queue")
+                        .cursor_pointer()
+                        .p(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Queue(0), cx)
+                        }))
+                        .child("Show queue"),
+                );
+                spotify_view = spotify_view.child(
+                    div()
                         .id("spotify-disconnect")
                         .cursor_pointer()
                         .p(px(10.))
@@ -1813,6 +1836,171 @@ impl Render for Home {
                 )
                 .child("Refresh"),
         );
+        if let Some(queue) = &self.spotify_queue {
+            spotify_view = spotify_view.child(div().text_size(px(20.)).child("Up next"));
+            spotify_view = spotify_view.child(
+                div()
+                    .id("spotify-queue-hide")
+                    .cursor_pointer()
+                    .p(px(8.))
+                    .bg(rgb(0x303a4a))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.spotify_queue = None;
+                        cx.notify();
+                    }))
+                    .child("Hide queue"),
+            );
+            if let Some(message) = &queue.message {
+                spotify_view = spotify_view.child(message.clone());
+            }
+            if queue.up_next.is_empty() {
+                spotify_view = spotify_view.child("No upcoming tracks.");
+            }
+            for (index, track) in queue.up_next.iter().enumerate() {
+                let absolute = queue.offset as usize + index;
+                let offset = queue.offset;
+                let track_id = track.item_id.clone();
+                let mut row = div().flex().gap(px(8.)).items_center();
+                let label = format!(
+                    "{} · {}",
+                    track.track_name,
+                    track.artist_name.as_deref().unwrap_or("")
+                );
+                let mut title = div()
+                    .id(gpui::SharedString::from(format!(
+                        "spotify-queue-track-{index}"
+                    )))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .p(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x29292d))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label),
+                    );
+                if queue.editable {
+                    let id = track_id.clone();
+                    title = title
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_spotify(
+                                spotify::Command::QueuePlay(absolute, id.clone(), offset),
+                                cx,
+                            )
+                        }));
+                }
+                row = row.child(title);
+                if queue.editable {
+                    let id = track_id.clone();
+                    row = row.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "spotify-queue-remove-{index}"
+                            )))
+                            .cursor_pointer()
+                            .p(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.send_spotify(
+                                    spotify::Command::QueueRemove(absolute, id.clone(), offset),
+                                    cx,
+                                )
+                            }))
+                            .child("Remove"),
+                    );
+                    if absolute > 0 {
+                        let id = track_id.clone();
+                        row = row.child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "spotify-queue-up-{index}"
+                                )))
+                                .cursor_pointer()
+                                .p(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_spotify(
+                                        spotify::Command::QueueMove(
+                                            absolute,
+                                            absolute - 1,
+                                            id.clone(),
+                                            offset,
+                                        ),
+                                        cx,
+                                    )
+                                }))
+                                .child("↑"),
+                        );
+                    }
+                    if absolute + 1 < queue.total as usize {
+                        let id = track_id;
+                        row = row.child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "spotify-queue-down-{index}"
+                                )))
+                                .cursor_pointer()
+                                .p(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_spotify(
+                                        spotify::Command::QueueMove(
+                                            absolute,
+                                            absolute + 1,
+                                            id.clone(),
+                                            offset,
+                                        ),
+                                        cx,
+                                    )
+                                }))
+                                .child("↓"),
+                        );
+                    }
+                }
+                spotify_view = spotify_view.child(row);
+            }
+            let mut pages = div().flex().gap(px(12.)).items_center();
+            if queue.offset > 0 {
+                let previous = queue.offset.saturating_sub(50);
+                pages = pages.child(
+                    div()
+                        .id("spotify-queue-previous")
+                        .cursor_pointer()
+                        .p(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Queue(previous), cx)
+                        }))
+                        .child("Previous"),
+                );
+            }
+            pages = pages.child(format!(
+                "{} of {}",
+                queue.offset.saturating_add(queue.up_next.len() as u32),
+                queue.total
+            ));
+            if queue.offset.saturating_add(queue.up_next.len() as u32) < queue.total
+                && !queue.up_next.is_empty()
+            {
+                let next = queue.offset.saturating_add(queue.up_next.len() as u32);
+                pages = pages.child(
+                    div()
+                        .id("spotify-queue-next")
+                        .cursor_pointer()
+                        .p(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Queue(next), cx)
+                        }))
+                        .child("Next"),
+                );
+            }
+            spotify_view = spotify_view.child(pages);
+        }
         if let Some(playlists) = &self.spotify_playlists {
             spotify_view = spotify_view.child(div().text_size(px(20.)).child("Playlists"));
             for (index, playlist) in playlists.items.iter().enumerate() {
@@ -2519,6 +2707,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_job: None,
                         spotify_status: None,
                         spotify_playlists: None,
+                        spotify_queue: None,
                         spotify_message: String::new(),
                         spotify_signing_in: false,
                         spotify_visible: false,
@@ -2719,6 +2908,7 @@ mod tests {
             spotify_job: None,
             spotify_status: None,
             spotify_playlists: None,
+            spotify_queue: None,
             spotify_message: String::new(),
             spotify_signing_in: false,
             spotify_visible: false,
