@@ -4,6 +4,7 @@ pub mod detection;
 pub mod plugins;
 pub mod preferences;
 pub mod system_stats;
+pub mod teams;
 
 use serde::{Deserialize, Serialize};
 
