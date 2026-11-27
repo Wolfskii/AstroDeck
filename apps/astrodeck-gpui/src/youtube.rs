@@ -10,6 +10,8 @@ use std::{
 #[derive(Clone)]
 pub enum Command {
     RefreshLibrary,
+    Search(String),
+    Save(YouTubeSearchTrack),
     Play(YouTubeSearchTrack),
     Toggle,
     Pause,
@@ -21,6 +23,7 @@ pub enum Command {
 pub enum Update {
     Library(Result<YouTubeLocalLibrary, String>),
     Status(YouTubeStatus),
+    Search(Result<Vec<YouTubeSearchTrack>, String>),
     Action(Result<(), String>),
 }
 
@@ -43,7 +46,7 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
     std::thread::Builder::new()
         .name("youtube-gpui".into())
         .spawn(move || {
-            let state = YouTubeMusicState::default();
+            let state = Arc::new(YouTubeMusicState::default());
             let status_tx = tx.clone();
             service::init(
                 &state,
@@ -59,6 +62,36 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                     Command::RefreshLibrary => {
                         let _ = tx.send(Update::Library(service::get_library(&state)));
                     }
+                    Command::Search(query) => {
+                        let state = state.clone();
+                        let search_tx = tx.clone();
+                        if let Err(error) = std::thread::Builder::new()
+                            .name("youtube-search".into())
+                            .spawn(move || {
+                                let result =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        service::search(&state, &query)
+                                    }))
+                                    .unwrap_or_else(|_| {
+                                        Err("YouTube Music search stopped unexpectedly.".into())
+                                    });
+                                let _ = search_tx.send(Update::Search(result));
+                            })
+                        {
+                            let _ = tx.send(Update::Search(Err(format!(
+                                "Could not start search: {error}"
+                            ))));
+                        }
+                    }
+                    Command::Save(track) => match service::save_track(&state, track) {
+                        Ok(library) => {
+                            let _ = tx.send(Update::Library(Ok(library)));
+                            let _ = tx.send(Update::Action(Ok(())));
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Update::Action(Err(error)));
+                        }
+                    },
                     action => {
                         let result = match action {
                             Command::Play(track) => service::play(&state, track, None),
@@ -72,7 +105,9 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             Command::Volume(value) => {
                                 service::set_volume(&state, value).map(|_| ())
                             }
-                            Command::RefreshLibrary => unreachable!(),
+                            Command::RefreshLibrary | Command::Search(_) | Command::Save(_) => {
+                                unreachable!()
+                            }
                         };
                         let _ = tx.send(Update::Action(result));
                     }
@@ -115,6 +150,64 @@ mod tests {
                 let library = result.unwrap();
                 assert_eq!(library.saved_tracks.len(), 1);
                 assert_eq!(library.saved_tracks[0].video_id, "example");
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn worker_saves_a_track_and_handles_blank_search_without_network() {
+        let temp = tempfile::tempdir().unwrap();
+        let worker = start(Some(temp.path().to_path_buf())).unwrap();
+        worker.send(Command::Search("   ".into())).unwrap();
+        worker
+            .send(Command::Save(YouTubeSearchTrack {
+                video_id: "example".into(),
+                title: "Song".into(),
+                artist_name: "Artist".into(),
+                album_name: None,
+                cover_art_url: None,
+                duration_ms: None,
+            }))
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut searched = false;
+        let mut saved = false;
+        while !searched || !saved {
+            match worker
+                .updates
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+            {
+                Update::Search(result) => {
+                    assert!(result.unwrap().is_empty());
+                    searched = true;
+                }
+                Update::Library(result) => {
+                    assert_eq!(result.unwrap().saved_tracks[0].video_id, "example");
+                    saved = true;
+                }
+                Update::Action(Err(error)) => panic!("save failed: {error}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires access to YouTube Music"]
+    fn live_guest_search_returns_results() {
+        let worker = start(None).unwrap();
+        worker
+            .send(Command::Search("ambient instrumental".into()))
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let update = worker
+                .updates
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+            if let Update::Search(result) = update {
+                assert!(!result.unwrap().is_empty());
                 break;
             }
         }

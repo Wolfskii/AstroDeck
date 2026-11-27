@@ -10,6 +10,7 @@ mod media;
 mod plugins;
 mod settings;
 mod teams;
+mod text_input;
 #[cfg(windows)]
 mod tray;
 mod weather;
@@ -92,6 +93,9 @@ struct Home {
     youtube_status: Option<astrodeck_youtube::YouTubeStatus>,
     youtube_library: Option<astrodeck_youtube::YouTubeLocalLibrary>,
     youtube_message: String,
+    youtube_search: Option<gpui::Entity<text_input::TextInput>>,
+    youtube_results: Vec<astrodeck_youtube::YouTubeSearchTrack>,
+    youtube_searching: bool,
 }
 
 struct WeatherJob {
@@ -240,6 +244,43 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn search_youtube(&mut self, cx: &mut Context<Self>) {
+        if self.youtube_searching {
+            return;
+        }
+        let query = self
+            .youtube_search
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default();
+        let query = query.trim();
+        if query.is_empty() {
+            self.youtube_message = "Enter a search term.".into();
+            cx.notify();
+            return;
+        }
+        if query.chars().count() > 200 {
+            self.youtube_message = "Search terms must be 200 characters or fewer.".into();
+            cx.notify();
+            return;
+        }
+        let result = self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(youtube::Command::Search(query.to_string())));
+        match result {
+            Ok(()) => {
+                self.youtube_searching = true;
+                self.youtube_results.clear();
+                self.youtube_message = "Searching…".into();
+            }
+            Err(error) => {
+                self.youtube_message = error;
+            }
+        }
+        cx.notify();
+    }
     fn show_youtube(&mut self, cx: &mut Context<Self>) {
         self.page = Page::YouTube;
         self.pause_teams();
@@ -582,6 +623,22 @@ impl Render for Home {
             while let Ok(update) = job.updates.try_recv() {
                 match update {
                     youtube::Update::Status(status) => self.youtube_status = Some(status),
+                    youtube::Update::Search(result) => {
+                        self.youtube_searching = false;
+                        match result {
+                            Ok(tracks) => {
+                                self.youtube_message = if tracks.is_empty() {
+                                    "No YouTube Music results found.".into()
+                                } else {
+                                    String::new()
+                                };
+                                self.youtube_results = tracks;
+                            }
+                            Err(error) => {
+                                self.youtube_message = error;
+                            }
+                        }
+                    }
                     youtube::Update::Library(result) => match result {
                         Ok(library) => {
                             self.youtube_library = Some(library);
@@ -591,7 +648,11 @@ impl Render for Home {
                         }
                     },
                     youtube::Update::Action(result) => {
-                        self.youtube_message = result.err().unwrap_or_default();
+                        if let Err(error) = result {
+                            self.youtube_message = error;
+                        } else if !self.youtube_searching {
+                            self.youtube_message.clear();
+                        }
                     }
                 }
             }
@@ -981,6 +1042,7 @@ impl Render for Home {
         let mut youtube_view = div()
             .id("youtube-view")
             .w_full()
+            .min_w(px(0.))
             .h_full()
             .p(px(24.))
             .overflow_y_scroll()
@@ -990,6 +1052,34 @@ impl Render for Home {
             .bg(rgb(0x171719))
             .text_color(rgb(0xf5f5f7))
             .child(div().text_size(px(28.)).child("YouTube Music"));
+        if let Some(input) = &self.youtube_search {
+            let mut search_button = div()
+                .id("youtube-search-submit")
+                .flex_none()
+                .px(px(16.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(rgb(0x9f232d))
+                .child(if self.youtube_searching {
+                    "Searching…"
+                } else {
+                    "Search"
+                });
+            if !self.youtube_searching {
+                search_button = search_button
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.search_youtube(cx)));
+            }
+            youtube_view = youtube_view.child(
+                div()
+                    .flex()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(search_button),
+            );
+        }
         if let Some(status) = &self.youtube_status {
             if status.current_item_id.is_some() {
                 let volume = status.current_volume_percent;
@@ -1039,11 +1129,72 @@ impl Render for Home {
         if !self.youtube_message.is_empty() {
             youtube_view = youtube_view.child(self.youtube_message.clone());
         }
+        if !self.youtube_results.is_empty() {
+            youtube_view = youtube_view.child(div().text_size(px(20.)).child("Search results"));
+            for (index, track) in self.youtube_results.iter().enumerate() {
+                let play_track = track.clone();
+                let save_track = track.clone();
+                let saved = self.youtube_library.as_ref().is_some_and(|library| {
+                    library
+                        .saved_tracks
+                        .iter()
+                        .any(|item| item.video_id == track.video_id)
+                });
+                let mut save_button = div()
+                    .id(gpui::SharedString::from(format!("youtube-save-{index}")))
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x38383d))
+                    .child(if saved { "Saved" } else { "Save" });
+                if !saved {
+                    save_button = save_button.cursor_pointer().on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.send_youtube(youtube::Command::Save(save_track.clone()), cx)
+                        },
+                    ));
+                }
+                youtube_view = youtube_view.child(
+                    div()
+                        .flex()
+                        .min_w(px(0.))
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!("youtube-result-{index}")))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .p(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x29292d))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_youtube(
+                                        youtube::Command::Play(play_track.clone()),
+                                        cx,
+                                    )
+                                }))
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(format!(
+                                            "{}  ·  {}",
+                                            track.title, track.artist_name
+                                        )),
+                                ),
+                        )
+                        .child(save_button),
+                );
+            }
+        }
         youtube_view = youtube_view.child(div().text_size(px(20.)).child("Saved songs"));
         if let Some(library) = &self.youtube_library {
             if library.saved_tracks.is_empty() {
-                youtube_view =
-                    youtube_view.child("No saved songs. Search is not yet available in GPUI.");
+                youtube_view = youtube_view.child("No saved songs yet.");
             }
             for (index, track) in library.saved_tracks.iter().enumerate() {
                 let selected = track.clone();
@@ -1053,11 +1204,18 @@ impl Render for Home {
                         .p(px(10.))
                         .rounded(px(8.))
                         .bg(rgb(0x29292d))
+                        .min_w(px(0.))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.send_youtube(youtube::Command::Play(selected.clone()), cx)
                         }))
-                        .child(format!("{}  ·  {}", track.title, track.artist_name)),
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(format!("{}  ·  {}", track.title, track.artist_name)),
+                        ),
                 );
             }
         } else {
@@ -1395,15 +1553,25 @@ impl Render for Home {
         div()
             .id("astrodeck-root")
             .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
-            .on_key_down(|event: &gpui::KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if !event.is_held
                     && ((event.keystroke.key == "escape" && window.is_fullscreen())
                         || event.keystroke.key == "f11")
                 {
                     window.toggle_fullscreen();
                     cx.stop_propagation();
+                } else if !event.is_held
+                    && event.keystroke.key == "enter"
+                    && this.page == Page::YouTube
+                    && this
+                        .youtube_search
+                        .as_ref()
+                        .is_some_and(|input| input.read(cx).is_focused(window))
+                {
+                    this.search_youtube(cx);
+                    cx.stop_propagation();
                 }
-            })
+            }))
             .size_full()
             .flex()
             .bg(rgb(if self.page != Page::Home {
@@ -1415,7 +1583,9 @@ impl Render for Home {
             .child(
                 div()
                     .id("navigation")
-                    .w(px(80.))
+                    .w(px(112.))
+                    .flex_none()
+                    .whitespace_nowrap()
                     .h_full()
                     .overflow_y_scroll()
                     .flex()
@@ -1549,6 +1719,7 @@ impl Render for Home {
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.))
                     .h_full()
                     .flex()
                     .items_center()
@@ -1613,6 +1784,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
             },
             move |window, cx| {
                 let view = cx.new(|cx| {
+                    let youtube_search =
+                        cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
                     cx.spawn(async move |this, cx| loop {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -1650,6 +1823,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_status: None,
                         youtube_library: None,
                         youtube_message: String::new(),
+                        youtube_search: Some(youtube_search),
+                        youtube_results: Vec::new(),
+                        youtube_searching: false,
                     };
                     home.resume_weather();
                     home.resume_media();
@@ -1698,6 +1874,7 @@ fn main() {
     };
 
     Application::new().run(|cx: &mut App| {
+        text_input::bind_keys(cx);
         #[cfg(windows)]
         {
             use std::{cell::RefCell, rc::Rc};
@@ -1835,6 +2012,9 @@ mod tests {
             youtube_status: None,
             youtube_library: None,
             youtube_message: String::new(),
+            youtube_search: None,
+            youtube_results: Vec::new(),
+            youtube_searching: false,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
