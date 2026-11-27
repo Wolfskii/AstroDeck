@@ -410,7 +410,10 @@ pub fn search(state: &YouTubeMusicState, query: &str) -> Result<Vec<YouTubeSearc
         return Ok(Vec::new());
     }
     let tracks = runtime()
-        .block_on(state.api.search_songs(query))
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), state.api.search_songs(query)).await
+        })
+        .map_err(|_| "YouTube Music search timed out.".to_string())?
         .map_err(|error| format!("YouTube Music search failed: {error}"))?;
     Ok(tracks
         .into_iter()
