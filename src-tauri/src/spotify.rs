@@ -949,11 +949,7 @@ fn persist_client_file(spotify: &SpotifyState) -> Result<(), String> {
     fs::write(store_path, json).map_err(|e| e.to_string())
 }
 
-fn migrate_legacy_spotify_files(app: &tauri::AppHandle, new_base: &PathBuf) {
-    let Ok(home) = app.path().home_dir() else {
-        return;
-    };
-
+fn migrate_legacy_spotify_files(home: &std::path::Path, new_base: &std::path::Path) {
     let old_base = if cfg!(windows) {
         home.join("AppData").join("Roaming").join("com.taptapdeck.app")
     } else if cfg!(target_os = "macos") {
@@ -964,7 +960,7 @@ fn migrate_legacy_spotify_files(app: &tauri::AppHandle, new_base: &PathBuf) {
         home.join(".local").join("share").join("com.taptapdeck.app")
     };
 
-    if old_base == *new_base {
+    if old_base == new_base {
         return;
     }
 
@@ -986,8 +982,24 @@ pub fn init(app: &tauri::AppHandle, spotify: &SpotifyState) -> Result<(), String
         .path()
         .app_local_data_dir()
         .map_err(|e| e.to_string())?;
-    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    migrate_legacy_spotify_files(app, &base);
+    let home = app.path().home_dir().ok();
+    init_from_paths(spotify, &base, home.as_deref())?;
+
+    let mut handle = spotify.app_handle.lock().map_err(|e| e.to_string())?;
+    *handle = Some(app.clone());
+    Ok(())
+}
+
+/// Load the Spotify service independently of the UI framework.
+fn init_from_paths(
+    spotify: &SpotifyState,
+    base: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Result<(), String> {
+    fs::create_dir_all(base).map_err(|e| e.to_string())?;
+    if let Some(home) = home {
+        migrate_legacy_spotify_files(home, base);
+    }
 
     let client_store_path = base.join("spotify_client.json");
     let token_path = base.join("spotify_tokens.json");
@@ -1029,11 +1041,6 @@ pub fn init(app: &tauri::AppHandle, spotify: &SpotifyState) -> Result<(), String
                 }
             }
         }
-    }
-
-    {
-        let mut handle = spotify.app_handle.lock().map_err(|e| e.to_string())?;
-        *handle = Some(app.clone());
     }
 
     if token_path.exists() {
