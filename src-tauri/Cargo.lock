@@ -203,28 +203,20 @@ name = "astrodeck"
 version = "0.2.7"
 dependencies = [
  "astrodeck-core",
+ "astrodeck-spotify",
  "astrodeck-youtube",
  "base64 0.22.1",
- "bytes",
  "dotenv",
  "env_logger",
  "flate2",
  "futures-util",
- "http",
- "librespot-core",
- "librespot-metadata",
- "librespot-playback",
- "librespot-protocol",
  "log",
  "media-remote",
  "notify",
- "protobuf",
- "rand 0.8.5",
  "reqwest 0.12.28",
  "rustfft",
  "serde",
  "serde_json",
- "sha2",
  "sysinfo 0.33.1",
  "tauri",
  "tauri-build",
@@ -252,6 +244,29 @@ dependencies = [
  "tokio-tungstenite 0.24.0",
  "url",
  "windows 0.58.0",
+]
+
+[[package]]
+name = "astrodeck-spotify"
+version = "0.2.7"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "http",
+ "librespot-core",
+ "librespot-metadata",
+ "librespot-playback",
+ "librespot-protocol",
+ "log",
+ "protobuf",
+ "rand 0.8.5",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
 ]
 
 [[package]]

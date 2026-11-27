@@ -252,7 +252,7 @@ pub struct SpotifyState {
     current_user_id: Mutex<Option<String>>,
 }
 
-pub(crate) struct SpotifyHooks {
+pub struct SpotifyHooks {
     pub publish_status: Box<dyn Fn(&SpotifyStatus) + Send + Sync>,
     pub pinned_playlists: Box<dyn Fn() -> Vec<String> + Send + Sync>,
 }
@@ -983,7 +983,7 @@ fn migrate_legacy_spotify_files(home: &std::path::Path, new_base: &std::path::Pa
 }
 
 /// Load the Spotify service independently of the UI framework.
-pub(crate) fn init_from_paths(
+pub fn init_from_paths(
     spotify: &Arc<SpotifyState>,
     base: &std::path::Path,
     home: Option<&std::path::Path>,
