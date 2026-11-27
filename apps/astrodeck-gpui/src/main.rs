@@ -6,6 +6,7 @@ use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
 #[cfg(windows)]
 mod tray;
+mod weather;
 
 #[cfg(windows)]
 struct Identity {
@@ -45,6 +46,20 @@ struct Home {
     performance_selected: bool,
     performance: Option<Receiver<SystemSnapshot>>,
     snapshot: Option<SystemSnapshot>,
+    weather_job: Option<WeatherJob>,
+    weather: Option<weather::Weather>,
+    weather_status: String,
+}
+
+struct WeatherJob {
+    updates: Receiver<Result<weather::Weather, String>>,
+    stop: mpsc::Sender<()>,
+}
+
+impl Drop for WeatherJob {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+    }
 }
 
 fn parse_color(value: &str, fallback: u32) -> u32 {
@@ -88,6 +103,31 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn resume_weather(&mut self) {
+        if self.weather_job.is_some() {
+            return;
+        }
+        let (updates_tx, updates) = mpsc::channel();
+        let (stop, stop_rx) = mpsc::channel();
+        let location = self.preferences.clock_location.clone();
+        let unit = self.preferences.temperature_unit.clone();
+        std::thread::spawn(move || loop {
+            let result = weather::fetch(&location, &unit);
+            if updates_tx.send(result).is_err() {
+                break;
+            }
+            match stop_rx.recv_timeout(Duration::from_secs(15 * 60)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        });
+        self.weather_job = Some(WeatherJob { updates, stop });
+    }
+
+    fn pause_weather(&mut self) {
+        self.weather_job = None;
+    }
+
     fn show_performance(&mut self, cx: &mut Context<Self>) {
         self.performance_selected = true;
         self.resume_sampling();
@@ -128,6 +168,20 @@ impl Render for Home {
         if let Some(rx) = &self.performance {
             while let Ok(snapshot) = rx.try_recv() {
                 self.snapshot = Some(snapshot);
+            }
+        }
+        if let Some(job) = &self.weather_job {
+            while let Ok(update) = job.updates.try_recv() {
+                match update {
+                    Ok(weather) => {
+                        self.weather = Some(weather);
+                        self.weather_status.clear();
+                    }
+                    Err(error) => {
+                        self.weather = None;
+                        self.weather_status = error;
+                    }
+                }
             }
         }
         let now = Local::now();
@@ -207,6 +261,23 @@ impl Render for Home {
             .text_size(px(20.))
             .child(div().text_size(px(32.)).child("Performance"))
             .children(details.into_iter().map(|line| div().child(line)));
+        let weather = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .text_color(rgb(0xf5f5f7))
+            .when_some(self.weather.as_ref(), |view, weather| {
+                view.child(div().text_size(px(22.)).child(weather.label))
+                    .child(
+                        div()
+                            .text_size(px(64.))
+                            .child(format!("{:.0}°", weather.temperature)),
+                    )
+                    .child(div().text_size(px(20.)).child(weather.city.clone()))
+            })
+            .when(self.weather.is_none(), |view| {
+                view.child(div().text_size(px(16.)).child(self.weather_status.clone()))
+            });
         div()
             .size_full()
             .flex()
@@ -259,7 +330,17 @@ impl Render for Home {
                     .items_center()
                     .justify_center()
                     .when(self.performance_selected, |view| view.child(panel))
-                    .when(!self.performance_selected, |view| view.child(clock)),
+                    .when(!self.performance_selected, |view| {
+                        view.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_around()
+                                .items_center()
+                                .child(clock)
+                                .child(weather),
+                        )
+                    }),
             )
     }
 }
@@ -306,12 +387,17 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     }
                 })
                 .detach();
-                Home {
+                let mut home = Home {
                     preferences: existing_preferences(),
                     performance_selected: false,
                     performance: None,
                     snapshot: None,
-                }
+                    weather_job: None,
+                    weather: None,
+                    weather_status: "Finding location…".into(),
+                };
+                home.resume_weather();
+                home
             });
             #[cfg(windows)]
             if tray_available {
@@ -322,6 +408,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     }
                     let _ = view.update(cx, |view, cx| {
                         view.pause_sampling();
+                        view.pause_weather();
                         cx.notify();
                     });
                     false
@@ -371,6 +458,7 @@ fn main() {
                                                         .update(cx, |view, window, cx| {
                                                             set_window_visible(window, true);
                                                             view.resume_sampling();
+                                                            view.resume_weather();
                                                             cx.notify();
                                                             window.activate_window()
                                                         })
@@ -440,6 +528,9 @@ mod tests {
             performance_selected: true,
             performance: None,
             snapshot: None,
+            weather_job: None,
+            weather: None,
+            weather_status: String::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
