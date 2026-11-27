@@ -96,6 +96,11 @@ struct Home {
     youtube_search: Option<gpui::Entity<text_input::TextInput>>,
     youtube_results: Vec<astrodeck_youtube::YouTubeSearchTrack>,
     youtube_searching: bool,
+    youtube_playlist_name: Option<gpui::Entity<text_input::TextInput>>,
+    youtube_playlist_id: Option<String>,
+    youtube_add_track: Option<astrodeck_youtube::YouTubeSearchTrack>,
+    youtube_playlist_creating: bool,
+    youtube_scroll: gpui::ScrollHandle,
 }
 
 struct WeatherJob {
@@ -244,6 +249,35 @@ fn existing_preferences() -> AppPreferences {
 }
 
 impl Home {
+    fn create_youtube_playlist(&mut self, cx: &mut Context<Self>) {
+        if self.youtube_playlist_creating {
+            return;
+        }
+        let name = self
+            .youtube_playlist_name
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default();
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 100 {
+            self.youtube_message = "Enter a playlist name of 100 characters or fewer.".into();
+            cx.notify();
+            return;
+        }
+        let result = self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(youtube::Command::CreatePlaylist(name.to_string())));
+        match result {
+            Ok(()) => {
+                self.youtube_playlist_creating = true;
+                self.youtube_message = "Creating playlist…".into();
+            }
+            Err(error) => self.youtube_message = error,
+        }
+        cx.notify();
+    }
     fn search_youtube(&mut self, cx: &mut Context<Self>) {
         if self.youtube_searching {
             return;
@@ -637,6 +671,19 @@ impl Render for Home {
                             Err(error) => {
                                 self.youtube_message = error;
                             }
+                        }
+                    }
+                    youtube::Update::PlaylistCreated(result) => {
+                        self.youtube_playlist_creating = false;
+                        match result {
+                            Ok(library) => {
+                                self.youtube_library = Some(library);
+                                self.youtube_message.clear();
+                                if let Some(input) = &self.youtube_playlist_name {
+                                    input.update(cx, |input, cx| input.clear(cx));
+                                }
+                            }
+                            Err(error) => self.youtube_message = error,
                         }
                     }
                     youtube::Update::Library(result) => match result {
@@ -1046,6 +1093,7 @@ impl Render for Home {
             .h_full()
             .p(px(24.))
             .overflow_y_scroll()
+            .track_scroll(&self.youtube_scroll)
             .flex()
             .flex_col()
             .gap(px(14.))
@@ -1078,6 +1126,34 @@ impl Render for Home {
                     .gap(px(10.))
                     .child(div().flex_1().min_w(px(0.)).child(input.clone()))
                     .child(search_button),
+            );
+        }
+        if let Some(input) = &self.youtube_playlist_name {
+            let mut create = div()
+                .id("youtube-create-playlist")
+                .flex_none()
+                .px(px(16.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(rgb(0x38383d))
+                .child(if self.youtube_playlist_creating {
+                    "Creating…"
+                } else {
+                    "Create playlist"
+                });
+            if !self.youtube_playlist_creating {
+                create = create
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.create_youtube_playlist(cx)));
+            }
+            youtube_view = youtube_view.child(
+                div()
+                    .flex()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(create),
             );
         }
         if let Some(status) = &self.youtube_status {
@@ -1129,11 +1205,63 @@ impl Render for Home {
         if !self.youtube_message.is_empty() {
             youtube_view = youtube_view.child(self.youtube_message.clone());
         }
+        if let Some(track) = &self.youtube_add_track {
+            let mut picker = div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .p(px(12.))
+                .rounded(px(8.))
+                .bg(rgb(0x29292d))
+                .child(format!("Add {} to:", track.title));
+            if let Some(library) = &self.youtube_library {
+                if library.playlists.is_empty() {
+                    picker = picker.child("Create a playlist first.");
+                }
+                for (index, playlist) in library.playlists.iter().enumerate() {
+                    let playlist_id = playlist.id.clone();
+                    let selected = track.clone();
+                    picker = picker.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "youtube-pick-playlist-{index}"
+                            )))
+                            .cursor_pointer()
+                            .p(px(8.))
+                            .bg(rgb(0x38383d))
+                            .rounded(px(6.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.youtube_add_track = None;
+                                this.send_youtube(
+                                    youtube::Command::AddToPlaylist(
+                                        playlist_id.clone(),
+                                        selected.clone(),
+                                    ),
+                                    cx,
+                                );
+                            }))
+                            .child(playlist.name.clone()),
+                    );
+                }
+            }
+            picker = picker.child(
+                div()
+                    .id("youtube-pick-cancel")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.youtube_add_track = None;
+                        cx.notify();
+                    }))
+                    .child("Cancel"),
+            );
+            youtube_view = youtube_view.child(picker);
+        }
         if !self.youtube_results.is_empty() {
             youtube_view = youtube_view.child(div().text_size(px(20.)).child("Search results"));
             for (index, track) in self.youtube_results.iter().enumerate() {
                 let play_track = track.clone();
                 let save_track = track.clone();
+                let add_track = track.clone();
                 let saved = self.youtube_library.as_ref().is_some_and(|library| {
                     library
                         .saved_tracks
@@ -1172,7 +1300,7 @@ impl Render for Home {
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.send_youtube(
-                                        youtube::Command::Play(play_track.clone()),
+                                        youtube::Command::Play(play_track.clone(), None),
                                         cx,
                                     )
                                 }))
@@ -1187,36 +1315,182 @@ impl Render for Home {
                                         )),
                                 ),
                         )
-                        .child(save_button),
+                        .child(save_button)
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!("youtube-add-{index}")))
+                                .flex_none()
+                                .px(px(12.))
+                                .py(px(8.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x38383d))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.youtube_add_track = Some(add_track.clone());
+                                    this.youtube_scroll.set_offset(point(px(0.), px(0.)));
+                                    cx.notify();
+                                }))
+                                .child("Add…"),
+                        ),
                 );
             }
         }
-        youtube_view = youtube_view.child(div().text_size(px(20.)).child("Saved songs"));
         if let Some(library) = &self.youtube_library {
-            if library.saved_tracks.is_empty() {
-                youtube_view = youtube_view.child("No saved songs yet.");
-            }
-            for (index, track) in library.saved_tracks.iter().enumerate() {
-                let selected = track.clone();
+            youtube_view = youtube_view.child(div().text_size(px(20.)).child("Playlists"));
+            youtube_view = youtube_view.child(
+                div()
+                    .id("youtube-all-songs")
+                    .cursor_pointer()
+                    .p(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(if self.youtube_playlist_id.is_none() {
+                        0x49494f
+                    } else {
+                        0x29292d
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.youtube_playlist_id = None;
+                        cx.notify();
+                    }))
+                    .child("All saved songs"),
+            );
+            for (index, playlist) in library.playlists.iter().enumerate() {
+                let id = playlist.id.clone();
+                let selected = self.youtube_playlist_id.as_deref() == Some(id.as_str());
                 youtube_view = youtube_view.child(
                     div()
-                        .id(gpui::SharedString::from(format!("youtube-track-{index}")))
-                        .p(px(10.))
+                        .id(gpui::SharedString::from(format!(
+                            "youtube-playlist-{index}"
+                        )))
+                        .cursor_pointer()
+                        .p(px(8.))
                         .rounded(px(8.))
-                        .bg(rgb(0x29292d))
-                        .min_w(px(0.))
+                        .bg(rgb(if selected { 0x49494f } else { 0x29292d }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.youtube_playlist_id = Some(id.clone());
+                            cx.notify();
+                        }))
+                        .child(format!(
+                            "{}  ·  {} songs",
+                            playlist.name,
+                            playlist.track_ids.len()
+                        )),
+                );
+            }
+            let selected_playlist = self
+                .youtube_playlist_id
+                .as_ref()
+                .and_then(|id| library.playlists.iter().find(|playlist| &playlist.id == id));
+            let tracks: Vec<&astrodeck_youtube::YouTubeSearchTrack> = if let Some(playlist) =
+                selected_playlist
+            {
+                youtube_view =
+                    youtube_view.child(div().text_size(px(20.)).child(playlist.name.clone()));
+                let tracks: Vec<_> = playlist
+                    .track_ids
+                    .iter()
+                    .filter_map(|id| {
+                        library
+                            .saved_tracks
+                            .iter()
+                            .find(|track| &track.video_id == id)
+                    })
+                    .collect();
+                if tracks.len() < playlist.track_ids.len() {
+                    youtube_view =
+                        youtube_view.child("Some songs are missing from the guest library.");
+                }
+                if playlist.id == "liked" {
+                    youtube_view =
+                        youtube_view.child("Removing liked songs here is not yet supported.");
+                }
+                tracks
+            } else {
+                youtube_view = youtube_view.child(div().text_size(px(20.)).child("Saved songs"));
+                library.saved_tracks.iter().collect()
+            };
+            if tracks.is_empty() {
+                youtube_view = youtube_view.child("No songs here yet.");
+            }
+            for (index, track) in tracks.into_iter().enumerate() {
+                let selected = track.clone();
+                let add_track = track.clone();
+                let playback_playlist = selected_playlist.map(|playlist| playlist.id.clone());
+                let mut row = div()
+                    .flex()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!("youtube-track-{index}")))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .p(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x29292d))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.send_youtube(
+                                    youtube::Command::Play(
+                                        selected.clone(),
+                                        playback_playlist.clone(),
+                                    ),
+                                    cx,
+                                )
+                            }))
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(format!("{}  ·  {}", track.title, track.artist_name)),
+                            ),
+                    );
+                row = row.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "youtube-library-add-{index}"
+                        )))
+                        .flex_none()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x38383d))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send_youtube(youtube::Command::Play(selected.clone()), cx)
+                            this.youtube_add_track = Some(add_track.clone());
+                            this.youtube_scroll.set_offset(point(px(0.), px(0.)));
+                            cx.notify();
                         }))
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(format!("{}  ·  {}", track.title, track.artist_name)),
-                        ),
+                        .child("Add…"),
                 );
+                if let Some(playlist) = selected_playlist.filter(|playlist| playlist.id != "liked")
+                {
+                    let playlist_id = playlist.id.clone();
+                    let track_id = track.video_id.clone();
+                    row = row.child(
+                        div()
+                            .id(gpui::SharedString::from(format!("youtube-remove-{index}")))
+                            .flex_none()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x38383d))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.send_youtube(
+                                    youtube::Command::RemoveFromPlaylist(
+                                        playlist_id.clone(),
+                                        track_id.clone(),
+                                    ),
+                                    cx,
+                                )
+                            }))
+                            .child("Remove"),
+                    );
+                }
+                youtube_view = youtube_view.child(row);
             }
         } else {
             youtube_view = youtube_view.child("Loading saved songs…");
@@ -1570,6 +1844,16 @@ impl Render for Home {
                 {
                     this.search_youtube(cx);
                     cx.stop_propagation();
+                } else if !event.is_held
+                    && event.keystroke.key == "enter"
+                    && this.page == Page::YouTube
+                    && this
+                        .youtube_playlist_name
+                        .as_ref()
+                        .is_some_and(|input| input.read(cx).is_focused(window))
+                {
+                    this.create_youtube_playlist(cx);
+                    cx.stop_propagation();
                 }
             }))
             .size_full()
@@ -1786,6 +2070,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                 let view = cx.new(|cx| {
                     let youtube_search =
                         cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
+                    let youtube_playlist_name =
+                        cx.new(|cx| text_input::TextInput::new("New playlist name", cx));
                     cx.spawn(async move |this, cx| loop {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -1826,6 +2112,11 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_search: Some(youtube_search),
                         youtube_results: Vec::new(),
                         youtube_searching: false,
+                        youtube_playlist_name: Some(youtube_playlist_name),
+                        youtube_playlist_id: None,
+                        youtube_add_track: None,
+                        youtube_playlist_creating: false,
+                        youtube_scroll: gpui::ScrollHandle::new(),
                     };
                     home.resume_weather();
                     home.resume_media();
@@ -2015,6 +2306,11 @@ mod tests {
             youtube_search: None,
             youtube_results: Vec::new(),
             youtube_searching: false,
+            youtube_playlist_name: None,
+            youtube_playlist_id: None,
+            youtube_add_track: None,
+            youtube_playlist_creating: false,
+            youtube_scroll: gpui::ScrollHandle::new(),
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

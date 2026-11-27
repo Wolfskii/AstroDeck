@@ -14,9 +14,10 @@ launch actions and display raster or SVG button images. Built-in integration act
 switching, and live plugin reload are not yet supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.
-YouTube Music can search, save songs to the existing guest library, and play
-saved songs with basic transport and volume controls. Playlists and the full
-player layout are not yet available in GPUI; Spotify is not yet connected.
+YouTube Music can search, save songs to the existing guest library, play songs
+with basic transport and volume controls, and create and manage guest playlists.
+Removing songs from the special Liked songs playlist and the full player layout
+are not yet available in GPUI; Spotify is not yet connected.
 Weather uses the existing GeoJS and Open-Meteo
 providers, but the browser geolocation fallback, weather icons, and animated
 backgrounds are not yet ported. Its appearance is not yet a

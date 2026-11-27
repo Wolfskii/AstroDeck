@@ -12,7 +12,10 @@ pub enum Command {
     RefreshLibrary,
     Search(String),
     Save(YouTubeSearchTrack),
-    Play(YouTubeSearchTrack),
+    CreatePlaylist(String),
+    AddToPlaylist(String, YouTubeSearchTrack),
+    RemoveFromPlaylist(String, String),
+    Play(YouTubeSearchTrack, Option<String>),
     Toggle,
     Pause,
     Previous,
@@ -24,6 +27,7 @@ pub enum Update {
     Library(Result<YouTubeLocalLibrary, String>),
     Status(YouTubeStatus),
     Search(Result<Vec<YouTubeSearchTrack>, String>),
+    PlaylistCreated(Result<YouTubeLocalLibrary, String>),
     Action(Result<(), String>),
 }
 
@@ -92,9 +96,39 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             let _ = tx.send(Update::Action(Err(error)));
                         }
                     },
+                    Command::CreatePlaylist(name) => {
+                        let _ = tx.send(Update::PlaylistCreated(service::create_playlist(
+                            &state, name,
+                        )));
+                    }
+                    Command::AddToPlaylist(playlist, track) => {
+                        let result = service::add_track_with_metadata(&state, playlist, track);
+                        match result {
+                            Ok(library) => {
+                                let _ = tx.send(Update::Library(Ok(library)));
+                                let _ = tx.send(Update::Action(Ok(())));
+                            }
+                            Err(error) => {
+                                let _ = tx.send(Update::Action(Err(error)));
+                            }
+                        }
+                    }
+                    Command::RemoveFromPlaylist(playlist, track) => {
+                        match service::remove_track_from_playlist(&state, playlist, track) {
+                            Ok(library) => {
+                                let _ = tx.send(Update::Library(Ok(library)));
+                                let _ = tx.send(Update::Action(Ok(())));
+                            }
+                            Err(error) => {
+                                let _ = tx.send(Update::Action(Err(error)));
+                            }
+                        }
+                    }
                     action => {
                         let result = match action {
-                            Command::Play(track) => service::play(&state, track, None),
+                            Command::Play(track, playlist) => {
+                                service::play(&state, track, playlist)
+                            }
                             Command::Toggle => service::toggle_play(&state),
                             Command::Pause => {
                                 service::pause(&state);
@@ -105,7 +139,12 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             Command::Volume(value) => {
                                 service::set_volume(&state, value).map(|_| ())
                             }
-                            Command::RefreshLibrary | Command::Search(_) | Command::Save(_) => {
+                            Command::RefreshLibrary
+                            | Command::Search(_)
+                            | Command::Save(_)
+                            | Command::CreatePlaylist(_)
+                            | Command::AddToPlaylist(_, _)
+                            | Command::RemoveFromPlaylist(_, _) => {
                                 unreachable!()
                             }
                         };
@@ -189,6 +228,61 @@ mod tests {
                 }
                 Update::Action(Err(error)) => panic!("save failed: {error}"),
                 _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn worker_creates_playlist_and_adds_and_removes_track() {
+        let temp = tempfile::tempdir().unwrap();
+        let worker = start(Some(temp.path().to_path_buf())).unwrap();
+        worker.send(Command::CreatePlaylist("Mix".into())).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let id = loop {
+            if let Update::PlaylistCreated(result) = worker
+                .updates
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+            {
+                break result.unwrap().playlists[0].id.clone();
+            }
+        };
+        let track = YouTubeSearchTrack {
+            video_id: "example".into(),
+            title: "Song".into(),
+            artist_name: "Artist".into(),
+            album_name: None,
+            cover_art_url: None,
+            duration_ms: None,
+        };
+        worker
+            .send(Command::AddToPlaylist(id.clone(), track))
+            .unwrap();
+        loop {
+            if let Update::Library(result) = worker
+                .updates
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+            {
+                let library = result.unwrap();
+                assert_eq!(library.playlists[0].track_ids, ["example"]);
+                assert_eq!(library.saved_tracks[0].video_id, "example");
+                break;
+            }
+        }
+        worker
+            .send(Command::RemoveFromPlaylist(id, "example".into()))
+            .unwrap();
+        loop {
+            if let Update::Library(result) = worker
+                .updates
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+            {
+                let library = result.unwrap();
+                assert!(library.playlists[0].track_ids.is_empty());
+                assert_eq!(library.saved_tracks[0].video_id, "example");
+                break;
             }
         }
     }
