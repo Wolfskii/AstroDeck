@@ -41,9 +41,16 @@ use gpui::{
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Performance,
+    Weather,
+}
+
 struct Home {
     preferences: AppPreferences,
-    performance_selected: bool,
+    page: Page,
     performance: Option<Receiver<SystemSnapshot>>,
     snapshot: Option<SystemSnapshot>,
     weather_job: Option<WeatherJob>,
@@ -129,13 +136,13 @@ impl Home {
     }
 
     fn show_performance(&mut self, cx: &mut Context<Self>) {
-        self.performance_selected = true;
+        self.page = Page::Performance;
         self.resume_sampling();
         cx.notify();
     }
 
     fn resume_sampling(&mut self) {
-        if !self.performance_selected {
+        if self.page != Page::Performance {
             return;
         }
         if self.performance.is_some() {
@@ -157,7 +164,13 @@ impl Home {
     }
 
     fn show_home(&mut self, cx: &mut Context<Self>) {
-        self.performance_selected = false;
+        self.page = Page::Home;
+        self.pause_sampling();
+        cx.notify();
+    }
+
+    fn show_weather(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Weather;
         self.pause_sampling();
         cx.notify();
     }
@@ -261,7 +274,13 @@ impl Render for Home {
             .text_size(px(20.))
             .child(div().text_size(px(32.)).child("Performance"))
             .children(details.into_iter().map(|line| div().child(line)));
+        let weather_enabled = !self
+            .preferences
+            .disabled_apps
+            .iter()
+            .any(|id| id == "weather");
         let weather = div()
+            .id("home-weather")
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -277,15 +296,63 @@ impl Render for Home {
             })
             .when(self.weather.is_none(), |view| {
                 view.child(div().text_size(px(16.)).child(self.weather_status.clone()))
+            })
+            .when(weather_enabled, |view| {
+                view.cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.show_weather(cx)))
+            });
+        let forecast = div()
+            .id("weather-forecast")
+            .h_full()
+            .w_full()
+            .p(px(32.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .text_color(rgb(0xf5f5f7))
+            .when_some(self.weather.as_ref(), |view, weather| {
+                let view = view
+                    .child(div().text_size(px(22.)).child(weather.city.clone()))
+                    .child(
+                        div()
+                            .text_size(px(64.))
+                            .child(format!("{:.0}°", weather.temperature)),
+                    )
+                    .child(div().text_size(px(24.)).child(weather.label))
+                    .when_some(weather.rain_chance, |view, rain| {
+                        view.child(format!("Chance of rain {rain:.0}%"))
+                    })
+                    .when_some(weather.humidity, |view, humidity| {
+                        view.child(format!("Humidity {humidity:.0}%"))
+                    });
+                view.children(weather.days.iter().map(|day| {
+                    let date = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
+                        .map(|date| date.format("%a %d %b").to_string())
+                        .unwrap_or_else(|_| day.date.clone());
+                    let rain = day
+                        .rain_chance
+                        .map(|rain| format!(" · Rain {rain:.0}%"))
+                        .unwrap_or_default();
+                    div().text_size(px(18.)).child(format!(
+                        "{date}  ·  {}  ·  {:.0}° / {:.0}°{rain}",
+                        day.label, day.low, day.high
+                    ))
+                }))
+            })
+            .when(self.weather.is_none(), |view| {
+                view.child(self.weather_status.clone())
             });
         div()
             .size_full()
             .flex()
-            .bg(rgb(if self.performance_selected {
-                0x101116
-            } else {
-                background
-            }))
+            .bg(rgb(
+                if self.page == Page::Performance || self.page == Page::Weather {
+                    0x101116
+                } else {
+                    background
+                },
+            ))
             .font_family("Segoe UI")
             .child(
                 div()
@@ -320,7 +387,16 @@ impl Render for Home {
                                     .child("Stats"),
                             )
                         },
-                    ),
+                    )
+                    .when(weather_enabled, |nav| {
+                        nav.child(
+                            div()
+                                .id("weather")
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| this.show_weather(cx)))
+                                .child("Weather"),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -329,8 +405,9 @@ impl Render for Home {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(self.performance_selected, |view| view.child(panel))
-                    .when(!self.performance_selected, |view| {
+                    .when(self.page == Page::Performance, |view| view.child(panel))
+                    .when(self.page == Page::Weather, |view| view.child(forecast))
+                    .when(self.page == Page::Home, |view| {
                         view.child(
                             div()
                                 .w_full()
@@ -389,7 +466,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                 .detach();
                 let mut home = Home {
                     preferences: existing_preferences(),
-                    performance_selected: false,
+                    page: Page::Home,
                     performance: None,
                     snapshot: None,
                     weather_job: None,
@@ -501,7 +578,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_home_date, parse_color, AppPreferences, Home};
+    use super::{format_home_date, parse_color, AppPreferences, Home, Page};
 
     #[test]
     fn date_matches_home_ordinal_format() {
@@ -525,7 +602,7 @@ mod tests {
     fn sampling_can_pause_and_resume_without_losing_selected_view() {
         let mut view = Home {
             preferences: AppPreferences::default(),
-            performance_selected: true,
+            page: Page::Performance,
             performance: None,
             snapshot: None,
             weather_job: None,
@@ -536,7 +613,7 @@ mod tests {
         assert!(view.performance.is_some());
         view.pause_sampling();
         assert!(view.performance.is_none());
-        assert!(view.performance_selected);
+        assert!(view.page == Page::Performance);
         view.resume_sampling();
         assert!(view.performance.is_some());
         view.pause_sampling();

@@ -8,6 +8,18 @@ pub struct Weather {
     pub city: String,
     pub temperature: f64,
     pub label: &'static str,
+    pub humidity: Option<f64>,
+    pub rain_chance: Option<f64>,
+    pub days: Vec<WeatherDay>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WeatherDay {
+    pub date: String,
+    pub label: &'static str,
+    pub high: f64,
+    pub low: f64,
+    pub rain_chance: Option<f64>,
 }
 
 fn label(code: i64) -> &'static str {
@@ -72,10 +84,71 @@ fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
         .get("weather_code")
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    let humidity = current.get("relative_humidity_2m").and_then(coordinate);
+    let hourly = value.get("hourly");
+    let current_hour = current
+        .get("time")
+        .and_then(Value::as_str)
+        .and_then(|s| s.get(..13));
+    let hour_index = current_hour.and_then(|hour| {
+        hourly?
+            .get("time")?
+            .as_array()?
+            .iter()
+            .position(|entry| entry.as_str().is_some_and(|time| time.starts_with(hour)))
+    });
+    let rain_chance = hour_index
+        .and_then(|i| hourly?.get("precipitation_probability")?.as_array()?.get(i))
+        .and_then(coordinate);
+    let mut days = Vec::new();
+    if let Some(daily) = value.get("daily") {
+        if let Some(dates) = daily.get("time").and_then(Value::as_array) {
+            for (i, date) in dates.iter().enumerate().skip(1).take(5) {
+                let Some(date) = date.as_str() else { continue };
+                let Some(high) = daily
+                    .get("temperature_2m_max")
+                    .and_then(Value::as_array)
+                    .and_then(|v| v.get(i))
+                    .and_then(coordinate)
+                else {
+                    continue;
+                };
+                let Some(low) = daily
+                    .get("temperature_2m_min")
+                    .and_then(Value::as_array)
+                    .and_then(|v| v.get(i))
+                    .and_then(coordinate)
+                else {
+                    continue;
+                };
+                let code = daily
+                    .get("weather_code")
+                    .and_then(Value::as_array)
+                    .and_then(|v| v.get(i))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let rain_chance = daily
+                    .get("precipitation_probability_max")
+                    .and_then(Value::as_array)
+                    .and_then(|v| v.get(i))
+                    .and_then(coordinate);
+                days.push(WeatherDay {
+                    date: date.into(),
+                    label: label(code),
+                    high,
+                    low,
+                    rain_chance,
+                });
+            }
+        }
+    }
     Ok(Weather {
         city,
         temperature,
         label: label(code),
+        humidity,
+        rain_chance,
+        days,
     })
 }
 
@@ -121,7 +194,17 @@ pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
         .query(&[
             ("latitude", lat.to_string()),
             ("longitude", lon.to_string()),
-            ("current", "temperature_2m,weather_code".into()),
+            (
+                "current",
+                "temperature_2m,relative_humidity_2m,weather_code,is_day".into(),
+            ),
+            ("hourly", "precipitation_probability".into()),
+            (
+                "daily",
+                "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+                    .into(),
+            ),
+            ("forecast_days", "6".into()),
             ("temperature_unit", unit.into()),
             ("timezone", "auto".into()),
         ])
@@ -166,5 +249,21 @@ mod tests {
         assert_eq!(weather.temperature, -2.4);
         assert_eq!(weather.label, "Snow");
         assert!(parse_weather("x".into(), &json!({"current":{}})).is_err());
+    }
+
+    #[test]
+    fn forecast_keeps_daily_indices_and_matches_current_hour() {
+        let data = json!({
+            "current": {"time":"2026-11-27T12:15", "temperature_2m":3.0,"relative_humidity_2m":80},
+            "hourly": {"time":["2026-11-27T11:00","2026-11-27T12:00"],"precipitation_probability":[5,42]},
+            "daily": {"time":["2026-11-27","2026-11-28","2026-11-29"],"weather_code":[0,61,71],"temperature_2m_max":[3,6,null],"temperature_2m_min":[0,1,-2],"precipitation_probability_max":[0,65,90]}
+        });
+        let weather = parse_weather("Stockholm".into(), &data).unwrap();
+        assert_eq!(weather.humidity, Some(80.0));
+        assert_eq!(weather.rain_chance, Some(42.0));
+        assert_eq!(weather.days.len(), 1);
+        assert_eq!(weather.days[0].date, "2026-11-28");
+        assert_eq!(weather.days[0].label, "Rain");
+        assert_eq!(weather.days[0].rain_chance, Some(65.0));
     }
 }
