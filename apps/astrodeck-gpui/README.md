@@ -7,7 +7,8 @@ partial Settings page changes tray startup, Windows sign-in startup,
 fullscreen and taskbar options, temperature units, clock color presets and
 custom hex colors, and
 visibility of the available apps. F11 toggles fullscreen and Escape exits it.
-It reads the existing clock foreground and custom background colors. On Windows
+It supports clock digit outlines, custom clock colors and backgrounds, and a
+custom Home weather-card color. On Windows
 it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and

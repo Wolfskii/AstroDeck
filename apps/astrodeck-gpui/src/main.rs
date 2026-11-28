@@ -1142,6 +1142,46 @@ impl Render for Home {
             0x000000
         };
         let time_label = now.format("%H:%M").to_string();
+        let mut clock_digits = div().relative();
+        if self.preferences.clock_digit_border {
+            let width = f32::from(self.preferences.clock_digit_border_width.clamp(1, 8));
+            let border_color = rgb(parse_color(
+                &self.preferences.clock_digit_border_color,
+                0x111111,
+            ));
+            for (x, y) in [
+                (-width, 0.),
+                (width, 0.),
+                (0., -width),
+                (0., width),
+                (-width, -width),
+                (width, -width),
+                (-width, width),
+                (width, width),
+            ] {
+                clock_digits = clock_digits.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .text_size(px(112.))
+                        .font_weight(gpui::FontWeight::LIGHT)
+                        .text_color(border_color)
+                        .child(time_label.clone()),
+                );
+            }
+        }
+        clock_digits = clock_digits.child(
+            div()
+                .relative()
+                .text_size(px(112.))
+                .font_weight(gpui::FontWeight::LIGHT)
+                .text_color(rgb(parse_color(
+                    &self.preferences.clock_digit_color,
+                    0xf3d37a,
+                )))
+                .child(time_label),
+        );
         let clock = div()
             .id("home-clock")
             .flex()
@@ -1156,16 +1196,7 @@ impl Render for Home {
                     .text_color(rgb(0xbec2ca))
                     .child(format_home_date(now.date_naive())),
             )
-            .child(
-                div()
-                    .text_size(px(112.))
-                    .font_weight(gpui::FontWeight::LIGHT)
-                    .text_color(rgb(parse_color(
-                        &self.preferences.clock_digit_color,
-                        0xf3d37a,
-                    )))
-                    .child(time_label),
-            )
+            .child(clock_digits)
             .when_some(
                 self.media_snapshot.as_ref().filter(|_| {
                     !self
