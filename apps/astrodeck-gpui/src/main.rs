@@ -929,24 +929,30 @@ impl Render for Home {
         } else {
             0x000000
         };
+        let time_label = now.format("%H:%M").to_string();
         let clock = div()
+            .id("home-clock")
             .flex()
             .flex_col()
-            .items_end()
+            .items_start()
+            .gap(px(6.))
+            .p(px(22.))
+            .rounded(px(24.))
             .child(
                 div()
-                    .text_size(px(22.))
-                    .text_color(rgb(0xf5f5f7))
+                    .text_size(px(18.))
+                    .text_color(rgb(0xbec2ca))
                     .child(format_home_date(now.date_naive())),
             )
             .child(
                 div()
-                    .text_size(px(120.))
+                    .text_size(px(112.))
+                    .font_weight(gpui::FontWeight::LIGHT)
                     .text_color(rgb(parse_color(
                         &self.preferences.clock_digit_color,
                         0xf3d37a,
                     )))
-                    .child(now.format("%H:%M").to_string()),
+                    .child(time_label),
             )
             .when_some(
                 self.media_snapshot.as_ref().filter(|_| {
@@ -958,8 +964,11 @@ impl Render for Home {
                 |view, media| {
                     view.child(
                         div()
-                            .text_size(px(18.))
+                            .id("home-now-playing")
+                            .cursor_pointer()
+                            .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
+                            .on_click(cx.listener(|this, _, _, cx| this.show_media(cx)))
                             .child(format!("{}  ·  {}", media.title, media.artist)),
                     )
                     .child(media_controls(cx, "home-media", media.playing))
@@ -972,8 +981,11 @@ impl Render for Home {
                 |view, status| {
                     view.child(
                         div()
-                            .text_size(px(18.))
+                            .id("home-now-playing-youtube")
+                            .cursor_pointer()
+                            .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
+                            .on_click(cx.listener(|this, _, _, cx| this.show_youtube(cx)))
                             .child(format!(
                                 "{}  ·  {}",
                                 status
@@ -988,6 +1000,49 @@ impl Render for Home {
                         "home-youtube",
                         status.is_playing,
                     ))
+                },
+            )
+            .when_some(
+                self.spotify_status
+                    .as_ref()
+                    .filter(|status| status.is_playing),
+                |view, status| {
+                    view.child(
+                        div()
+                            .id("home-now-playing-spotify")
+                            .cursor_pointer()
+                            .text_size(px(16.))
+                            .text_color(rgb(0xf5f5f7))
+                            .on_click(cx.listener(|this, _, _, cx| this.show_spotify(cx)))
+                            .child(format!(
+                                "{}  ·  {}",
+                                status.current_track_name.as_deref().unwrap_or("Spotify"),
+                                status.current_artist_name.as_deref().unwrap_or("")
+                            )),
+                    )
+                    .child(
+                        div().flex().gap(px(12.)).children(
+                            [
+                                ("Previous", "prevTrack"),
+                                ("Pause", "togglePlay"),
+                                ("Next", "nextTrack"),
+                            ]
+                            .into_iter()
+                            .map(|(label, command)| {
+                                div()
+                                    .id(gpui::SharedString::from(format!("home-spotify-{command}")))
+                                    .cursor_pointer()
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x262a32))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_spotify(spotify::Command::Transport(command), cx)
+                                    }))
+                                    .child(label)
+                            }),
+                        ),
+                    )
                 },
             );
         let details = if let Some(stats) = &self.snapshot {
@@ -1052,15 +1107,34 @@ impl Render for Home {
             .flex()
             .flex_col()
             .gap(px(8.))
+            .p(px(28.))
+            .rounded(px(24.))
+            .bg(rgb(parse_color(
+                &self.preferences.clock_weather_card_color,
+                0x151a22,
+            )))
             .text_color(rgb(0xf5f5f7))
             .when_some(self.weather.as_ref(), |view, weather| {
-                view.child(div().text_size(px(22.)).child(weather.label))
-                    .child(
+                view.child(
+                    div()
+                        .text_size(px(15.))
+                        .text_color(rgb(0xbec2ca))
+                        .child(weather.city.clone()),
+                )
+                .child(div().text_size(px(22.)).child(weather.label))
+                .child(
+                    div()
+                        .text_size(px(72.))
+                        .font_weight(gpui::FontWeight::LIGHT)
+                        .child(format!("{:.0}°", weather.temperature)),
+                )
+                .when_some(weather.rain_chance, |view, rain| {
+                    view.child(
                         div()
-                            .text_size(px(64.))
-                            .child(format!("{:.0}°", weather.temperature)),
+                            .text_color(rgb(0xbec2ca))
+                            .child(format!("Rain chance {rain:.0}%")),
                     )
-                    .child(div().text_size(px(20.)).child(weather.city.clone()))
+                })
             })
             .when(self.weather.is_none(), |view| {
                 view.child(div().text_size(px(16.)).child(self.weather_status.clone()))
@@ -2694,12 +2768,19 @@ impl Render for Home {
                     .when(self.page == Page::Home, |view| {
                         view.child(
                             div()
+                                .id("home-dashboard")
                                 .w_full()
+                                .h_full()
                                 .flex()
                                 .justify_around()
                                 .items_center()
+                                .gap(px(32.))
+                                .px(px(28.))
+                                .when(!self.preferences.clock_weather_card, |row| {
+                                    row.bg(rgb(background))
+                                })
                                 .child(clock)
-                                .child(weather),
+                                .when(weather_enabled, |row| row.child(weather)),
                         )
                     }),
             )
