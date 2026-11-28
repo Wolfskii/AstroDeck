@@ -12,6 +12,7 @@ pub enum Command {
     RefreshLibrary,
     SetVisible(bool),
     Search(String),
+    Discover(String),
     Save(YouTubeSearchTrack),
     CreatePlaylist(String),
     RenamePlaylist(String, String),
@@ -107,6 +108,27 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                         {
                             let _ = tx.send(Update::Search(Err(format!(
                                 "Could not start search: {error}"
+                            ))));
+                        }
+                    }
+                    Command::Discover(category) => {
+                        let state = state.clone();
+                        let search_tx = tx.clone();
+                        if let Err(error) = std::thread::Builder::new()
+                            .name("youtube-discover".into())
+                            .spawn(move || {
+                                let result =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        service::discover(&state, &category)
+                                    }))
+                                    .unwrap_or_else(|_| {
+                                        Err("YouTube Music discovery stopped unexpectedly.".into())
+                                    });
+                                let _ = search_tx.send(Update::Search(result));
+                            })
+                        {
+                            let _ = tx.send(Update::Search(Err(format!(
+                                "Could not start discovery: {error}"
                             ))));
                         }
                     }
@@ -215,6 +237,7 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             Command::RefreshLibrary
                             | Command::SetVisible(_)
                             | Command::Search(_)
+                            | Command::Discover(_)
                             | Command::Save(_)
                             | Command::CreatePlaylist(_)
                             | Command::RenamePlaylist(_, _)

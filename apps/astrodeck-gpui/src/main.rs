@@ -110,6 +110,7 @@ struct Home {
     youtube_message: String,
     youtube_search: Option<gpui::Entity<text_input::TextInput>>,
     youtube_results: Vec<astrodeck_youtube::YouTubeSearchTrack>,
+    youtube_results_heading: String,
     youtube_searching: bool,
     youtube_playlist_name: Option<gpui::Entity<text_input::TextInput>>,
     youtube_playlist_id: Option<String>,
@@ -847,11 +848,39 @@ impl Home {
             Ok(()) => {
                 self.youtube_searching = true;
                 self.youtube_results.clear();
+                self.youtube_results_heading = "Search results".into();
                 self.youtube_message = "Searching…".into();
             }
             Err(error) => {
                 self.youtube_message = error;
             }
+        }
+        cx.notify();
+    }
+    fn discover_youtube(&mut self, category: &str, cx: &mut Context<Self>) {
+        if self.youtube_searching {
+            return;
+        }
+        let label = match category {
+            "popular" => "Most popular",
+            "playlists" => "Popular playlists",
+            "chill" => "Chill playlists",
+            _ => "Trending now",
+        };
+        match self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(youtube::Command::Discover(category.into())))
+        {
+            Ok(()) => {
+                self.youtube_searching = true;
+                self.youtube_results.clear();
+                self.youtube_results_heading = label.into();
+                self.youtube_message =
+                    format!("Loading {label_lower}…", label_lower = label.to_lowercase());
+            }
+            Err(error) => self.youtube_message = error,
         }
         cx.notify();
     }
@@ -3146,6 +3175,41 @@ impl Render for Home {
                     .child(search_button),
             );
         }
+        youtube_view = youtube_view.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(div().text_color(rgb(0xb5b5bb)).child("Discover"))
+                .children(
+                    [
+                        ("trending", "Trending now"),
+                        ("popular", "Most popular"),
+                        ("playlists", "Popular playlists"),
+                        ("chill", "Chill playlists"),
+                    ]
+                    .into_iter()
+                    .map(|(category, label)| {
+                        let selected = self.youtube_results_heading == label;
+                        let mut button = div()
+                            .id(gpui::SharedString::from(format!(
+                                "youtube-discover-{category}"
+                            )))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .bg(rgb(if selected { 0x6c2730 } else { 0x29292d }))
+                            .child(label);
+                        if !self.youtube_searching {
+                            button = button.cursor_pointer().on_click(cx.listener(
+                                move |this, _, _, cx| this.discover_youtube(category, cx),
+                            ));
+                        }
+                        button
+                    }),
+                ),
+        );
         if let Some(input) = &self.youtube_playlist_name {
             let mut create = div()
                 .id("youtube-create-playlist")
@@ -3428,7 +3492,11 @@ impl Render for Home {
             youtube_view = youtube_view.child(picker);
         }
         if !self.youtube_results.is_empty() {
-            youtube_view = youtube_view.child(div().text_size(px(20.)).child("Search results"));
+            youtube_view = youtube_view.child(
+                div()
+                    .text_size(px(20.))
+                    .child(self.youtube_results_heading.clone()),
+            );
             for (index, track) in self.youtube_results.iter().enumerate() {
                 let play_track = track.clone();
                 let save_track = track.clone();
@@ -6509,6 +6577,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_message: String::new(),
                         youtube_search: Some(youtube_search),
                         youtube_results: Vec::new(),
+                        youtube_results_heading: String::new(),
                         youtube_searching: false,
                         youtube_playlist_name: Some(youtube_playlist_name),
                         youtube_playlist_id: None,
@@ -6790,6 +6859,7 @@ mod tests {
             youtube_message: String::new(),
             youtube_search: None,
             youtube_results: Vec::new(),
+            youtube_results_heading: String::new(),
             youtube_searching: false,
             youtube_playlist_name: None,
             youtube_playlist_id: None,

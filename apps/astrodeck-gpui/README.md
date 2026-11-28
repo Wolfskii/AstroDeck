@@ -25,10 +25,12 @@ seeking and per-player volume where the player exposes it. macOS system media
 uses the same MediaRemote transport and output-volume integration as Tauri; that
 platform does not support seek commands. MediaRemote access may be unavailable on
 macOS 15.4 and later because Apple enforces an entitlement on the private framework.
-YouTube Music can search, save songs to the existing guest library, play songs
-with cover art, basic transport, seek and volume sliders, shuffle, like controls, and create,
-rename, and delete guest playlists. The full YouTube player layout is not yet
-available in GPUI. The Spotify page now uses a full-window player layout with
+YouTube Music has a native full-window player with large cover art, track
+metadata, transport, seek and volume sliders, shuffle, saved-track controls,
+playlist actions, search results, and the Trending, Most popular, Popular
+playlists, and Chill playlists discovery categories. Its discovery controls are
+inline rather than the Tauri search sheet, and the remaining details still need
+visual comparison. The Spotify page now uses a full-window player layout with
 large cover art, track metadata, transport and seek controls, volume, queue,
 playlists, lyrics, and saved-track actions. When Spotify is not connected in
 GPUI, it can show the current system media session and use its transport.
