@@ -1,6 +1,6 @@
 //! System media controls. Windows uses the same transport API as the Tauri app.
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
@@ -38,17 +38,25 @@ pub fn start() -> MediaJob {
                 windows::Win32::System::Com::COINIT_MULTITHREADED,
             );
         }
+        let mut next_poll = Instant::now();
         loop {
-            if tx.send(read()).is_err() {
-                break;
+            let now = Instant::now();
+            if now >= next_poll {
+                if tx.send(read()).is_err() {
+                    break;
+                }
+                next_poll = now + Duration::from_secs(2);
             }
-            match rx.recv_timeout(Duration::from_secs(2)) {
+            let wait = next_poll
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(100));
+            match rx.recv_timeout(wait) {
                 Ok(command) => {
                     if let Err(error) = control(command) {
                         let _ = tx.send(Err(format!("Action failed: {error}")));
                     }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
