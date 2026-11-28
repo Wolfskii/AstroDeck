@@ -13,6 +13,10 @@ pub enum Change {
     HideTaskbar(bool),
     TemperatureUnit(&'static str),
     ClockColor(&'static str),
+    ClockBorder(bool),
+    WeatherCard(bool),
+    ClockBackground(bool),
+    ClockLocation(String),
     AppEnabled { id: &'static str, enabled: bool },
 }
 
@@ -52,6 +56,18 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::ClockColor(value) if matches!(value, "#f3d37a" | "#ffffff" | "#8ec5ff") => {
             object.insert("clock_digit_color".into(), value.into());
+        }
+        Change::ClockBorder(value) => {
+            object.insert("clock_digit_border".into(), value.into());
+        }
+        Change::WeatherCard(value) => {
+            object.insert("clock_weather_card".into(), value.into());
+        }
+        Change::ClockBackground(value) => {
+            object.insert("clock_bg_color_custom".into(), value.into());
+        }
+        Change::ClockLocation(value) if value.len() <= 120 && !value.contains('\0') => {
+            object.insert("clock_location".into(), value.trim().into());
         }
         Change::AppEnabled { id, enabled }
             if matches!(

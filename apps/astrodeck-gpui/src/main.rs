@@ -111,6 +111,7 @@ struct Home {
     spotify_message: String,
     spotify_signing_in: bool,
     spotify_visible: bool,
+    location_input: Option<gpui::Entity<text_input::TextInput>>,
 }
 
 struct WeatherJob {
@@ -1109,10 +1110,12 @@ impl Render for Home {
             .gap(px(8.))
             .p(px(28.))
             .rounded(px(24.))
-            .bg(rgb(parse_color(
-                &self.preferences.clock_weather_card_color,
-                0x151a22,
-            )))
+            .when(self.preferences.clock_weather_card, |view| {
+                view.bg(rgb(parse_color(
+                    &self.preferences.clock_weather_card_color,
+                    0x151a22,
+                )))
+            })
             .text_color(rgb(0xf5f5f7))
             .when_some(self.weather.as_ref(), |view, weather| {
                 view.child(
@@ -2314,6 +2317,38 @@ impl Render for Home {
             );
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Home"))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(rgb(0xbec2ca))
+                    .child("Weather location (blank uses device location)"),
+            );
+        if let Some(input) = &self.location_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-location")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.location_input {
+                                    let value = input.read(cx).text();
+                                    this.save_setting(settings::Change::ClockLocation(value), cx);
+                                }
+                            }))
+                            .child("Save location"),
+                    ),
+            );
+        }
+        settings_view = settings_view
             .child(setting_button(
                 cx,
                 "temperature-unit",
@@ -2359,6 +2394,48 @@ impl Render for Home {
                         ready,
                     )),
             )
+            .child(setting_button(
+                cx,
+                "clock-border",
+                format!(
+                    "Clock digit outline: {}",
+                    if self.preferences.clock_digit_border {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::ClockBorder(!self.preferences.clock_digit_border),
+                ready,
+            ))
+            .child(setting_button(
+                cx,
+                "weather-card",
+                format!(
+                    "Weather card: {}",
+                    if self.preferences.clock_weather_card {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::WeatherCard(!self.preferences.clock_weather_card),
+                ready,
+            ))
+            .child(setting_button(
+                cx,
+                "custom-clock-background",
+                format!(
+                    "Custom clock background: {}",
+                    if self.preferences.clock_bg_color_custom {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::ClockBackground(!self.preferences.clock_bg_color_custom),
+                ready,
+            ))
             .child(div().text_size(px(18.)).child("Apps"));
         for (id, label) in [
             ("spotify", "Spotify"),
@@ -2834,6 +2911,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
                     let youtube_playlist_name =
                         cx.new(|cx| text_input::TextInput::new("New playlist name", cx));
+                    let location_input =
+                        cx.new(|cx| text_input::TextInput::new("City or region", cx));
                     cx.spawn(async move |this, cx| loop {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -2887,6 +2966,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_message: String::new(),
                         spotify_signing_in: false,
                         spotify_visible: false,
+                        location_input: Some(location_input),
                     };
                     home.resume_weather();
                     home.resume_media();
@@ -3089,6 +3169,7 @@ mod tests {
             spotify_message: String::new(),
             spotify_signing_in: false,
             spotify_visible: false,
+            location_input: None,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());
