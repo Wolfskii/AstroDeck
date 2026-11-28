@@ -111,6 +111,8 @@ struct Home {
     spotify_lyrics: Option<astrodeck_spotify::spotify::SpotifyTrackLyrics>,
     spotify_art_url: Option<String>,
     spotify_art: Option<std::sync::Arc<gpui::RenderImage>>,
+    spotify_playlist_name: Option<gpui::Entity<text_input::TextInput>>,
+    spotify_playlist_creating: bool,
     spotify_message: String,
     spotify_signing_in: bool,
     spotify_visible: bool,
@@ -434,6 +436,24 @@ impl Home {
             Err(error) => error,
         };
         cx.notify();
+    }
+
+    fn create_spotify_playlist(&mut self, cx: &mut Context<Self>) {
+        if self.spotify_playlist_creating {
+            return;
+        }
+        let name = self
+            .spotify_playlist_name
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default();
+        if name.trim().is_empty() || name.len() > 100 {
+            self.spotify_message = "Enter a playlist name of 1 to 100 characters.".into();
+            cx.notify();
+            return;
+        }
+        self.spotify_playlist_creating = true;
+        self.send_spotify(spotify::Command::CreatePlaylist(name), cx);
     }
     fn apply_pending_fullscreen(&mut self, window: &Window) {
         if self.pending_fullscreen && window_ops::is_visible(window) {
@@ -851,6 +871,12 @@ impl Render for Home {
                     spotify::Update::Playlists(Ok(playlists)) => {
                         self.spotify_playlists = Some(playlists);
                         self.spotify_message.clear();
+                        if self.spotify_playlist_creating {
+                            self.spotify_playlist_creating = false;
+                            if let Some(input) = &self.spotify_playlist_name {
+                                input.update(cx, |input, cx| input.clear(cx));
+                            }
+                        }
                     }
                     spotify::Update::Playlists(Err(error)) => self.spotify_message = error,
                     spotify::Update::Queue(Ok(queue)) => {
@@ -867,8 +893,19 @@ impl Render for Home {
                             self.spotify_art = image;
                         }
                     }
-                    spotify::Update::Action(Ok(())) => self.spotify_message.clear(),
-                    spotify::Update::Action(Err(error)) => self.spotify_message = error,
+                    spotify::Update::Action(Ok(())) => {
+                        self.spotify_message.clear();
+                        if self.spotify_playlist_creating {
+                            self.spotify_playlist_creating = false;
+                            if let Some(input) = &self.spotify_playlist_name {
+                                input.update(cx, |input, cx| input.clear(cx));
+                            }
+                        }
+                    }
+                    spotify::Update::Action(Err(error)) => {
+                        self.spotify_playlist_creating = false;
+                        self.spotify_message = error;
+                    }
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
                 }
             }
@@ -885,7 +922,16 @@ impl Render for Home {
                         || preferences.clock_location != self.preferences.clock_location;
                     let taskbar_changed =
                         preferences.hide_taskbar_icon != self.preferences.hide_taskbar_icon;
+                    let pins_changed =
+                        preferences.pinned_playlists != self.preferences.pinned_playlists;
                     self.preferences = preferences;
+                    if pins_changed {
+                        if let (Some(job), Some(page)) =
+                            (&self.spotify_job, &self.spotify_playlists)
+                        {
+                            let _ = job.send(spotify::Command::Playlists(page.offset));
+                        }
+                    }
                     if weather_changed {
                         self.pause_weather();
                         self.weather = None;
@@ -2309,21 +2355,84 @@ impl Render for Home {
         }
         if let Some(playlists) = &self.spotify_playlists {
             spotify_view = spotify_view.child(div().text_size(px(20.)).child("Playlists"));
-            for (index, playlist) in playlists.items.iter().enumerate() {
-                let id = playlist.uri.clone();
+            if let Some(input) = &self.spotify_playlist_name {
                 spotify_view = spotify_view.child(
                     div()
-                        .id(gpui::SharedString::from(format!(
-                            "spotify-playlist-{index}"
-                        )))
-                        .cursor_pointer()
-                        .p(px(10.))
-                        .rounded(px(8.))
-                        .bg(rgb(0x29292d))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send_spotify(spotify::Command::PlayPlaylist(id.clone()), cx)
-                        }))
-                        .child(playlist.name.clone()),
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("spotify-create-playlist")
+                                .cursor_pointer()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.create_spotify_playlist(cx)),
+                                )
+                                .child(if self.spotify_playlist_creating {
+                                    "Creating…"
+                                } else {
+                                    "Create playlist"
+                                }),
+                        ),
+                );
+            }
+            for (index, playlist) in playlists.items.iter().enumerate() {
+                let id = playlist.uri.clone();
+                let playlist_id = playlist.id.clone();
+                let pinned = self
+                    .preferences
+                    .pinned_playlists
+                    .iter()
+                    .any(|item| item == &playlist.id);
+                spotify_view = spotify_view.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "spotify-playlist-{index}"
+                                )))
+                                .flex_1()
+                                .cursor_pointer()
+                                .p(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x29292d))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_spotify(
+                                        spotify::Command::PlayPlaylist(id.clone()),
+                                        cx,
+                                    )
+                                }))
+                                .child(format!(
+                                    "{}  ·  {} tracks",
+                                    playlist.name, playlist.track_count
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!("spotify-pin-{index}")))
+                                .cursor_pointer()
+                                .p(px(8.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.save_setting(
+                                        settings::Change::PinPlaylist {
+                                            id: playlist_id.clone(),
+                                            pinned: !pinned,
+                                        },
+                                        cx,
+                                    )
+                                }))
+                                .child(if pinned { "★" } else { "☆" }),
+                        ),
                 );
             }
             let mut pages = div().flex().gap(px(12.)).items_center();
@@ -2880,6 +2989,16 @@ impl Render for Home {
                 {
                     this.create_youtube_playlist(cx);
                     cx.stop_propagation();
+                } else if !event.is_held
+                    && event.keystroke.key == "enter"
+                    && this.page == Page::Spotify
+                    && this
+                        .spotify_playlist_name
+                        .as_ref()
+                        .is_some_and(|input| input.read(cx).is_focused(window))
+                {
+                    this.create_spotify_playlist(cx);
+                    cx.stop_propagation();
                 }
             }))
             .size_full()
@@ -3183,6 +3302,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_signing_in: false,
                         spotify_visible: false,
                         location_input: Some(location_input),
+                        spotify_playlist_name: Some(
+                            cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
+                        ),
+                        spotify_playlist_creating: false,
                     };
                     home.resume_weather();
                     home.resume_media();
@@ -3389,6 +3512,8 @@ mod tests {
             spotify_signing_in: false,
             spotify_visible: false,
             location_input: None,
+            spotify_playlist_name: None,
+            spotify_playlist_creating: false,
         };
         view.resume_sampling();
         assert!(view.performance.is_some());

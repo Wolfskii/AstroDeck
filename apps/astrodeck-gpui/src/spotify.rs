@@ -27,6 +27,7 @@ pub enum Command {
     Like,
     Lyrics,
     Artwork(String),
+    CreatePlaylist(String),
     StopLocal,
 }
 
@@ -135,6 +136,19 @@ pub fn start(
                             .and_then(|bytes| crate::media::decode_image(&bytes, Some(512)));
                         let _ = tx.send(Update::Artwork(url, image));
                     }
+                    Command::CreatePlaylist(name) => {
+                        let result = service::create_owned_playlist(&state, &name, None)
+                            .and_then(|_| service::list_playlists(&state, 0, 50));
+                        match result {
+                            Ok(page) => {
+                                let _ = tx.send(Update::Playlists(Ok(page)));
+                                let _ = tx.send(Update::Action(Ok(())));
+                            }
+                            Err(error) => {
+                                let _ = tx.send(Update::Action(Err(error)));
+                            }
+                        }
+                    }
                     Command::QueuePlay(index, id, offset) => {
                         let result = service::play_queue_item(&state, index, &id);
                         let _ = tx.send(Update::Action(result));
@@ -225,6 +239,7 @@ pub fn start(
                             | Command::QueueMove(_, _, _, _)
                             | Command::Lyrics
                             | Command::Artwork(_)
+                            | Command::CreatePlaylist(_)
                             | Command::SignIn => unreachable!(),
                         };
                         if result.is_ok() {

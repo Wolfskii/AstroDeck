@@ -17,8 +17,9 @@ volume on Windows. Sliders and non-Windows media support are still missing.
 YouTube Music can search, save songs to the existing guest library, play songs
 with basic transport, seeking, shuffle, like and volume controls, and create and manage guest playlists.
 The full YouTube player layout is not yet available in GPUI. The experimental Spotify page can connect an
-account, browse playlists, and offer basic playback, seeking, shuffle, like,
-lyrics, and volume controls. It can show Spotify's queue and edit AstroDeck's local queue.
+account, browse and pin playlists, create playlists, and offer basic playback,
+seeking, shuffle, like, lyrics, and volume controls. It can show Spotify's queue
+and edit AstroDeck's local queue.
 The full player layout is not yet ported. Spotify sign-in and playback have not yet been
 verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo

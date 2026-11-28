@@ -17,6 +17,7 @@ pub enum Change {
     WeatherCard(bool),
     ClockBackground(bool),
     ClockLocation(String),
+    PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: &'static str, enabled: bool },
 }
 
@@ -68,6 +69,18 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::ClockLocation(value) if value.len() <= 120 && !value.contains('\0') => {
             object.insert("clock_location".into(), value.trim().into());
+        }
+        Change::PinPlaylist { id, pinned } if !id.is_empty() && id.len() <= 256 => {
+            let mut items = object
+                .get("pinned_playlists")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            items.retain(|item| item.as_str() != Some(id.as_str()));
+            if pinned {
+                items.insert(0, Value::String(id));
+            }
+            object.insert("pinned_playlists".into(), Value::Array(items));
         }
         Change::AppEnabled { id, enabled }
             if matches!(
