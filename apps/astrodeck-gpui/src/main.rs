@@ -78,6 +78,7 @@ enum Page {
 
 struct Home {
     preferences: AppPreferences,
+    home_hue: u16,
     page: Page,
     settings_section: String,
     performance: Option<Receiver<SystemSnapshot>>,
@@ -224,9 +225,72 @@ fn parse_color(value: &str, fallback: u32) -> u32 {
     u32::from_str_radix(&value[1..], 16).unwrap_or(fallback)
 }
 
-fn weather_card_tint(color: u32) -> u32 {
-    let dim = |shift: u32| (((color >> shift) & 0xffu32) as f32 * 0.38).round() as u32;
-    (dim(16) << 16) | (dim(8) << 8) | dim(0)
+fn color_hsv(color: u32) -> (f32, f32, f32) {
+    let r = ((color >> 16) & 0xff) as f32 / 255.0;
+    let g = ((color >> 8) & 0xff) as f32 / 255.0;
+    let b = (color & 0xff) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let hue = if delta == 0.0 {
+        0.0
+    } else if max == r {
+        60.0 * ((g - b) / delta).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    (hue, if max == 0.0 { 0.0 } else { delta / max }, max)
+}
+
+fn hsv_color(hue: f32, saturation: f32, value: f32) -> u32 {
+    let chroma = value * saturation;
+    let sector = (hue.rem_euclid(360.0) / 60.0).rem_euclid(6.0);
+    let x = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match sector as u8 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = value - chroma;
+    let channel = |component: f32| ((component + m) * 255.0).round() as u32;
+    (channel(r) << 16) | (channel(g) << 8) | channel(b)
+}
+
+fn home_shader_palette(preferences: &AppPreferences, random_hue: u16) -> [u32; 4] {
+    let (hue, saturation, value) = if preferences.clock_bg_color_custom {
+        color_hsv(parse_color(&preferences.clock_bg_color, 0x3b82f6))
+    } else {
+        color_hsv(parse_color(&preferences.clock_digit_color, 0xf3d37a))
+    };
+    let stronger = !preferences.clock_bg_color_custom && saturation < 0.14 && value > 0.82;
+    let hue = if stronger {
+        f32::from(random_hue)
+    } else if preferences.clock_bg_color_custom {
+        hue
+    } else {
+        (hue + 180.0) % 360.0
+    };
+    let tones = if stronger {
+        [
+            (0.46, -18.0, 0.86),
+            (0.34, 16.0, 0.90),
+            (0.22, 34.0, 0.78),
+            (0.52, -8.0, 0.74),
+        ]
+    } else {
+        [
+            (0.72, -18.0, 0.72),
+            (0.58, 16.0, 0.80),
+            (0.42, 34.0, 0.66),
+            (0.84, -8.0, 0.55),
+        ]
+    };
+    tones.map(|(value, shift, saturation)| hsv_color(hue + shift, saturation, value))
 }
 
 fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
@@ -2528,6 +2592,12 @@ impl Render for Home {
             self.action_result = None;
         }
         let now = Local::now();
+        let home_palette = home_shader_palette(&self.preferences, self.home_hue);
+        let window_bounds = window.bounds();
+        let clock_size = (f32::from(window_bounds.size.height) * 0.60)
+            .min(f32::from(window_bounds.size.width) * 0.17)
+            .max(48.0);
+        let date_size = (f32::from(window_bounds.size.width) * 0.0215).clamp(19.2, 28.8);
         let background = if self.preferences.clock_bg_color_custom {
             parse_color(&self.preferences.clock_bg_color, 0x3b82f6)
         } else {
@@ -2556,8 +2626,9 @@ impl Render for Home {
                         .absolute()
                         .left(px(x))
                         .top(px(y))
-                        .text_size(px(112.))
-                        .font_weight(gpui::FontWeight::LIGHT)
+                        .text_size(px(clock_size))
+                        .font_family("Arial Narrow")
+                        .font_weight(gpui::FontWeight::EXTRA_BOLD)
                         .text_color(border_color)
                         .child(time_label.clone()),
                 );
@@ -2566,8 +2637,9 @@ impl Render for Home {
         clock_digits = clock_digits.child(
             div()
                 .relative()
-                .text_size(px(112.))
-                .font_weight(gpui::FontWeight::LIGHT)
+                .text_size(px(clock_size))
+                .font_family("Arial Narrow")
+                .font_weight(gpui::FontWeight::EXTRA_BOLD)
                 .text_color(rgb(parse_color(
                     &self.preferences.clock_digit_color,
                     0xf3d37a,
@@ -2576,16 +2648,19 @@ impl Render for Home {
         );
         let clock = div()
             .id("home-clock")
+            .relative()
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(6.))
-            .p(px(22.))
-            .rounded(px(24.))
             .child(
                 div()
-                    .text_size(px(18.))
+                    .relative()
+                    .top(px(clock_size * 0.45))
+                    .text_size(px(date_size))
+                    .font_family("Segoe UI")
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(0xbec2ca))
+                    .mb(px(12.))
                     .child(format_home_date(now.date_naive())),
             )
             .child(clock_digits)
@@ -2871,10 +2946,7 @@ impl Render for Home {
             }))
             .rounded(px(32.))
             .when(self.preferences.clock_weather_card, |view| {
-                view.bg(rgb(weather_card_tint(parse_color(
-                    &self.preferences.clock_weather_card_color,
-                    0x0a0e16,
-                ))))
+                view.bg(gpui::rgba(0x0a0e2261))
             })
             .text_color(rgb(0xf5f5f7))
             .when_some(self.weather.as_ref(), |view, weather| {
@@ -6659,7 +6731,8 @@ impl Render for Home {
         }
         let scene_page = matches!(
             self.page,
-            Page::Performance
+            Page::Home
+                | Page::Performance
                 | Page::Weather
                 | Page::Media
                 | Page::Editor
@@ -6670,6 +6743,7 @@ impl Render for Home {
                 | Page::Plugin(_)
         );
         let scene_palette = match self.page {
+            Page::Home => Some(home_palette.as_slice()),
             Page::Spotify => self.spotify_palette.as_deref(),
             Page::YouTube => self.youtube_palette.as_deref(),
             _ => None,
@@ -6700,7 +6774,11 @@ impl Render for Home {
             None
         };
         let page_background = if self.page == Page::Home {
-            rgb(background).into()
+            scene_backdrop(
+                &self.preferences.scene_background,
+                now.timestamp_millis() as f32 / 7_000.0,
+                Some(&home_palette),
+            )
         } else if scene_page {
             scene_backdrop(
                 &self.preferences.scene_background,
@@ -7121,6 +7199,7 @@ fn set_window_visible(window: &Window, visible: bool) -> bool {
 
 fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
     let preferences = existing_preferences();
+    let home_hue = Local::now().timestamp_millis().unsigned_abs() as u16 % 360;
     let hide_taskbar = tray_available && preferences.hide_taskbar_icon;
     let saved_window = window_ops::SavedWindowState::load();
     let start_fullscreen = saved_window
@@ -7217,9 +7296,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                                 cx.notify();
                                 if view.audio_capture_active {
                                     Duration::from_millis(33)
-                                } else if view.page != Page::Home
-                                    && view.preferences.scene_background != "off"
-                                {
+                                } else if view.preferences.scene_background != "off" {
                                     Duration::from_millis(120)
                                 } else {
                                     Duration::from_secs(1)
@@ -7234,6 +7311,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     .detach();
                     let mut home = Home {
                         preferences,
+                        home_hue,
                         page: Page::Home,
                         settings_section: "general".into(),
                         performance: None,
@@ -7509,7 +7587,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_home_date, parse_color, scene_backdrop_image, weather_card_tint, AppPreferences,
+        format_home_date, home_shader_palette, parse_color, scene_backdrop_image, AppPreferences,
         Home, Page,
     };
 
@@ -7532,9 +7610,19 @@ mod tests {
     }
 
     #[test]
-    fn weather_card_color_matches_translucent_black_overlay() {
-        assert_eq!(weather_card_tint(0xffffff), 0x616161);
-        assert_eq!(weather_card_tint(0x0a0e16), 0x040508);
+    fn home_shader_palette_uses_neutral_accent_hue_and_custom_background() {
+        let mut preferences = AppPreferences::default();
+        preferences.clock_digit_color = "#f5f5f7".into();
+        assert_ne!(
+            home_shader_palette(&preferences, 35),
+            home_shader_palette(&preferences, 220)
+        );
+        preferences.clock_bg_color_custom = true;
+        preferences.clock_bg_color = "#3b82f6".into();
+        assert_eq!(
+            home_shader_palette(&preferences, 35),
+            home_shader_palette(&preferences, 220)
+        );
     }
 
     #[test]
@@ -7555,6 +7643,7 @@ mod tests {
     fn sampling_can_pause_and_resume_without_losing_selected_view() {
         let mut view = Home {
             preferences: AppPreferences::default(),
+            home_hue: 45,
             page: Page::Performance,
             settings_section: "general".into(),
             performance: None,
