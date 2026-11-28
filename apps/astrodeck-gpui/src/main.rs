@@ -453,20 +453,20 @@ fn setting_button(
     }
 }
 
+fn slider_preview(active: Option<(&'static str, f32)>, id: &'static str) -> Option<f32> {
+    active.and_then(|(active_id, value)| (active_id == id).then_some(value))
+}
+
 fn interactive_slider(
     id: &'static str,
     value: f32,
+    preview: Option<f32>,
     accent: u32,
     cx: &mut Context<Home>,
     on_change: impl Fn(&mut Home, f32, &mut Context<Home>) + 'static,
 ) -> impl IntoElement {
     use std::{cell::RefCell, rc::Rc};
-    let value = cx
-        .entity()
-        .read(cx)
-        .slider_value
-        .filter(|(active_id, _)| *active_id == id)
-        .map_or(value, |(_, active_value)| active_value);
+    let value = preview.unwrap_or(value);
     let track_bounds = Rc::new(RefCell::new(None::<Bounds<Pixels>>));
     let on_change = Rc::new(on_change);
 
@@ -2809,6 +2809,7 @@ impl Render for Home {
                                 .child(interactive_slider(
                                     "media-seek",
                                     ratio,
+                                    slider_preview(self.slider_value, "media-seek"),
                                     0x8ec5ff,
                                     cx,
                                     move |this, ratio, cx| {
@@ -2867,6 +2868,7 @@ impl Render for Home {
                             .child(interactive_slider(
                                 "media-volume",
                                 volume as f32 / 100.0,
+                                slider_preview(self.slider_value, "media-volume"),
                                 0x8ec5ff,
                                 cx,
                                 |this, ratio, cx| {
@@ -3071,6 +3073,7 @@ impl Render for Home {
                             seek_controls = seek_controls.child(interactive_slider(
                                 "youtube-seek",
                                 position as f32 / duration as f32,
+                                slider_preview(self.slider_value, "youtube-seek"),
                                 0xff6565,
                                 cx,
                                 move |this, ratio, cx| {
@@ -3128,6 +3131,7 @@ impl Render for Home {
                             .child(interactive_slider(
                                 "youtube-volume",
                                 volume as f32 / 100.0,
+                                slider_preview(self.slider_value, "youtube-volume"),
                                 0xff6565,
                                 cx,
                                 |this, ratio, cx| {
@@ -3595,6 +3599,7 @@ impl Render for Home {
                         seek_details = seek_details.child(interactive_slider(
                             "spotify-seek",
                             progress_ratio,
+                            slider_preview(self.slider_value, "spotify-seek"),
                             0x1db954,
                             cx,
                             move |this, ratio, cx| {
@@ -3695,6 +3700,7 @@ impl Render for Home {
                             .child(interactive_slider(
                                 "spotify-volume",
                                 volume as f32 / 100.0,
+                                slider_preview(self.slider_value, "spotify-volume"),
                                 0x1db954,
                                 cx,
                                 |this, ratio, cx| {
