@@ -4,7 +4,11 @@ use astrodeck_core::{
     preferences::{load_preferences, AppPreferences},
     PluginConfig,
 };
-use std::{path::PathBuf, sync::mpsc::SyncSender, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{Receiver, SyncSender},
+    time::Duration,
+};
 use sysinfo::System;
 
 fn builtins() -> Vec<PluginConfig> {
@@ -19,20 +23,23 @@ fn builtins() -> Vec<PluginConfig> {
     .collect()
 }
 
-pub fn start(path: Option<PathBuf>, updates: SyncSender<Option<String>>) {
+pub fn start(
+    path: Option<PathBuf>,
+    updates: SyncSender<Option<String>>,
+    media_presence: Receiver<(bool, bool)>,
+) {
     std::thread::spawn(move || {
         let mut system = System::new();
         let mut plugins = builtins();
-        let media_job = crate::media::start();
-        let mut local_media: Option<crate::media::Snapshot> = None;
+        let mut local_media_present = false;
+        let mut local_media_playing = false;
         let mut last_external_refresh = std::time::Instant::now();
         let mut last_scene: Option<String> = None;
         loop {
             system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-            while let Ok(update) = media_job.updates.try_recv() {
-                if let Ok(snapshot) = update {
-                    local_media = snapshot;
-                }
+            while let Ok((present, playing)) = media_presence.try_recv() {
+                local_media_present = present;
+                local_media_playing = playing;
             }
             if last_external_refresh.elapsed() >= Duration::from_secs(3) {
                 plugins = builtins();
@@ -61,9 +68,7 @@ pub fn start(path: Option<PathBuf>, updates: SyncSender<Option<String>>) {
                 })
                 .filter(|plugin| {
                     if plugin.id == "media" {
-                        local_media
-                            .as_ref()
-                            .is_some_and(|snapshot| snapshot.playing || !spotify_detected)
+                        local_media_present && (local_media_playing || !spotify_detected)
                     } else {
                         should_match_plugin(plugin, false, &context)
                     }

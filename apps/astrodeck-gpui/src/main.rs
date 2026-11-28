@@ -83,6 +83,7 @@ struct Home {
     plugins: Vec<astrodeck_core::PluginConfig>,
     plugin_refresh: Option<Receiver<Vec<astrodeck_core::PluginConfig>>>,
     auto_scene_updates: Option<Receiver<Option<String>>>,
+    media_presence: Option<mpsc::SyncSender<(bool, bool)>>,
     action_result: Option<Receiver<Result<(), String>>>,
     action_status: String,
     media_job: Option<media::MediaJob>,
@@ -1363,6 +1364,13 @@ impl Render for Home {
         }
         if let Some(job) = &self.media_job {
             while let Ok(update) = job.updates.try_recv() {
+                if let (Ok(snapshot), Some(media_presence)) = (&update, &self.media_presence) {
+                    let state = match snapshot {
+                        Some(snapshot) => (true, snapshot.playing),
+                        None => (false, false),
+                    };
+                    let _ = media_presence.try_send(state);
+                }
                 match update {
                     Ok(snapshot) => {
                         self.media_snapshot = snapshot;
@@ -5467,7 +5475,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         }
                     });
                     let (scene_tx, auto_scene_updates) = mpsc::sync_channel(4);
-                    detection::start(settings::path(), scene_tx);
+                    let (media_presence_tx, media_presence_rx) = mpsc::sync_channel(1);
+                    detection::start(settings::path(), scene_tx, media_presence_rx);
                     cx.spawn(async move |this, cx| loop {
                         let interval = this
                             .update(cx, |view: &mut Home, cx| {
@@ -5500,6 +5509,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         plugins: plugins::load_external(),
                         plugin_refresh: Some(plugin_refresh),
                         auto_scene_updates: Some(auto_scene_updates),
+                        media_presence: Some(media_presence_tx),
                         action_result: None,
                         action_status: String::new(),
                         media_job: None,
@@ -5757,6 +5767,7 @@ mod tests {
             plugins: Vec::new(),
             plugin_refresh: None,
             auto_scene_updates: None,
+            media_presence: None,
             action_result: None,
             action_status: String::new(),
             media_job: None,
