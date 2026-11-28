@@ -224,6 +224,11 @@ fn parse_color(value: &str, fallback: u32) -> u32 {
     u32::from_str_radix(&value[1..], 16).unwrap_or(fallback)
 }
 
+fn weather_card_tint(color: u32) -> u32 {
+    let dim = |shift: u32| (((color >> shift) & 0xffu32) as f32 * 0.38).round() as u32;
+    (dim(16) << 16) | (dim(8) << 8) | dim(0)
+}
+
 fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
     let channel = |shift: u32| {
         let a = ((from >> shift) & 0xffu32) as f32;
@@ -2851,44 +2856,55 @@ impl Render for Home {
             .id("home-weather")
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(28.))
-            .rounded(px(24.))
+            .items_start()
+            .justify_center()
+            .gap(px(0.))
+            .px(px(if self.preferences.clock_weather_card {
+                86.
+            } else {
+                0.
+            }))
+            .py(px(if self.preferences.clock_weather_card {
+                86.
+            } else {
+                0.
+            }))
+            .rounded(px(32.))
             .when(self.preferences.clock_weather_card, |view| {
-                view.bg(rgb(parse_color(
+                view.bg(rgb(weather_card_tint(parse_color(
                     &self.preferences.clock_weather_card_color,
-                    0x151a22,
-                )))
+                    0x0a0e16,
+                ))))
             })
             .text_color(rgb(0xf5f5f7))
             .when_some(self.weather.as_ref(), |view, weather| {
                 view.child(
                     div()
-                        .text_size(px(15.))
-                        .text_color(rgb(0xbec2ca))
-                        .child(weather.city.clone()),
-                )
-                .child(
-                    div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .child(div().text_size(px(34.)).child(weather::icon(weather.label)))
-                        .child(div().text_size(px(22.)).child(weather.label)),
+                        .gap(px(10.))
+                        .child(div().text_size(px(78.)).child(weather::icon(weather.label)))
+                        .child(
+                            div()
+                                .text_size(px(40.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(weather.label),
+                        ),
                 )
                 .child(
                     div()
-                        .text_size(px(72.))
-                        .font_weight(gpui::FontWeight::LIGHT)
+                        .text_size(px(156.))
+                        .font_weight(gpui::FontWeight::BOLD)
                         .child(format!("{:.0}°", weather.temperature)),
                 )
-                .when_some(weather.rain_chance, |view, rain| {
-                    view.child(
-                        div()
-                            .text_color(rgb(0xbec2ca))
-                            .child(format!("Rain chance {rain:.0}%")),
-                    )
-                })
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .text_size(px(28.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(0x8c8d94))
+                        .child(weather.city.clone()),
+                )
             })
             .when(self.weather.is_none(), |view| {
                 view.child(div().text_size(px(16.)).child(self.weather_status.clone()))
@@ -7492,7 +7508,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_home_date, parse_color, scene_backdrop_image, AppPreferences, Home, Page};
+    use super::{
+        format_home_date, parse_color, scene_backdrop_image, weather_card_tint, AppPreferences,
+        Home, Page,
+    };
 
     #[test]
     fn date_matches_home_ordinal_format() {
@@ -7510,6 +7529,12 @@ mod tests {
         assert_eq!(parse_color("#xyzxyz", 42), 42);
         assert_eq!(parse_color("#fff", 42), 42);
         assert_eq!(parse_color("ééé", 42), 42);
+    }
+
+    #[test]
+    fn weather_card_color_matches_translucent_black_overlay() {
+        assert_eq!(weather_card_tint(0xffffff), 0x616161);
+        assert_eq!(weather_card_tint(0x0a0e16), 0x040508);
     }
 
     #[test]

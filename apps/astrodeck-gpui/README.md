@@ -43,9 +43,10 @@ were not exercised in that visual check. Spotify Settings can choose official or
 custom client authentication and save a developer Client ID.
 Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
 search for a place and choose a result, or return to device location. The browser
-geolocation fallback is not yet ported. Its appearance is not yet a match for the
-Tauri app. The forecast view separates current conditions and each forecast day
-into cards. Scene backgrounds can be selected from Settings; GPUI animates native
+geolocation fallback is not yet ported. Home weather now follows Tauri's
+condition, large temperature, and location hierarchy with a translucent custom
+tint; precise clock/weather spacing and weather glyphs still differ. The forecast
+view separates current conditions and each forecast day into cards. Scene backgrounds can be selected from Settings; GPUI animates native
 gradients for the supported presets and adds a lightweight native starfield to
 Cosmos and Aurora. Spotify and YouTube Music backgrounds use a cached native
 color-field texture with subtle grain, tinted from the current cover art. The
