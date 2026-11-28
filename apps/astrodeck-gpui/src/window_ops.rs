@@ -1,6 +1,81 @@
 //! Platform window helpers shared by launch and settings.
+use serde::Deserialize;
+
 const TOOLWINDOW: isize = 0x0000_0080;
 const APPWINDOW: isize = 0x0004_0000;
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct SavedWindowState {
+    pub width: f64,
+    pub height: f64,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub maximized: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
+    #[serde(default = "default_decorated")]
+    pub decorated: bool,
+}
+
+fn default_decorated() -> bool {
+    true
+}
+
+impl SavedWindowState {
+    pub fn load() -> Option<Self> {
+        let path = dirs::config_dir()?
+            .join("com.astrodeck.app")
+            .join(".window-state.json");
+        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let state: Self = serde_json::from_value(data.get("main")?.clone()).ok()?;
+        (state.width.is_finite()
+            && state.height.is_finite()
+            && state.x.is_finite()
+            && state.y.is_finite()
+            && (320.0..=16_384.0).contains(&state.width)
+            && (240.0..=16_384.0).contains(&state.height)
+            && state.x.abs() <= 32_768.0
+            && state.y.abs() <= 32_768.0)
+            .then_some(state)
+    }
+}
+
+#[cfg(windows)]
+pub fn restore_geometry(window: &gpui::Window, state: SavedWindowState) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE,
+        },
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            state.x.round() as i32,
+            state.y.round() as i32,
+            state.width.round() as i32,
+            state.height.round() as i32,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+        if state.maximized {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn restore_geometry(_: &gpui::Window, _: SavedWindowState) {}
 
 fn taskbar_style(style: isize, hide: bool) -> isize {
     if hide {

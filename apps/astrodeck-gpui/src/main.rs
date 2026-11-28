@@ -5557,19 +5557,28 @@ fn set_window_visible(window: &Window, visible: bool) -> bool {
 fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
     let preferences = existing_preferences();
     let hide_taskbar = tray_available && preferences.hide_taskbar_icon;
-    let start_fullscreen = preferences.start_fullscreen;
+    let saved_window = window_ops::SavedWindowState::load();
+    let start_fullscreen = saved_window
+        .map(|state| state.fullscreen)
+        .unwrap_or(preferences.start_fullscreen);
+    let decorated = saved_window
+        .map(|state| state.decorated)
+        .unwrap_or(!start_fullscreen);
     let bounds = Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.)));
     let handle = cx
         .open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(gpui::TitlebarOptions {
+                titlebar: decorated.then_some(gpui::TitlebarOptions {
                     title: Some("AstroDeck".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             },
             move |window, cx| {
+                if let Some(state) = saved_window {
+                    window_ops::restore_geometry(window, state);
+                }
                 let view = cx.new(|cx| {
                     let youtube_search =
                         cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
