@@ -2669,13 +2669,13 @@ impl Render for Home {
             .map(|frame| frame.bands.clone())
             .unwrap_or_default();
         let home_wave = home_waveform(
-            clock_size * 2.85,
+            clock_size * 2.64,
             (now.timestamp_millis() as f64 / 1_000.0 % std::f64::consts::TAU) as f32,
             audio_bands,
             parse_color(&self.preferences.clock_digit_color, 0xf3d37a),
         );
         let time_label = format_home_time(now.time());
-        let mut clock_digits = div().relative().top(px(-clock_size * 0.13));
+        let mut clock_digits = div().relative().left(px(56.)).top(px(-clock_size * 0.13));
         if self.preferences.clock_digit_border {
             let width = f32::from(self.preferences.clock_digit_border_width.clamp(1, 8));
             let border_color = rgb(parse_color(
@@ -3007,7 +3007,7 @@ impl Render for Home {
             .justify_center()
             .gap(px(0.))
             .pl(px(if self.preferences.clock_weather_card {
-                86.
+                94.
             } else {
                 0.
             }))
@@ -3042,7 +3042,9 @@ impl Render for Home {
                 )
                 .child(
                     div()
+                        .mt(px(16.))
                         .text_size(px(216.))
+                        .line_height(px(180.))
                         .font_weight(gpui::FontWeight::BOLD)
                         .child(format!("{:.0}°", weather.temperature)),
                 )
@@ -7245,7 +7247,7 @@ impl Render for Home {
                                         || (self.preferences.audio_visualizer
                                             && audio_viz::supported()),
                                     |row| {
-                                        row.child(home_wave.absolute().left(px(64.)).top(px(
+                                        row.child(home_wave.absolute().left(px(128.)).top(px(
                                             f32::from(window_bounds.size.height) * 0.70,
                                         )))
                                     },
