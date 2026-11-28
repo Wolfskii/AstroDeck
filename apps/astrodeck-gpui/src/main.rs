@@ -6,6 +6,7 @@ use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
 mod ai_status;
 mod audio_viz;
 mod autostart;
+mod detection;
 mod editor;
 mod icons;
 mod media;
@@ -81,6 +82,7 @@ struct Home {
     weather_status: String,
     plugins: Vec<astrodeck_core::PluginConfig>,
     plugin_refresh: Option<Receiver<Vec<astrodeck_core::PluginConfig>>>,
+    auto_scene_updates: Option<Receiver<Option<String>>>,
     action_result: Option<Receiver<Result<(), String>>>,
     action_status: String,
     media_job: Option<media::MediaJob>,
@@ -374,11 +376,12 @@ fn youtube_controls(
 
 fn setting_button(
     cx: &mut Context<Home>,
-    id: &'static str,
+    id: impl Into<gpui::SharedString>,
     label: String,
     change: settings::Change,
     ready: bool,
 ) -> impl IntoElement {
+    let id: gpui::SharedString = id.into();
     let button = div()
         .id(id)
         .px(px(14.))
@@ -1758,6 +1761,29 @@ impl Render for Home {
                         }
                     }
                     cx.notify();
+                }
+            }
+        }
+        if let Some(rx) = &self.auto_scene_updates {
+            let mut latest = None;
+            while let Ok(scene) = rx.try_recv() {
+                latest = Some(scene);
+            }
+            if let Some(scene) = latest {
+                match scene.as_deref() {
+                    Some("teams") if self.page != Page::Teams => self.show_teams(cx),
+                    Some("spotify") if self.page != Page::Spotify => self.show_spotify(cx),
+                    Some("vscode") if self.page != Page::Editor => self.show_editor(cx),
+                    Some(id) => {
+                        if let Some(index) = self.plugins.iter().position(|plugin| plugin.id == id)
+                        {
+                            if self.page != Page::Plugin(index) {
+                                self.show_plugin(index, cx);
+                            }
+                        }
+                    }
+                    None if self.page != Page::Home => self.show_home(cx),
+                    _ => {}
                 }
             }
         }
@@ -4175,6 +4201,58 @@ impl Render for Home {
             ));
         }
         settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Automatic scene switching"))
+            .child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child("Choose which detected apps can switch AstroDeck scenes."),
+            );
+        let auto_switch_scenes = [
+            ("teams", "Teams"),
+            ("spotify", "Spotify"),
+            ("vscode", "VS Code"),
+        ];
+        for (id, label) in auto_switch_scenes {
+            let enabled = self
+                .preferences
+                .auto_switch_scenes
+                .get(id)
+                .copied()
+                .unwrap_or(true);
+            settings_view = settings_view.child(setting_button(
+                cx,
+                &format!("auto-switch-{id}"),
+                format!("{label}: {}", if enabled { "On" } else { "Off" }),
+                settings::Change::AutoSwitchScene {
+                    id: id.to_string(),
+                    enabled: !enabled,
+                },
+                ready,
+            ));
+        }
+        for plugin in self
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.triggers.has_rules())
+        {
+            let enabled = self
+                .preferences
+                .auto_switch_scenes
+                .get(&plugin.id)
+                .copied()
+                .unwrap_or(true);
+            settings_view = settings_view.child(setting_button(
+                cx,
+                &format!("auto-switch-{}", plugin.id),
+                format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
+                settings::Change::AutoSwitchScene {
+                    id: plugin.id.clone(),
+                    enabled: !enabled,
+                },
+                ready,
+            ));
+        }
+        settings_view = settings_view
             .child(div().text_size(px(18.)).child("Microsoft Teams"))
             .child(
                 div()
@@ -5369,6 +5447,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                             break;
                         }
                     });
+                    let (scene_tx, auto_scene_updates) = mpsc::sync_channel(4);
+                    detection::start(settings::path(), scene_tx);
                     cx.spawn(async move |this, cx| loop {
                         let interval = this
                             .update(cx, |view: &mut Home, cx| {
@@ -5400,6 +5480,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         weather_status: "Finding location…".into(),
                         plugins: plugins::load_external(),
                         plugin_refresh: Some(plugin_refresh),
+                        auto_scene_updates: Some(auto_scene_updates),
                         action_result: None,
                         action_status: String::new(),
                         media_job: None,
@@ -5656,6 +5737,7 @@ mod tests {
             weather_status: String::new(),
             plugins: Vec::new(),
             plugin_refresh: None,
+            auto_scene_updates: None,
             action_result: None,
             action_status: String::new(),
             media_job: None,

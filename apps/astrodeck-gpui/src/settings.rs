@@ -30,6 +30,7 @@ pub enum Change {
     CopilotToken(String),
     PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: String, enabled: bool },
+    AutoSwitchScene { id: String, enabled: bool },
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -195,6 +196,21 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
                 disabled.push(id.into());
             }
             object.insert("disabled_apps".into(), disabled.into());
+        }
+        Change::AutoSwitchScene { id, enabled }
+            if !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) =>
+        {
+            let mut scenes = object
+                .get("auto_switch_scenes")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            scenes.insert(id, enabled.into());
+            object.insert("auto_switch_scenes".into(), Value::Object(scenes));
         }
         _ => return Err("Unsupported preference value".into()),
     }
