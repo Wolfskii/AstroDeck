@@ -4,6 +4,7 @@ use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
 mod ai_status;
+mod audio_viz;
 mod autostart;
 mod editor;
 mod icons;
@@ -141,6 +142,10 @@ struct Home {
     speed_updates: Option<Receiver<speed_test::SpeedProgress>>,
     speed_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     speed_progress: Option<speed_test::SpeedProgress>,
+    audio_updates: Option<Receiver<audio_viz::AudioVizFrame>>,
+    audio_sender: Option<mpsc::Sender<audio_viz::AudioVizFrame>>,
+    audio_frame: Option<audio_viz::AudioVizFrame>,
+    audio_capture_active: bool,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -149,6 +154,17 @@ struct Home {
 struct WeatherJob {
     updates: Receiver<Result<weather::Weather, String>>,
     stop: mpsc::Sender<()>,
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if let Some(tx) = self.audio_sender.take() {
+            audio_viz::sync(&tx, false);
+        }
+        if let Some(stop) = &self.speed_stop {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 impl Drop for WeatherJob {
@@ -701,6 +717,23 @@ impl Home {
         cx.notify();
     }
 
+    fn sync_audio_capture(&mut self, should_run: bool) {
+        if self.audio_capture_active == should_run {
+            return;
+        }
+        self.audio_capture_active = should_run;
+        if should_run {
+            let (tx, rx) = mpsc::channel();
+            audio_viz::sync(&tx, true);
+            self.audio_sender = Some(tx);
+            self.audio_updates = Some(rx);
+        } else if let Some(tx) = self.audio_sender.take() {
+            audio_viz::sync(&tx, false);
+            self.audio_updates = None;
+            self.audio_frame = None;
+        }
+    }
+
     fn setup_teams(&mut self, cx: &mut Context<Self>) {
         if self.teams_setup_result.is_some() {
             return;
@@ -1004,6 +1037,12 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_fullscreen(window);
+        self.sync_audio_capture(self.page == Page::Home && self.preferences.audio_visualizer);
+        if let Some(rx) = &self.audio_updates {
+            while let Ok(frame) = rx.try_recv() {
+                self.audio_frame = Some(frame);
+            }
+        }
         if self.page != Page::Performance && self.speed_stop.is_some() {
             if let Some(stop) = &self.speed_stop {
                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3691,6 +3730,46 @@ impl Render for Home {
             );
         }
         settings_view = settings_view
+            .child(div().text_size(px(18.)).child("System audio visualizer"))
+            .child(div().text_color(rgb(0xbec2ca)).child(
+                if audio_viz::supported() {
+                    "When enabled, speaker audio drives the Home scene bars. Capture runs only on Home."
+                } else {
+                    "System audio capture is currently available on Windows."
+                },
+            ));
+        if self.preferences.audio_visualizer {
+            let status = audio_viz::status(true);
+            let status_text = status.error.unwrap_or_else(|| {
+                if status.running {
+                    "Audio capture is running".into()
+                } else if self.page == Page::Home {
+                    "Waiting for system audio…".into()
+                } else {
+                    "Capture starts when Home is open".into()
+                }
+            });
+            settings_view = settings_view.child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child(format!("Status: {status_text}")),
+            );
+        }
+        settings_view = settings_view.child(setting_button(
+            cx,
+            "audio-visualizer-toggle",
+            format!(
+                "React to system audio: {}",
+                if self.preferences.audio_visualizer {
+                    "On"
+                } else {
+                    "Off"
+                }
+            ),
+            settings::Change::AudioVisualizer(!self.preferences.audio_visualizer),
+            ready && audio_viz::supported(),
+        ));
+        settings_view = settings_view
             .child(div().text_size(px(18.)).child("Scene background"))
             .child(div().text_color(rgb(0xbec2ca)).child(
                 "GPUI approximates selected animated Tauri backgrounds with still gradients.",
@@ -4212,6 +4291,30 @@ impl Render for Home {
         } else {
             rgb(0x101116).into()
         };
+        let audio_bands = self
+            .audio_frame
+            .as_ref()
+            .map(|frame| frame.bands.clone())
+            .unwrap_or_else(|| vec![0.0; 32]);
+        let audio_beat = self
+            .audio_frame
+            .as_ref()
+            .is_some_and(|frame| frame.beat > 0.6);
+        let audio_bars = div()
+            .flex()
+            .items_end()
+            .justify_center()
+            .gap(px(3.))
+            .h(px(112.))
+            .children(audio_bands.into_iter().enumerate().map(|(index, level)| {
+                let height = 8.0 + level.clamp(0.0, 1.0) * 100.0;
+                div()
+                    .id(gpui::SharedString::from(format!("audio-bar-{index}")))
+                    .w(px(5.))
+                    .h(px(height))
+                    .rounded(px(3.))
+                    .bg(rgb(if audio_beat { 0xf3d37a } else { 0x76c9c1 }))
+            }));
         div()
             .id("astrodeck-root")
             .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
@@ -4461,6 +4564,10 @@ impl Render for Home {
                                     row.bg(rgb(background))
                                 })
                                 .child(clock)
+                                .when(
+                                    self.preferences.audio_visualizer && audio_viz::supported(),
+                                    |row| row.child(audio_bars),
+                                )
                                 .when(weather_enabled, |row| row.child(weather)),
                         )
                     }),
@@ -4532,8 +4639,18 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         text_input::TextInput::with_text("#c5dbe8", &weather_card_color_value, cx)
                     });
                     cx.spawn(async move |this, cx| loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        let interval = this
+                            .update(cx, |view: &mut Home, cx| {
+                                cx.notify();
+                                if view.audio_capture_active {
+                                    Duration::from_millis(33)
+                                } else {
+                                    Duration::from_secs(1)
+                                }
+                            })
+                            .unwrap_or(Duration::from_secs(1));
+                        cx.background_executor().timer(interval).await;
+                        if this.update(cx, |_, _| ()).is_err() {
                             break;
                         }
                     })
@@ -4612,6 +4729,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         speed_updates: None,
                         speed_stop: None,
                         speed_progress: None,
+                        audio_updates: None,
+                        audio_sender: None,
+                        audio_frame: None,
+                        audio_capture_active: false,
                         spotify_playlist_name: Some(
                             cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
                         ),
@@ -4846,6 +4967,10 @@ mod tests {
             speed_updates: None,
             speed_stop: None,
             speed_progress: None,
+            audio_updates: None,
+            audio_sender: None,
+            audio_frame: None,
+            audio_capture_active: false,
             spotify_playlist_name: None,
             spotify_playlist_creating: false,
         };
