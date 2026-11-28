@@ -22,6 +22,7 @@ pub enum Change {
     ClockBackground(bool),
     ClockLocation(String),
     SceneBackground(String),
+    CopilotToken(String),
     PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: &'static str, enabled: bool },
 }
@@ -95,6 +96,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         {
             object.insert("scene_background".into(), value.into());
         }
+        Change::CopilotToken(value) if value.len() <= 2048 && !value.contains('\0') => {
+            object.insert("copilot_token".into(), value.trim().into());
+        }
         Change::PinPlaylist { id, pinned } if !id.is_empty() && id.len() <= 256 => {
             let mut items = object
                 .get("pinned_playlists")
@@ -111,6 +115,7 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             if matches!(
                 id,
                 "media"
+                    | "aiStatus"
                     | "performance"
                     | "teams"
                     | "vscode"

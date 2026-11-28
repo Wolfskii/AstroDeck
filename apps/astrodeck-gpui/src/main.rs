@@ -3,6 +3,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod ai_status;
 mod autostart;
 mod editor;
 mod icons;
@@ -62,6 +63,7 @@ enum Page {
     YouTube,
     Spotify,
     Settings,
+    AiStatus,
     Plugin(usize),
 }
 
@@ -124,10 +126,17 @@ struct Home {
     spotify_visible: bool,
     location_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    copilot_token_input: Option<gpui::Entity<text_input::TextInput>>,
     spotify_client_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_border_color_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_background_input: Option<gpui::Entity<text_input::TextInput>>,
     weather_card_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    ai_sessions: Option<ai_status::AiSessions>,
+    ai_sessions_result: Option<Receiver<ai_status::AiSessions>>,
+    ai_usage: Option<ai_status::AiUsage>,
+    ai_usage_result: Option<Receiver<Result<ai_status::AiUsage, String>>>,
+    ai_usage_error: String,
+    ai_usage_busy: bool,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -281,6 +290,98 @@ fn setting_button(
     } else {
         button
     }
+}
+
+fn ai_usage_panel(
+    title: &'static str,
+    report: Option<ai_status::UsageReport>,
+    loading: bool,
+) -> impl IntoElement {
+    let mut panel = div()
+        .flex_1()
+        .min_w(px(280.))
+        .p(px(18.))
+        .rounded(px(14.))
+        .bg(rgb(0x1b1d27))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(div().text_size(px(21.)).child(title));
+    if let Some(report) = report {
+        if report.windows.is_empty() && report.error.is_none() {
+            panel = panel.child("No usage limits reported.");
+        }
+        if let Some(plan) = report.plan {
+            panel = panel.child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(0xb9bfca))
+                    .child(plan.replace('_', " ")),
+            );
+        }
+        for window in report.windows {
+            let percent = window.percent_used.clamp(0., 100.);
+            let bar_color = if percent >= 90. {
+                0xe16d70
+            } else if percent >= 70. {
+                0xd9aa5b
+            } else {
+                0x69b8a2
+            };
+            let mut row = div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(window.label)
+                        .child(format!("{percent:.0}% used")),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(8.))
+                        .rounded(px(5.))
+                        .bg(rgb(0x30333c))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(260. * percent as f32 / 100.))
+                                .rounded(px(5.))
+                                .bg(rgb(bar_color)),
+                        ),
+                );
+            if let Some(detail) = window.detail {
+                row = row.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(0xb9bfca))
+                        .child(detail),
+                );
+            }
+            if let Some(reset) = window.resets_at {
+                row = row.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(0xb9bfca))
+                        .child(format!("Resets {reset}")),
+                );
+            }
+            panel = panel.child(row);
+        }
+        if let Some(error) = report.error {
+            panel = panel.child(div().text_color(rgb(0xe2a3a3)).child(error));
+        }
+    } else {
+        panel = panel.child(if loading {
+            "Loading usage…"
+        } else {
+            "Usage has not been loaded."
+        });
+    }
+    panel
 }
 
 fn existing_preferences() -> AppPreferences {
@@ -518,6 +619,42 @@ impl Home {
         if self.autostart_result.is_none() {
             self.autostart_enabled = autostart::is_enabled().ok();
         }
+        cx.notify();
+    }
+
+    fn show_ai_status(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::AiStatus;
+        self.pause_teams();
+        self.pause_sampling();
+        self.plugin_image_updates = None;
+        self.refresh_ai_sessions(cx);
+        self.refresh_ai_usage(false, cx);
+        cx.notify();
+    }
+
+    fn refresh_ai_sessions(&mut self, cx: &mut Context<Self>) {
+        if self.ai_sessions_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ai_status::get_ai_sessions());
+        });
+        self.ai_sessions_result = Some(rx);
+        cx.notify();
+    }
+
+    fn refresh_ai_usage(&mut self, force: bool, cx: &mut Context<Self>) {
+        if self.ai_usage_busy {
+            return;
+        }
+        let token = self.preferences.copilot_token.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ai_status::get_ai_usage(token, force));
+        });
+        self.ai_usage_busy = true;
+        self.ai_usage_result = Some(rx);
         cx.notify();
     }
 
@@ -861,6 +998,29 @@ impl Render for Home {
                         self.media_status = error;
                     }
                 }
+            }
+        }
+        if let Some(sessions) = self
+            .ai_sessions_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.ai_sessions = Some(sessions);
+            self.ai_sessions_result = None;
+        }
+        if let Some(result) = self
+            .ai_usage_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.ai_usage_busy = false;
+            self.ai_usage_result = None;
+            match result {
+                Ok(usage) => {
+                    self.ai_usage = Some(usage);
+                    self.ai_usage_error.clear();
+                }
+                Err(error) => self.ai_usage_error = error,
             }
         }
         if let Some(job) = &self.teams_job {
@@ -1526,6 +1686,160 @@ impl Render for Home {
             .when(self.weather.is_none(), |view| {
                 view.child(self.weather_status.clone())
             });
+        let mut ai_view = div()
+            .id("ai-status-view")
+            .w_full()
+            .h_full()
+            .p(px(24.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .text_color(rgb(0xf5f5f7))
+            .child(div().text_size(px(30.)).child("AI status"));
+        if let Some(sessions) = &self.ai_sessions {
+            let active = sessions
+                .claude_sessions
+                .iter()
+                .filter(|session| {
+                    matches!(
+                        session.status.to_ascii_lowercase().as_str(),
+                        "busy" | "working" | "running" | "active"
+                    )
+                })
+                .count();
+            let mut session_panel = div()
+                .p(px(18.))
+                .rounded(px(14.))
+                .bg(rgb(0x1b1d27))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().text_size(px(21.)).child("Claude Code sessions"))
+                        .child(format!(
+                            "{} · {active} working",
+                            sessions.claude_sessions.len()
+                        )),
+                );
+            if sessions.claude_sessions.is_empty() {
+                session_panel = session_panel.child("No Claude Code sessions are running.");
+            }
+            for session in &sessions.claude_sessions {
+                let project = session
+                    .cwd
+                    .rsplit(['\\', '/'])
+                    .find(|part| !part.is_empty())
+                    .unwrap_or("Claude Code");
+                session_panel = session_panel.child(
+                    div()
+                        .p(px(10.))
+                        .rounded(px(9.))
+                        .bg(rgb(0x252834))
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.))
+                                .child(session.name.clone())
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(0xb9bfca))
+                                        .child(format!("{project} · {}", session.cwd)),
+                                ),
+                        )
+                        .child(format!("{} · {}", session.entrypoint, session.status)),
+                );
+            }
+            let desktop = if sessions.claude_desktop_running {
+                "Claude Desktop is running"
+            } else {
+                "Claude Desktop is not running"
+            };
+            let copilot = if sessions.copilot_installed {
+                if sessions.vscode_running {
+                    "Copilot is available in VS Code"
+                } else {
+                    "Copilot installed · VS Code is not running"
+                }
+            } else {
+                "Copilot extension not found"
+            };
+            session_panel = session_panel.child(desktop).child(copilot);
+            ai_view = ai_view.child(session_panel);
+        } else {
+            ai_view = ai_view.child("Looking for AI sessions…");
+        }
+        let mut ai_controls = div().flex().gap(px(10.));
+        let session_refresh = div()
+            .id("ai-refresh-sessions")
+            .cursor_pointer()
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(8.))
+            .bg(rgb(0x303a4a))
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_ai_sessions(cx)))
+            .child(if self.ai_sessions_result.is_some() {
+                "Refreshing sessions…"
+            } else {
+                "Refresh sessions"
+            });
+        let usage_refresh = div()
+            .id("ai-refresh-usage")
+            .cursor_pointer()
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(8.))
+            .bg(rgb(0x303a4a))
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_ai_usage(true, cx)))
+            .child(if self.ai_usage_busy {
+                "Refreshing usage…"
+            } else {
+                "Refresh usage"
+            });
+        ai_controls = ai_controls.child(session_refresh).child(usage_refresh);
+        ai_view = ai_view.child(ai_controls);
+        if !self.ai_usage_error.is_empty() {
+            ai_view = ai_view.child(
+                div()
+                    .text_color(rgb(0xe2a3a3))
+                    .child(self.ai_usage_error.clone()),
+            );
+        }
+        if let Some(usage) = &self.ai_usage {
+            ai_view = ai_view.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(14.))
+                    .child(ai_usage_panel(
+                        "Claude",
+                        Some(usage.claude.clone()),
+                        self.ai_usage_busy,
+                    ))
+                    .child(ai_usage_panel(
+                        "GitHub Copilot",
+                        Some(usage.copilot.clone()),
+                        self.ai_usage_busy,
+                    )),
+            );
+        } else {
+            ai_view = ai_view.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(14.))
+                    .child(ai_usage_panel("Claude", None, self.ai_usage_busy))
+                    .child(ai_usage_panel("GitHub Copilot", None, self.ai_usage_busy)),
+            );
+        }
         let media_panel = div()
             .flex()
             .flex_col()
@@ -3390,8 +3704,46 @@ impl Render for Home {
                     .child(self.spotify_message.clone()),
             );
         }
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("AI status"))
+            .child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child("Optional GitHub token for Copilot usage. It is sent only to GitHub."),
+            );
+        if let Some(input) = &self.copilot_token_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-copilot-token")
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.copilot_token_input {
+                                    let token = input.read(cx).text();
+                                    input.update(cx, |input, cx| input.set_text("", cx));
+                                    this.save_setting(settings::Change::CopilotToken(token), cx);
+                                }
+                            }))
+                            .child(if self.preferences.copilot_token.is_empty() {
+                                "Save token"
+                            } else {
+                                "Replace or clear token"
+                            }),
+                    ),
+            );
+        }
         settings_view = settings_view.child(div().text_size(px(18.)).child("Apps"));
         for (id, label) in [
+            ("aiStatus", "AI status"),
             ("spotify", "Spotify"),
             ("youtubeMusic", "YouTube Music"),
             ("media", "System media"),
@@ -3774,6 +4126,22 @@ impl Render for Home {
                             .preferences
                             .disabled_apps
                             .iter()
+                            .any(|id| id == "aiStatus"),
+                        |nav| {
+                            nav.child(
+                                div()
+                                    .id("ai-status")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_ai_status(cx)))
+                                    .child("AI status"),
+                            )
+                        },
+                    )
+                    .when(
+                        !self
+                            .preferences
+                            .disabled_apps
+                            .iter()
                             .any(|id| id == "performance"),
                         |nav| {
                             nav.child(
@@ -3894,6 +4262,7 @@ impl Render for Home {
                     .items_center()
                     .justify_center()
                     .when(self.page == Page::Performance, |view| view.child(panel))
+                    .when(self.page == Page::AiStatus, |view| view.child(ai_view))
                     .when(self.page == Page::Weather, |view| view.child(forecast))
                     .when(self.page == Page::Media, |view| view.child(media_panel))
                     .when(self.page == Page::YouTube, |view| view.child(youtube_view))
@@ -3967,6 +4336,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("New playlist name", cx));
                     let spotify_client_input =
                         cx.new(|cx| text_input::TextInput::new("Spotify Web API Client ID", cx));
+                    let copilot_token_input =
+                        cx.new(|cx| text_input::TextInput::new("GitHub token (optional)", cx));
                     let location_value = preferences.clock_location.clone();
                     let location_input = cx.new(|cx| {
                         text_input::TextInput::with_text("City or region", &location_value, cx)
@@ -4050,6 +4421,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_signing_in: false,
                         spotify_visible: false,
                         location_input: Some(location_input),
+                        copilot_token_input: Some(copilot_token_input),
                         spotify_client_input: Some(spotify_client_input),
                         clock_color_input: Some(clock_color_input),
                         clock_border_color_input: Some(clock_border_color_input),
@@ -4058,6 +4430,12 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         location_lookup: None,
                         location_matches: Vec::new(),
                         location_status: String::new(),
+                        ai_sessions: None,
+                        ai_sessions_result: None,
+                        ai_usage: None,
+                        ai_usage_result: None,
+                        ai_usage_error: String::new(),
+                        ai_usage_busy: false,
                         spotify_playlist_name: Some(
                             cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
                         ),
@@ -4274,6 +4652,7 @@ mod tests {
             spotify_signing_in: false,
             spotify_visible: false,
             location_input: None,
+            copilot_token_input: None,
             spotify_client_input: None,
             clock_color_input: None,
             clock_border_color_input: None,
@@ -4282,6 +4661,12 @@ mod tests {
             location_lookup: None,
             location_matches: Vec::new(),
             location_status: String::new(),
+            ai_sessions: None,
+            ai_sessions_result: None,
+            ai_usage: None,
+            ai_usage_result: None,
+            ai_usage_error: String::new(),
+            ai_usage_busy: false,
             spotify_playlist_name: None,
             spotify_playlist_creating: false,
         };

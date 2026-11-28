@@ -22,6 +22,8 @@ resvg = "0.45"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sysinfo = "0.36"
 raw-window-handle = "0.6"
 astrodeck-core = { path = "../../crates/astrodeck-core" }
 astrodeck-youtube = { path = "../../crates/astrodeck-youtube" }
