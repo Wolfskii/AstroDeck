@@ -12,7 +12,8 @@ pub enum Change {
     StartFullscreen(bool),
     HideTaskbar(bool),
     TemperatureUnit(&'static str),
-    ClockColor(&'static str),
+    ClockColor(String),
+    ClockBackgroundColor(String),
     ClockBorder(bool),
     WeatherCard(bool),
     ClockBackground(bool),
@@ -55,8 +56,11 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         Change::TemperatureUnit(value) if matches!(value, "celsius" | "fahrenheit") => {
             object.insert("temperature_unit".into(), value.into());
         }
-        Change::ClockColor(value) if matches!(value, "#f3d37a" | "#ffffff" | "#8ec5ff") => {
+        Change::ClockColor(value) if valid_hex_color(&value) => {
             object.insert("clock_digit_color".into(), value.into());
+        }
+        Change::ClockBackgroundColor(value) if valid_hex_color(&value) => {
+            object.insert("clock_bg_color".into(), value.into());
         }
         Change::ClockBorder(value) => {
             object.insert("clock_digit_border".into(), value.into());
@@ -125,6 +129,12 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
     file.persist(path)
         .map_err(|e| format!("Could not save preferences: {}", e.error))?;
     Ok(prefs)
+}
+
+fn valid_hex_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

@@ -121,6 +121,8 @@ struct Home {
     spotify_signing_in: bool,
     spotify_visible: bool,
     location_input: Option<gpui::Entity<text_input::TextInput>>,
+    clock_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    clock_background_input: Option<gpui::Entity<text_input::TextInput>>,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -2925,24 +2927,57 @@ impl Render for Home {
                         cx,
                         "color-gold",
                         "Gold".into(),
-                        settings::Change::ClockColor("#f3d37a"),
+                        settings::Change::ClockColor("#f3d37a".into()),
                         ready,
                     ))
                     .child(setting_button(
                         cx,
                         "color-white",
                         "White".into(),
-                        settings::Change::ClockColor("#ffffff"),
+                        settings::Change::ClockColor("#ffffff".into()),
                         ready,
                     ))
                     .child(setting_button(
                         cx,
                         "color-blue",
                         "Blue".into(),
-                        settings::Change::ClockColor("#8ec5ff"),
+                        settings::Change::ClockColor("#8ec5ff".into()),
                         ready,
                     )),
             )
+            .child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child("Custom clock color (#RRGGBB)"),
+            );
+        if let Some(input) = &self.clock_color_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-clock-color")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.clock_color_input {
+                                    this.save_setting(
+                                        settings::Change::ClockColor(input.read(cx).text()),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("Save clock color"),
+                    ),
+            );
+        }
+        settings_view = settings_view
             .child(setting_button(
                 cx,
                 "clock-border",
@@ -2984,7 +3019,37 @@ impl Render for Home {
                 ),
                 settings::Change::ClockBackground(!self.preferences.clock_bg_color_custom),
                 ready,
-            ))
+            ));
+        if let Some(input) = &self.clock_background_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-clock-background-color")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.clock_background_input {
+                                    this.save_setting(
+                                        settings::Change::ClockBackgroundColor(
+                                            input.read(cx).text(),
+                                        ),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("Save clock background color"),
+                    ),
+            );
+        }
+        settings_view = settings_view
             .child(div().text_size(px(18.)).child("Microsoft Teams"))
             .child(
                 div()
@@ -3588,6 +3653,14 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let location_input = cx.new(|cx| {
                         text_input::TextInput::with_text("City or region", &location_value, cx)
                     });
+                    let clock_color_value = preferences.clock_digit_color.clone();
+                    let clock_color_input = cx.new(|cx| {
+                        text_input::TextInput::with_text("#f3d37a", &clock_color_value, cx)
+                    });
+                    let clock_background_value = preferences.clock_bg_color.clone();
+                    let clock_background_input = cx.new(|cx| {
+                        text_input::TextInput::with_text("#3b82f6", &clock_background_value, cx)
+                    });
                     cx.spawn(async move |this, cx| loop {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -3649,6 +3722,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_signing_in: false,
                         spotify_visible: false,
                         location_input: Some(location_input),
+                        clock_color_input: Some(clock_color_input),
+                        clock_background_input: Some(clock_background_input),
                         location_lookup: None,
                         location_matches: Vec::new(),
                         location_status: String::new(),
@@ -3866,6 +3941,8 @@ mod tests {
             spotify_signing_in: false,
             spotify_visible: false,
             location_input: None,
+            clock_color_input: None,
+            clock_background_input: None,
             location_lookup: None,
             location_matches: Vec::new(),
             location_status: String::new(),
