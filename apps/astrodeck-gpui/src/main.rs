@@ -66,6 +66,7 @@ enum Page {
     Spotify,
     Settings,
     AiStatus,
+    CustomView(usize),
     Plugin(usize),
 }
 
@@ -146,6 +147,12 @@ struct Home {
     audio_sender: Option<mpsc::Sender<audio_viz::AudioVizFrame>>,
     audio_frame: Option<audio_viz::AudioVizFrame>,
     audio_capture_active: bool,
+    custom_view_name_input: Option<gpui::Entity<text_input::TextInput>>,
+    custom_view_url_input: Option<gpui::Entity<text_input::TextInput>>,
+    #[cfg(windows)]
+    webview: Option<wry::WebView>,
+    webview_url: Option<String>,
+    webview_error: String,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -664,6 +671,59 @@ impl Home {
         cx.notify();
     }
 
+    fn show_custom_view(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.preferences.custom_views.len() {
+            return;
+        }
+        self.page = Page::CustomView(index);
+        self.pause_teams();
+        self.pause_sampling();
+        self.plugin_image_updates = None;
+        cx.notify();
+    }
+
+    fn add_custom_view(&mut self, cx: &mut Context<Self>) {
+        let name = self
+            .custom_view_name_input
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let url = self
+            .custom_view_url_input
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default();
+        if name.is_empty() || name.chars().count() > 40 {
+            self.settings_status = "Custom app names must be 1 to 40 characters.".into();
+            cx.notify();
+            return;
+        }
+        if self.preferences.custom_views.len() >= 32 {
+            self.settings_status = "You can add up to 32 custom apps.".into();
+            cx.notify();
+            return;
+        }
+        let mut views = self.preferences.custom_views.clone();
+        views.push(astrodeck_core::preferences::CustomViewPref {
+            id: format!("view-{}", chrono::Utc::now().timestamp_millis()),
+            name,
+            url,
+            icon: "globe".into(),
+            color: "#38bdf8".into(),
+        });
+        self.save_setting(settings::Change::CustomViews(views), cx);
+    }
+
+    fn remove_custom_view(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut views = self.preferences.custom_views.clone();
+        if index < views.len() {
+            views.remove(index);
+            self.save_setting(settings::Change::CustomViews(views), cx);
+        }
+    }
+
     fn refresh_ai_sessions(&mut self, cx: &mut Context<Self>) {
         if self.ai_sessions_result.is_some() {
             return;
@@ -1049,6 +1109,72 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_fullscreen(window);
+        let requested_custom_url = match self.page {
+            Page::CustomView(index) => self
+                .preferences
+                .custom_views
+                .get(index)
+                .map(|view| view.url.clone()),
+            _ => None,
+        };
+        let custom_url =
+            requested_custom_url.and_then(|url| match settings::normalize_custom_url(&url) {
+                Ok(url) => Some(url),
+                Err(error) => {
+                    self.webview_error = error;
+                    None
+                }
+            });
+        #[cfg(windows)]
+        {
+            if let Some(url) = custom_url.as_deref() {
+                if self.webview_url.as_deref() != Some(url) {
+                    self.webview = None;
+                    self.webview_url = None;
+                    self.webview_error.clear();
+                    let bounds = window.bounds();
+                    let size = wry::Rect {
+                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        size: wry::dpi::LogicalSize::new(
+                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            f32::from(bounds.size.height).max(1.0),
+                        )
+                        .into(),
+                    };
+                    match wry::WebViewBuilder::new()
+                        .with_url(url)
+                        .with_bounds(size)
+                        .build_as_child(window)
+                    {
+                        Ok(webview) => {
+                            self.webview = Some(webview);
+                            self.webview_url = Some(url.to_string());
+                        }
+                        Err(error) => {
+                            self.webview_error = format!("Could not open website: {error}")
+                        }
+                    }
+                }
+                if let Some(webview) = &self.webview {
+                    let bounds = window.bounds();
+                    let _ = webview.set_bounds(wry::Rect {
+                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        size: wry::dpi::LogicalSize::new(
+                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            f32::from(bounds.size.height).max(1.0),
+                        )
+                        .into(),
+                    });
+                }
+            } else {
+                self.webview = None;
+                self.webview_url = None;
+            }
+        }
+        #[cfg(not(windows))]
+        if custom_url.is_some() {
+            self.webview_error = "Embedded websites are currently supported on Windows.".into();
+        }
         self.sync_audio_capture(self.page == Page::Home && self.preferences.audio_visualizer);
         if let Some(rx) = &self.audio_updates {
             while let Ok(frame) = rx.try_recv() {
@@ -4026,11 +4152,106 @@ impl Render for Home {
                 id,
                 format!("{label}: {}", if enabled { "On" } else { "Off" }),
                 settings::Change::AppEnabled {
-                    id,
+                    id: id.to_string(),
                     enabled: !enabled,
                 },
                 ready,
             ));
+        }
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Custom websites"))
+            .child(div().text_color(rgb(0xbec2ca)).child(
+                "Add a website as an AstroDeck app. Only http and https addresses are allowed.",
+            ));
+        if let (Some(name), Some(url)) = (&self.custom_view_name_input, &self.custom_view_url_input)
+        {
+            settings_view = settings_view.child(name.clone()).child(url.clone()).child(
+                div()
+                    .id("add-custom-view")
+                    .w(px(160.))
+                    .px(px(14.))
+                    .py(px(9.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x303a4a))
+                    .when(ready, |button| {
+                        button
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_custom_view(cx);
+                            }))
+                    })
+                    .child("Add website"),
+            );
+        }
+        for (index, view) in self.preferences.custom_views.iter().enumerate() {
+            let enabled = !self.preferences.disabled_apps.contains(&view.id);
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().flex_1().child(view.name.clone()))
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "open-custom-view-{index}"
+                        )))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_custom_view(index, cx);
+                        }))
+                        .child("Open"),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "toggle-custom-view-{index}"
+                        )))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .when(ready, |button| {
+                            let id = view.id.clone();
+                            button
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.save_setting(
+                                        settings::Change::AppEnabled {
+                                            id: id.clone(),
+                                            enabled: !enabled,
+                                        },
+                                        cx,
+                                    );
+                                }))
+                        })
+                        .child(if enabled { "Hide" } else { "Show" }),
+                );
+            let remove = div()
+                .id(gpui::SharedString::from(format!(
+                    "remove-custom-view-{index}"
+                )))
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(8.))
+                .bg(rgb(0x45333a))
+                .child("Remove");
+            if ready {
+                row = row.child(remove.cursor_pointer().on_click(
+                    cx.listener(move |this, _, _, cx| this.remove_custom_view(index, cx)),
+                ));
+            } else {
+                row = row.child(remove);
+            }
+            settings_view = settings_view.child(row).child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(0x9298a4))
+                    .child(view.url.clone()),
+            );
         }
         if !self.settings_status.is_empty() {
             settings_view = settings_view.child(self.settings_status.clone());
@@ -4294,6 +4515,7 @@ impl Render for Home {
                 | Page::Teams
                 | Page::YouTube
                 | Page::Spotify
+                | Page::CustomView(_)
                 | Page::Plugin(_)
         );
         let page_background = if self.page == Page::Home {
@@ -4520,6 +4742,22 @@ impl Render for Home {
                         },
                     )
                     .children(
+                        self.preferences
+                            .custom_views
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, view)| !self.preferences.disabled_apps.contains(&view.id))
+                            .map(|(index, view)| {
+                                div()
+                                    .id(gpui::SharedString::from(format!("custom-app-{index}")))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.show_custom_view(index, cx)
+                                    }))
+                                    .child(view.name.clone())
+                            }),
+                    )
+                    .children(
                         self.plugins
                             .iter()
                             .enumerate()
@@ -4562,6 +4800,15 @@ impl Render for Home {
                     .when(self.page == Page::Teams, |view| view.child(teams_view))
                     .when(self.page == Page::Settings, |view| {
                         view.child(settings_view)
+                    })
+                    .when(matches!(self.page, Page::CustomView(_)), |view| {
+                        view.child(
+                            div()
+                                .id("custom-view-status")
+                                .p(px(18.))
+                                .text_color(rgb(0xf5f5f7))
+                                .child(self.webview_error.clone()),
+                        )
                     })
                     .when(plugin_index.is_some(), |view| view.child(plugin_view))
                     .when(self.page == Page::Home, |view| {
@@ -4633,6 +4880,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("Spotify Web API Client ID", cx));
                     let copilot_token_input =
                         cx.new(|cx| text_input::TextInput::new("GitHub token (optional)", cx));
+                    let custom_view_name_input =
+                        cx.new(|cx| text_input::TextInput::new("Website app name", cx));
+                    let custom_view_url_input =
+                        cx.new(|cx| text_input::TextInput::new("https://example.com", cx));
                     let location_value = preferences.clock_location.clone();
                     let location_input = cx.new(|cx| {
                         text_input::TextInput::with_text("City or region", &location_value, cx)
@@ -4752,6 +5003,12 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         audio_sender: None,
                         audio_frame: None,
                         audio_capture_active: false,
+                        custom_view_name_input: Some(custom_view_name_input),
+                        custom_view_url_input: Some(custom_view_url_input),
+                        #[cfg(windows)]
+                        webview: None,
+                        webview_url: None,
+                        webview_error: String::new(),
                         spotify_playlist_name: Some(
                             cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
                         ),
@@ -4990,6 +5247,12 @@ mod tests {
             audio_sender: None,
             audio_frame: None,
             audio_capture_active: false,
+            custom_view_name_input: None,
+            custom_view_url_input: None,
+            #[cfg(windows)]
+            webview: None,
+            webview_url: None,
+            webview_error: String::new(),
             spotify_playlist_name: None,
             spotify_playlist_creating: false,
         };

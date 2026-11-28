@@ -24,9 +24,10 @@ pub enum Change {
     SceneBackground(String),
     SpeedTestProvider(String),
     AudioVisualizer(bool),
+    CustomViews(Vec<astrodeck_core::preferences::CustomViewPref>),
     CopilotToken(String),
     PinPlaylist { id: String, pinned: bool },
-    AppEnabled { id: &'static str, enabled: bool },
+    AppEnabled { id: String, enabled: bool },
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -109,6 +110,38 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         Change::AudioVisualizer(value) => {
             object.insert("audio_visualizer".into(), value.into());
         }
+        Change::CustomViews(value) if value.len() <= 32 => {
+            let mut views = Vec::with_capacity(value.len());
+            let mut ids = std::collections::HashSet::new();
+            for mut view in value {
+                view.id = view.id.trim().to_string();
+                view.name = view.name.trim().to_string();
+                view.url = normalize_url(&view.url)?;
+                if view.id.is_empty()
+                    || view.id.len() > 64
+                    || !view
+                        .id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                    || !ids.insert(view.id.clone())
+                    || view.name.is_empty()
+                    || view.name.chars().count() > 40
+                {
+                    return Err("Custom app name or id is invalid".into());
+                }
+                if !valid_hex_color(&view.color) {
+                    view.color = "#38bdf8".into();
+                }
+                if view.icon.is_empty() || view.icon.len() > 32 {
+                    view.icon = "globe".into();
+                }
+                views.push(view);
+            }
+            object.insert(
+                "custom_views".into(),
+                serde_json::to_value(views).map_err(|e| e.to_string())?,
+            );
+        }
         Change::PinPlaylist { id, pinned } if !id.is_empty() && id.len() <= 256 => {
             let mut items = object
                 .get("pinned_playlists")
@@ -123,7 +156,7 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::AppEnabled { id, enabled }
             if matches!(
-                id,
+                id.as_str(),
                 "media"
                     | "aiStatus"
                     | "performance"
@@ -139,7 +172,7 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            disabled.retain(|item| item.as_str() != Some(id));
+            disabled.retain(|item| item.as_str() != Some(id.as_str()));
             if !enabled {
                 disabled.push(id.into());
             }
@@ -173,6 +206,34 @@ fn valid_hex_color(value: &str) -> bool {
         && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn normalize_url(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 2000 {
+        return Err("Enter a website address of 1 to 2000 characters".into());
+    }
+    let candidate = if value.contains("://") {
+        value.to_string()
+    } else {
+        format!("https://{value}")
+    };
+    let url =
+        url::Url::parse(&candidate).map_err(|_| "Enter a valid website address".to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(
+            "Website addresses must use http or https and cannot include credentials".into(),
+        );
+    }
+    Ok(url.to_string())
+}
+
+pub fn normalize_custom_url(value: &str) -> Result<String, String> {
+    normalize_url(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,7 +249,7 @@ mod tests {
         let prefs = apply(
             &path,
             Change::AppEnabled {
-                id: "weather",
+                id: "weather".into(),
                 enabled: false,
             },
         )
