@@ -270,6 +270,10 @@ fn custom_app_icon(name: &str) -> std::sync::Arc<gpui::RenderImage> {
                 "code",
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
             ),
+            (
+                "gear",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm9 4.8v-2.6l-2.1-.6a7.2 7.2 0 0 0-.7-1.7l1.1-1.9-1.9-1.9-1.9 1.1a7.2 7.2 0 0 0-1.7-.7L13.2 3h-2.6L10 5.1a7.2 7.2 0 0 0-1.7.7L6.4 4.7 4.5 6.6l1.1 1.9a7.2 7.2 0 0 0-.7 1.7L2.8 10.8v2.6l2.1.6a7.2 7.2 0 0 0 .7 1.7l-1.1 1.9 1.9 1.9 1.9-1.1a7.2 7.2 0 0 0 1.7.7l.6 2.1h2.6l.6-2.1a7.2 7.2 0 0 0 1.7-.7l1.9 1.1 1.9-1.9-1.1-1.9a7.2 7.2 0 0 0 .7-1.7l2.1-.6Z" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg>"##,
+            ),
         ]
         .into_iter()
         .filter_map(|(name, svg)| icons::load_svg(svg).map(|icon| (name, icon)))
@@ -397,6 +401,29 @@ fn setting_button(
     } else {
         button
     }
+}
+
+fn nav_button(
+    id: impl Into<gpui::SharedString>,
+    icon: &str,
+    label: String,
+    selected: bool,
+    accent: u32,
+) -> impl IntoElement {
+    let id: gpui::SharedString = id.into();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .w_full()
+        .px(px(8.))
+        .py(px(9.))
+        .rounded(px(10.))
+        .bg(rgb(if selected { 0x292d36 } else { 0x101116 }))
+        .text_color(rgb(if selected { accent } else { 0xe3e5e9 }))
+        .child(gpui::img(custom_app_icon(icon)).size(px(18.)))
+        .child(label)
 }
 
 fn ai_usage_panel(
@@ -5275,7 +5302,7 @@ impl Render for Home {
                             .id("home")
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.show_home(cx)))
-                            .child("Home"),
+                            .child(nav_button("home-link", "house", "Home".into(), self.page == Page::Home, 0xf3d37a)),
                     )
                     .when(
                         !self
@@ -5289,7 +5316,7 @@ impl Render for Home {
                                     .id("spotify")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_spotify(cx)))
-                                    .child("Spotify"),
+                                    .child(nav_button("spotify-link", "music-notes", "Spotify".into(), self.page == Page::Spotify, 0x1db954)),
                             )
                         },
                     )
@@ -5305,7 +5332,7 @@ impl Render for Home {
                                     .id("ai-status")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_ai_status(cx)))
-                                    .child("AI status"),
+                                    .child(nav_button("ai-status-link", "monitor", "AI status".into(), self.page == Page::AiStatus, 0x8b7cf6)),
                             )
                         },
                     )
@@ -5323,7 +5350,7 @@ impl Render for Home {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.show_performance(cx)),
                                     )
-                                    .child("Stats"),
+                                    .child(nav_button("performance-link", "monitor", "Stats".into(), self.page == Page::Performance, 0x54c6cf)),
                             )
                         },
                     )
@@ -5339,7 +5366,7 @@ impl Render for Home {
                                     .id("youtube-music")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_youtube(cx)))
-                                    .child("YouTube"),
+                                    .child(nav_button("youtube-link", "music-notes", "YouTube".into(), self.page == Page::YouTube, 0xff6565)),
                             )
                         },
                     )
@@ -5355,7 +5382,7 @@ impl Render for Home {
                                     .id("teams")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_teams(cx)))
-                                    .child("Teams"),
+                                    .child(nav_button("teams-link", "chat-circle", "Teams".into(), self.page == Page::Teams, 0x8b7cf6)),
                             )
                         },
                     )
@@ -5365,7 +5392,7 @@ impl Render for Home {
                                 .id("weather")
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| this.show_weather(cx)))
-                                .child("Weather"),
+                                .child(nav_button("weather-link", "globe", "Weather".into(), self.page == Page::Weather, 0x6cb6ff)),
                         )
                     })
                     .when(
@@ -5380,7 +5407,7 @@ impl Render for Home {
                                     .id("system-media")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_media(cx)))
-                                    .child("Media"),
+                                    .child(nav_button("media-link", "music-notes", "Media".into(), self.page == Page::Media, 0x1db954)),
                             )
                         },
                     )
@@ -5396,7 +5423,7 @@ impl Render for Home {
                                     .id("editor")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_editor(cx)))
-                                    .child("VS Code"),
+                                    .child(nav_button("editor-link", "code", "VS Code".into(), self.page == Page::Editor, 0x48a8f5)),
                             )
                         },
                     )
@@ -5408,17 +5435,18 @@ impl Render for Home {
                             .filter(|(_, view)| !self.preferences.disabled_apps.contains(&view.id))
                             .map(|(index, view)| {
                                 div()
-                                    .id(gpui::SharedString::from(format!("custom-app-{index}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
+                                    .id(gpui::SharedString::from(format!("custom-nav-wrapper-{index}")))
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.show_custom_view(index, cx)
                                     }))
-                                    .text_color(rgb(parse_color(&view.color, 0x38bdf8)))
-                                    .child(gpui::img(custom_app_icon(&view.icon)).size(px(18.)))
-                                    .child(view.name.clone())
+                                    .child(nav_button(
+                                        gpui::SharedString::from(format!("custom-app-{index}")),
+                                        &view.icon,
+                                        view.name.clone(),
+                                        matches!(self.page, Page::CustomView(active) if active == index),
+                                        parse_color(&view.color, 0x38bdf8),
+                                    ))
                             }),
                     )
                     .children(
@@ -5430,12 +5458,18 @@ impl Render for Home {
                             })
                             .map(|(index, plugin)| {
                                 div()
-                                    .id(gpui::SharedString::from(format!("plugin-{index}")))
+                                    .id(gpui::SharedString::from(format!("plugin-nav-wrapper-{index}")))
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.show_plugin(index, cx)
                                     }))
-                                    .child(plugin.name.clone())
+                                    .child(nav_button(
+                                        gpui::SharedString::from(format!("plugin-{index}")),
+                                        "globe",
+                                        plugin.name.clone(),
+                                        matches!(self.page, Page::Plugin(active) if active == index),
+                                        0x67c6ef,
+                                    ))
                             }),
                     )
                     .child(
@@ -5443,7 +5477,7 @@ impl Render for Home {
                             .id("settings")
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.show_settings(cx)))
-                            .child("Settings"),
+                            .child(nav_button("settings-link", "gear", "Settings".into(), self.page == Page::Settings, 0xe3e5e9)),
                     ),
             )
             .child(
