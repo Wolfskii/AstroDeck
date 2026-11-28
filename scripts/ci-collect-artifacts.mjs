@@ -36,7 +36,7 @@ function copyFile(source, destinationName) {
 }
 
 function copyNewestMatching(dir, pattern, destinationPrefix) {
-  if (!existsSync(dir)) return;
+  if (!existsSync(dir)) return 0;
   const entries = readdirSync(dir)
     .filter((name) => pattern.test(name))
     .map((name) => {
@@ -48,6 +48,7 @@ function copyNewestMatching(dir, pattern, destinationPrefix) {
   for (const entry of entries) {
     copyFile(entry.fullPath, `${destinationPrefix}-${entry.name}`);
   }
+  return entries.length;
 }
 
 ensureDir(outputDir);
@@ -57,6 +58,15 @@ copyFile(path.join(targetRoot, binaryName), `portable-${binaryName}`);
 const gpuiBinaryName = platform === "windows" ? "astrodeck-gpui.exe" : "astrodeck-gpui";
 if (!copyFile(path.join(gpuiTargetRoot, gpuiBinaryName), `preview-${gpuiBinaryName}`)) {
   console.error(`[ci-collect-artifacts] GPUI binary not found: ${path.join(gpuiTargetRoot, gpuiBinaryName)}`);
+  process.exit(1);
+}
+const gpuiInstallerPattern = {
+  windows: /\.msi$/i,
+  linux: /\.deb$/i,
+  macos: /\.dmg$/i,
+}[platform];
+if (gpuiInstallerPattern && copyNewestMatching(gpuiTargetRoot, gpuiInstallerPattern, "installer") === 0) {
+  console.error(`[ci-collect-artifacts] GPUI installer not found in ${gpuiTargetRoot}`);
   process.exit(1);
 }
 

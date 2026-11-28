@@ -441,6 +441,13 @@ fn launch_installer(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn asset(name: &str) -> GitHubReleaseAsset {
+        GitHubReleaseAsset {
+            name: name.to_string(),
+            browser_download_url: format!("https://example.invalid/{name}"),
+        }
+    }
+
     fn release(tag: &str, prerelease: bool) -> GitHubRelease {
         GitHubRelease {
             tag_name: tag.to_string(),
@@ -510,6 +517,42 @@ mod tests {
                 "https://release-assets.githubusercontent.com/github-production-release-asset/1180756466/c952eaec-993f-402d-8291-1f36b466158f?sp=r"
             ),
             None
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn selects_the_gpui_msi_alongside_the_tauri_installer() {
+        let gpui = "installer-astrodeck-gpui_0.2.7_x64_en-US.msi";
+        let assets = [
+            asset("installer-AstroDeck_0.2.7_x64_en-US.msi"),
+            asset(gpui),
+        ];
+        assert_eq!(
+            pick_installer_asset(&assets).map(|asset| asset.name.as_str()),
+            Some(gpui)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn selects_the_gpui_deb_alongside_the_tauri_installer() {
+        let gpui = "installer-astrodeck-gpui_0.2.7_amd64.deb";
+        let assets = [asset("installer-astrodeck_0.2.7_amd64.deb"), asset(gpui)];
+        assert_eq!(
+            pick_installer_asset(&assets).map(|asset| asset.name.as_str()),
+            Some(gpui)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn selects_the_gpui_dmg_alongside_the_tauri_installer() {
+        let gpui = "installer-AstroDeck GPUI_0.2.7_aarch64.dmg";
+        let assets = [asset("installer-AstroDeck_0.2.7_aarch64.dmg"), asset(gpui)];
+        assert_eq!(
+            pick_installer_asset(&assets).map(|asset| asset.name.as_str()),
+            Some(gpui)
         );
     }
 

@@ -103,9 +103,12 @@ not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
 repository root. Pass `-- --show` to open a window even when startup is set to
-minimize to the tray. The Tauri app remains the published build while shader effects,
-several appearance and integration settings, Linux webviews, a GPUI
-installer, and other visual and interaction details are missing.
+minimize to the tray. Release builds now attach AstroDeck GPUI installers for
+Windows (MSI), Linux (deb), and macOS (DMG), alongside the standalone preview
+binaries. The GPUI updater selects the GPUI-named installer. Tauri remains the
+default published AstroDeck build while shader effects, several appearance
+and integration settings, Linux webviews, and other visual and interaction
+details are still missing.
 
 ## Windows resource comparison
 

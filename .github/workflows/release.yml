@@ -82,12 +82,15 @@ jobs:
           - platform: windows
             os: windows-latest
             rust_target: x86_64-pc-windows-msvc
+            gpui_format: wix
           - platform: linux
             os: ubuntu-22.04
             rust_target: x86_64-unknown-linux-gnu
+            gpui_format: deb
           - platform: macos
             os: macos-latest
             rust_target: aarch64-apple-darwin
+            gpui_format: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -172,6 +175,13 @@ jobs:
 
       - name: Build GPUI desktop binary
         run: cargo build --locked --release --manifest-path apps/astrodeck-gpui/Cargo.toml --target "${{ matrix.rust_target }}"
+
+      - name: Install GPUI packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Package GPUI installer
+        working-directory: apps/astrodeck-gpui
+        run: cargo packager --release --target "${{ matrix.rust_target }}" --formats "${{ matrix.gpui_format }}"
 
       - name: Collect release artifacts
         run: node scripts/ci-collect-artifacts.mjs ${{ matrix.platform }} ${{ matrix.rust_target }}
