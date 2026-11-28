@@ -122,6 +122,8 @@ struct Home {
     youtube_art_url: Option<String>,
     youtube_art: Option<std::sync::Arc<gpui::RenderImage>>,
     youtube_palette: Option<Vec<u32>>,
+    scene_texture_key: Option<String>,
+    scene_texture: Option<std::sync::Arc<gpui::RenderImage>>,
     spotify_job: Option<spotify::SpotifyJob>,
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_client_config: Option<astrodeck_spotify::spotify::SpotifyClientConfigResponse>,
@@ -249,6 +251,122 @@ fn scene_backdrop(value: &str, phase: f32, palette: Option<&[u32]>) -> gpui::Bac
         linear_color_stop(rgb(start), 0.),
         linear_color_stop(rgb(end), 1.),
     )
+}
+
+fn scene_backdrop_image(
+    style: &str,
+    palette: Option<&[u32]>,
+) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    type SceneImageCache = Mutex<Option<(String, Arc<gpui::RenderImage>)>>;
+
+    if style == "off" {
+        return None;
+    }
+
+    let fallback = match style {
+        "aurora" => [0x54a88c, 0x287b83, 0x19364a, 0x78c6aa],
+        "cosmos" => [0x7353bd, 0x38265c, 0x191b43, 0x9b7be1],
+        "horizon" => [0xd28a58, 0x783e36, 0x344767, 0xf3b77a],
+        _ => [0x536a9a, 0x7a4d78, 0x267778, 0xb38254],
+    };
+    let mut colors = [0u32; 4];
+    for (index, target) in colors.iter_mut().enumerate() {
+        *target = palette
+            .and_then(|items| items.get(index).or_else(|| items.first()))
+            .copied()
+            .unwrap_or(fallback[index]);
+    }
+    let key = format!(
+        "{style}:{:08x}:{:08x}:{:08x}:{:08x}",
+        colors[0], colors[1], colors[2], colors[3]
+    );
+    static CACHE: OnceLock<SceneImageCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(cache) = cache.lock() {
+        if let Some((cached_key, image)) = cache.as_ref() {
+            if cached_key == &key {
+                return Some(image.clone());
+            }
+        }
+    }
+
+    const WIDTH: u32 = 960;
+    const HEIGHT: u32 = 540;
+    let centers = match style {
+        "aurora" => [(0.12, 0.28), (0.42, 0.2), (0.68, 0.32), (0.9, 0.18)],
+        "cosmos" => [(0.25, 0.4), (0.62, 0.52), (0.48, 0.3), (0.76, 0.28)],
+        "horizon" => [(0.12, 0.72), (0.4, 0.58), (0.72, 0.7), (0.92, 0.62)],
+        _ => [(0.21, 0.35), (0.74, 0.27), (0.44, 0.78), (0.9, 0.74)],
+    };
+    let mut image = image::RgbaImage::new(WIDTH, HEIGHT);
+    for y in 0..HEIGHT {
+        let ny = y as f32 / (HEIGHT - 1) as f32;
+        for x in 0..WIDTH {
+            let nx = x as f32 / (WIDTH - 1) as f32;
+            let mut weights = [0.0f32; 4];
+            let mut total = 0.0f32;
+            for (index, (cx, cy)) in centers.into_iter().enumerate() {
+                let dx = (nx - cx) * if style == "horizon" { 1.25 } else { 1.0 };
+                let dy = ny - cy;
+                let weight = (-((dx * dx + dy * dy) * 8.5)).exp();
+                weights[index] = weight;
+                total += weight;
+            }
+            let base = if style == "cosmos" { 0.20 } else { 0.30 };
+            let mut rgb = [0.0f32; 3];
+            for channel in 0..3 {
+                let shift = [16, 8, 0][channel];
+                let mut value = [0x101116u32, 0x101116, 0x101116][channel] as f32 * base;
+                for index in 0..4 {
+                    value += ((colors[index] >> shift) & 0xff) as f32
+                        * (weights[index] / total.max(0.01))
+                        * 0.72;
+                }
+                rgb[channel] = value;
+            }
+            if style == "aurora" {
+                let bands =
+                    ((ny * 11.0 + (nx * 4.4).sin() * 1.4).sin() * 0.5 + 0.5) * (1.0 - ny * 0.62);
+                for channel in 0..3 {
+                    let shift = [16, 8, 0][channel];
+                    rgb[channel] += ((colors[3] >> shift) & 0xff) as f32 * bands * 0.22;
+                }
+            } else if style == "horizon" {
+                let sun = (1.0 - ((ny - 0.48) / 0.15).abs()).clamp(0.0, 1.0);
+                let grid = if ny > 0.54 {
+                    let line = ((ny - 0.54) * 36.0).fract();
+                    if line < 0.055 {
+                        0.14
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                for value in &mut rgb {
+                    *value = *value * (1.0 - sun * 0.38) + 0xff as f32 * sun * 0.38;
+                    *value += 0x87 as f32 * grid;
+                }
+            }
+            let mut hash = x.wrapping_mul(0x45d9f3b) ^ y.wrapping_mul(0x119de1f3);
+            hash = (hash ^ (hash >> 16)).wrapping_mul(0x45d9f3b);
+            let grain = ((hash ^ (hash >> 16)) & 0xff) as f32 / 255.0 - 0.5;
+            let pixel = image.get_pixel_mut(x, y);
+            *pixel = image::Rgba([
+                (rgb[0] + grain * 8.0).clamp(0.0, 255.0) as u8,
+                (rgb[1] + grain * 8.0).clamp(0.0, 255.0) as u8,
+                (rgb[2] + grain * 8.0).clamp(0.0, 255.0) as u8,
+                255,
+            ]);
+            pixel.0.swap(0, 2);
+        }
+    }
+    let rendered = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(image)]));
+    if let Ok(mut cache) = cache.lock() {
+        *cache = Some((key, rendered.clone()));
+    }
+    Some(rendered)
 }
 
 fn scene_particles(style: &str, phase: f32) -> impl IntoElement {
@@ -5200,7 +5318,7 @@ impl Render for Home {
             settings_view = settings_view
             .child(div().text_size(px(18.)).child("Scene background"))
             .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
-                "GPUI approximates selected animated Tauri backgrounds with still gradients.",
+                "GPUI uses native gradients and textured color fields; Tauri's shader animation is not available here.",
             ));
             for (id, label) in [
                 ("off", "Off"),
@@ -6201,6 +6319,31 @@ impl Render for Home {
             Page::YouTube => self.youtube_palette.as_deref(),
             _ => None,
         };
+        let scene_texture = if scene_page {
+            let key = format!("{}:{scene_palette:?}", self.preferences.scene_background);
+            if self.scene_texture_key.as_deref() != Some(key.as_str()) {
+                self.scene_texture_key = Some(key.clone());
+                self.scene_texture = None;
+                let style = self.preferences.scene_background.clone();
+                let palette = scene_palette.map(<[u32]>::to_vec);
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { scene_backdrop_image(&style, palette.as_deref()) });
+                cx.spawn(async move |this, cx| {
+                    let image = task.await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.scene_texture_key.as_deref() == Some(key.as_str()) {
+                            view.scene_texture = image;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            self.scene_texture.clone()
+        } else {
+            None
+        };
         let page_background = if self.page == Page::Home {
             rgb(background).into()
         } else if scene_page {
@@ -6328,6 +6471,22 @@ impl Render for Home {
             .flex()
             .bg(page_background)
             .font_family("Segoe UI")
+            .when_some(scene_texture, |view, image| {
+                view.child(
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .left(px(0.))
+                        .w_full()
+                        .h_full()
+                        .child(
+                            gpui::img(image)
+                                .w_full()
+                                .h_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        ),
+                )
+            })
             .child(scene_particles(
                 particles_style,
                 Local::now().timestamp_millis() as f32 / 1_000.0,
@@ -6764,6 +6923,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_art_url: None,
                         youtube_art: None,
                         youtube_palette: None,
+                        scene_texture_key: None,
+                        scene_texture: None,
                         spotify_job: None,
                         spotify_status: None,
                         spotify_client_config: None,
@@ -6976,7 +7137,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_home_date, parse_color, AppPreferences, Home, Page};
+    use super::{format_home_date, parse_color, scene_backdrop_image, AppPreferences, Home, Page};
 
     #[test]
     fn date_matches_home_ordinal_format() {
@@ -6994,6 +7155,18 @@ mod tests {
         assert_eq!(parse_color("#xyzxyz", 42), 42);
         assert_eq!(parse_color("#fff", 42), 42);
         assert_eq!(parse_color("ééé", 42), 42);
+    }
+
+    #[test]
+    fn scene_backdrop_images_are_cached_by_style_and_palette() {
+        let first = scene_backdrop_image("mesh-gradient", None).unwrap();
+        assert_eq!(first.as_bytes(0).unwrap().len(), 960 * 540 * 4);
+        let same = scene_backdrop_image("mesh-gradient", None).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &same));
+        let cover_palette =
+            scene_backdrop_image("mesh-gradient", Some(&[0x7b4c31, 0x3d7188])).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first, &cover_palette));
+        assert!(scene_backdrop_image("off", None).is_none());
     }
 
     #[test]
@@ -7047,6 +7220,8 @@ mod tests {
             youtube_art_url: None,
             youtube_art: None,
             youtube_palette: None,
+            scene_texture_key: None,
+            scene_texture: None,
             spotify_job: None,
             spotify_status: None,
             spotify_client_config: None,

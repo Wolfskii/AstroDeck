@@ -45,9 +45,9 @@ geolocation fallback is not yet ported. Its appearance is not yet a match for th
 Tauri app. The forecast view separates current conditions and each forecast day
 into cards. Scene backgrounds can be selected from Settings; GPUI animates native
 gradients for the supported presets and adds a lightweight native starfield to
-Cosmos and Aurora. On Spotify and YouTube Music, the native gradient follows a
-palette extracted from the current cover art. It still does not reproduce
-Tauri's animated WebGL shader effects or grain texture.
+Cosmos and Aurora. Spotify and YouTube Music backgrounds use a cached native
+color-field texture with subtle grain, tinted from the current cover art. The
+native layer still does not reproduce Tauri's animated WebGL shader effects.
 Media settings include a control backdrop toggle, transparency slider, black,
 navy, or plum overlay presets, and a custom `#RRGGBB` tint for GPUI playback
 control surfaces.
