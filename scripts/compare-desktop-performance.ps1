@@ -9,7 +9,8 @@ param(
     [int]$WarmupSeconds = 10,
     [string]$OutputPath = "",
     [int]$TauriProcessId = 0,
-    [int]$GpuiProcessId = 0
+    [int]$GpuiProcessId = 0,
+    [string]$ScenarioNote = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -224,7 +225,8 @@ if ($OutputPath) {
     }
     $captured = Get-Date -Format "yyyy-MM-dd HH:mm zzz"
     $sampleMode = if ($hasTauriProcess) { "Attached to existing process trees (Tauri PID $TauriProcessId, GPUI PID $GpuiProcessId)" } else { "Launched each executable separately" }
-    $table = $displayRows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Captured $captured. $sampleMode. Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
+    $noteMarkup = if ([string]::IsNullOrWhiteSpace($ScenarioNote)) { "" } else { "<p><strong>Scenario note:</strong> $([System.Net.WebUtility]::HtmlEncode($ScenarioNote))</p>" }
+    $table = $displayRows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Captured $captured. $sampleMode. Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>$noteMarkup"
     $style = @'
 <style>
 body{font:15px/1.5 Segoe UI,Arial,sans-serif;background:#101116;color:#f5f5f7;margin:32px}

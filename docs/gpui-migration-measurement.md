@@ -1,36 +1,33 @@
 # GPUI migration resource comparison
 
-This Windows process-tree sample compares Tauri and GPUI while both show Home
-with the same paused system-media track (`Clockwerk 7.42` by AdmiralBulldog)
-and Overcast conditions for Gothenburg. Both windows were visible at 1920×667
-and 96 DPI. The displayed temperature rounded to 1°C in Tauri and 0°C in GPUI.
-CPU and working-set RAM include each app's process tree; GPU is summed from
-Windows GPU-engine counters.
+The latest Windows process-tree sample captured 2026-11-29 at 00:50 +01:00.
+Both apps showed Home at 1920×667 and 96 DPI with Gothenburg weather rounded to
+1°C. Tauri retained a paused system-media track; the fresh GPUI process had no
+eligible OS media session and showed no track. The resource readings are
+therefore a process-footprint comparison, not a matched active-media benchmark.
+GPU work also differs because Tauri renders animated WebGL effects while GPUI
+uses native gradients and particles.
 
 | Scenario | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Home, paused system media | Tauri | 1.8% | 2.0% | 11.3% | 19.0% | 484.8 MiB | 487.8 MiB |
-| Home, paused system media | GPUI | 0.1% | 1.0% | 0.0% | 1.0% | 114.6 MiB | 115.0 MiB |
-| GPUI minus Tauri | — | -1.7 pp | -1.0 pp | -11.3 pp | -18.0 pp | -370.2 MiB | -372.8 MiB |
+| Home, Tauri media retained | Tauri | 1.9% | 3.0% | 10.9% | 19.0% | 489.5 MiB | 492.0 MiB |
+| Home, GPUI media absent | GPUI | 0.3% | 1.0% | 0.0% | 0.0% | 114.2 MiB | 114.3 MiB |
+| GPUI minus Tauri | — | -1.6 pp | -2.0 pp | -10.9 pp | -19.0 pp | -375.3 MiB | -377.7 MiB |
 
-Captured 2026-11-28 at 23:26 +01:00 with a 10-second warmup and 30 one-second
-samples. Tauri was the installed build dated 2026-10-26 (PID 30256). GPUI was
-release commit `54bbab7` (PID 31532). The [HTML report](../artifacts/performance-home-comparison.html)
-records the capture time, process IDs, and formatted table. The earlier Spotify
-sample is archived in [its report](../artifacts/performance-spotify-comparison.html).
+The sample used a 10-second warmup and 30 one-second samples. Tauri was the
+installed build dated 2026-10-26 (PID 30256). GPUI was a release build of commit
+`0048350` (PID 3508). The [HTML report](../artifacts/performance-home-comparison.html)
+contains the process IDs and sample details. The earlier matched paused-media
+sample was on commit `54bbab7` and can be found in Git history.
 
-This run showed lower observed CPU, GPU, and memory use for the GPUI process
-tree. It does not establish a general performance gain. GPUI still does not
-reproduce Tauri's animated WebGL scene effects, so GPU work is not visually
-equivalent. The Tauri process tree includes its WebView2 child processes; GPUI
-is a native process. Both differences are part of the application footprint
-being measured.
+The measurements include each app's process tree. Tauri includes WebView2 child
+processes; GPUI is a native process. CPU is normalized by logical processor
+count. GPU values are driver-dependent summed engine utilization, capped at
+100%. Working-set sums may count shared pages more than once. One-second samples
+can miss brief spikes and short-lived children. These results describe these
+specific builds and this workload; they do not isolate framework cost or prove
+a general performance gain.
 
-CPU is normalized by logical processor count and rounded to one decimal place;
-0.0% does not mean no work occurred. GPU values are driver-dependent and summed
-across engines, capped at 100%. Working-set sums can count shared pages more
-than once. One-second samples can miss brief spikes and short-lived children.
-
-The [sampler](../scripts/compare-desktop-performance.ps1) can attach to two
-already-running process trees. For a meaningful comparison, show the same page,
-track, playback state, window size, and DPI in both apps before sampling.
+The [sampler](../scripts/compare-desktop-performance.ps1) attaches to running
+process trees and accepts `-ScenarioNote` for HTML output. For a fairer follow-up,
+use the same page, media state, window size, and DPI in both apps.
