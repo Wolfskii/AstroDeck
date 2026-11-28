@@ -323,6 +323,32 @@ fn weather_glyph(name: &'static str, size: f32) -> impl IntoElement {
         })
 }
 
+fn home_waveform(width: f32, phase: f32, bands: Vec<f32>, color: u32) -> gpui::Div {
+    let segment_width = width / 57.0;
+    div()
+        .flex()
+        .items_center()
+        .w(px(width))
+        .h(px(24.))
+        .children((0..=56).map(|index| {
+            let band = bands
+                .get(index * bands.len().saturating_sub(1) / 56)
+                .copied()
+                .unwrap_or_default()
+                .clamp(0.0, 1.0);
+            let t = phase + index as f32 * 0.62;
+            let wave = t.sin() * 6.4 + (t * 2.15 + 0.8).sin() * 3.1 + (t * 0.45).sin() * 1.4;
+            let y = (12.0 + wave * (0.2 + band * 0.95)).clamp(1.0, 23.0);
+            div()
+                .id(gpui::SharedString::from(format!("home-wave-{index}")))
+                .relative()
+                .top(px(y - 12.0))
+                .w(px(segment_width))
+                .h(px(2.4))
+                .bg(rgb(color))
+        }))
+}
+
 fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
     let channel = |shift: u32| {
         let a = ((from >> shift) & 0xffu32) as f32;
@@ -2633,8 +2659,19 @@ impl Render for Home {
         } else {
             0x000000
         };
+        let audio_bands = self
+            .audio_frame
+            .as_ref()
+            .map(|frame| frame.bands.clone())
+            .unwrap_or_default();
+        let home_wave = home_waveform(
+            clock_size * 2.85,
+            (now.timestamp_millis() as f64 / 1_000.0 % std::f64::consts::TAU) as f32,
+            audio_bands,
+            parse_color(&self.preferences.clock_digit_color, 0xf3d37a),
+        );
         let time_label = now.format("%H:%M").to_string();
-        let mut clock_digits = div().relative();
+        let mut clock_digits = div().relative().top(px(-clock_size * 0.13));
         if self.preferences.clock_digit_border {
             let width = f32::from(self.preferences.clock_digit_border_width.clamp(1, 8));
             let border_color = rgb(parse_color(
@@ -2682,15 +2719,16 @@ impl Render for Home {
             .flex()
             .flex_col()
             .items_start()
+            .child(div().w(px(0.)).h(px(date_size + 12.)))
             .child(
                 div()
-                    .relative()
-                    .top(px(clock_size * 0.45))
+                    .absolute()
+                    .right(px(0.))
+                    .top(px(clock_size * 0.30))
                     .text_size(px(date_size))
                     .font_family("Segoe UI")
-                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .font_weight(gpui::FontWeight::NORMAL)
                     .text_color(rgb(0xbec2ca))
-                    .mb(px(12.))
                     .child(format_home_date(now.date_naive())),
             )
             .child(clock_digits)
@@ -2964,13 +3002,18 @@ impl Render for Home {
             .items_start()
             .justify_center()
             .gap(px(0.))
-            .px(px(if self.preferences.clock_weather_card {
+            .pl(px(if self.preferences.clock_weather_card {
                 86.
             } else {
                 0.
             }))
+            .pr(px(if self.preferences.clock_weather_card {
+                142.
+            } else {
+                0.
+            }))
             .py(px(if self.preferences.clock_weather_card {
-                86.
+                22.
             } else {
                 0.
             }))
@@ -2995,7 +3038,7 @@ impl Render for Home {
                 )
                 .child(
                     div()
-                        .text_size(px(156.))
+                        .text_size(px(216.))
                         .font_weight(gpui::FontWeight::BOLD)
                         .child(format!("{:.0}°", weather.temperature)),
                 )
@@ -6827,30 +6870,6 @@ impl Render for Home {
         } else {
             "off"
         };
-        let audio_bands = self
-            .audio_frame
-            .as_ref()
-            .map(|frame| frame.bands.clone())
-            .unwrap_or_else(|| vec![0.0; 32]);
-        let audio_beat = self
-            .audio_frame
-            .as_ref()
-            .is_some_and(|frame| frame.beat > 0.6);
-        let audio_bars = div()
-            .flex()
-            .items_end()
-            .justify_center()
-            .gap(px(3.))
-            .h(px(112.))
-            .children(audio_bands.into_iter().enumerate().map(|(index, level)| {
-                let height = 8.0 + level.clamp(0.0, 1.0) * 100.0;
-                div()
-                    .id(gpui::SharedString::from(format!("audio-bar-{index}")))
-                    .w(px(5.))
-                    .h(px(height))
-                    .rounded(px(3.))
-                    .bg(rgb(if audio_beat { 0xf3d37a } else { 0x76c9c1 }))
-            }));
         let update_version = self
             .update_info
             .as_ref()
@@ -7190,23 +7209,43 @@ impl Render for Home {
                         view.child(
                             div()
                                 .id("home-dashboard")
+                                .relative()
                                 .w_full()
                                 .h_full()
                                 .flex()
-                                .justify_around()
+                                .justify_between()
                                 .items_center()
                                 .gap(px(32.))
-                                .px(px(28.))
+                                .pl(px(64.))
+                                .pr(px(80.))
                                 .when(!self.preferences.clock_weather_card, |row| {
                                     row.bg(rgb(background))
                                 })
                                 .child(clock)
-                                .when(
-                                    self.preferences.audio_visualizer && audio_viz::supported(),
-                                    |row| row.child(audio_bars),
-                                )
                                 .when(self.update_prompt, |row| row.child(update_notice))
-                                .when(weather_enabled, |row| row.child(weather)),
+                                .when(weather_enabled, |row| row.child(weather))
+                                .when(
+                                    self.media_snapshot.is_some()
+                                        || self
+                                            .youtube_status
+                                            .as_ref()
+                                            .is_some_and(|status| {
+                                                status.is_playing || status.current_track_name.is_some()
+                                            })
+                                        || self
+                                            .spotify_status
+                                            .as_ref()
+                                            .is_some_and(|status| {
+                                                status.is_playing || status.current_track_name.is_some()
+                                            })
+                                        || (self.preferences.audio_visualizer
+                                            && audio_viz::supported()),
+                                    |row| {
+                                        row.child(home_wave.absolute().left(px(64.)).top(px(
+                                            f32::from(window_bounds.size.height) * 0.70,
+                                        )))
+                                    },
+                                ),
                         )
                     }),
             )
