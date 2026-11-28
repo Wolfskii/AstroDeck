@@ -814,6 +814,11 @@ impl Render for Home {
                     }
                     youtube::Update::Library(result) => match result {
                         Ok(library) => {
+                            if self.youtube_playlist_id.as_ref().is_some_and(|id| {
+                                !library.playlists.iter().any(|playlist| &playlist.id == id)
+                            }) {
+                                self.youtube_playlist_id = None;
+                            }
                             self.youtube_library = Some(library);
                         }
                         Err(error) => {
@@ -1787,11 +1792,59 @@ impl Render for Home {
                 .youtube_playlist_id
                 .as_ref()
                 .and_then(|id| library.playlists.iter().find(|playlist| &playlist.id == id));
+            if let Some(playlist) = selected_playlist.filter(|playlist| playlist.id != "liked") {
+                let delete_id = playlist.id.clone();
+                let rename_id = playlist.id.clone();
+                youtube_view = youtube_view.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(div().text_size(px(20.)).child(playlist.name.clone()))
+                        .child(
+                            div()
+                                .id("youtube-rename-selected")
+                                .cursor_pointer()
+                                .p(px(8.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x38383d))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let name = this
+                                        .youtube_playlist_name
+                                        .as_ref()
+                                        .map(|input| input.read(cx).text())
+                                        .unwrap_or_default();
+                                    this.send_youtube(
+                                        youtube::Command::RenamePlaylist(rename_id.clone(), name),
+                                        cx,
+                                    );
+                                }))
+                                .child("Rename from name field"),
+                        )
+                        .child(
+                            div()
+                                .id("youtube-delete-selected")
+                                .cursor_pointer()
+                                .p(px(8.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x53343a))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_youtube(
+                                        youtube::Command::DeletePlaylist(delete_id.clone()),
+                                        cx,
+                                    )
+                                }))
+                                .child("Delete playlist"),
+                        ),
+                );
+            }
             let tracks: Vec<&astrodeck_youtube::YouTubeSearchTrack> = if let Some(playlist) =
                 selected_playlist
             {
-                youtube_view =
-                    youtube_view.child(div().text_size(px(20.)).child(playlist.name.clone()));
+                if playlist.id == "liked" {
+                    youtube_view =
+                        youtube_view.child(div().text_size(px(20.)).child(playlist.name.clone()));
+                }
                 let tracks: Vec<_> = playlist
                     .track_ids
                     .iter()

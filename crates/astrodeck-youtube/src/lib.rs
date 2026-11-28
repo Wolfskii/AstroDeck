@@ -342,6 +342,46 @@ pub fn create_playlist(
     Ok(library)
 }
 
+pub fn rename_playlist(
+    state: &YouTubeMusicState,
+    playlist_id: String,
+    name: String,
+) -> Result<YouTubeLocalLibrary, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 100 {
+        return Err("Playlist name must be 1 to 100 characters.".into());
+    }
+    if playlist_id == "liked" {
+        return Err("Liked songs cannot be renamed.".into());
+    }
+    let mut library = get_library(state)?;
+    let playlist = library
+        .playlists
+        .iter_mut()
+        .find(|item| item.id == playlist_id)
+        .ok_or_else(|| "Local YouTube playlist was not found.".to_string())?;
+    playlist.name = name.to_string();
+    save_library(state, &library)?;
+    Ok(library)
+}
+
+pub fn delete_playlist(
+    state: &YouTubeMusicState,
+    playlist_id: String,
+) -> Result<YouTubeLocalLibrary, String> {
+    if playlist_id == "liked" {
+        return Err("Liked songs cannot be deleted.".into());
+    }
+    let mut library = get_library(state)?;
+    let count = library.playlists.len();
+    library.playlists.retain(|item| item.id != playlist_id);
+    if library.playlists.len() == count {
+        return Err("Local YouTube playlist was not found.".into());
+    }
+    save_library(state, &library)?;
+    Ok(library)
+}
+
 pub fn add_track_to_playlist(
     state: &YouTubeMusicState,
     playlist_id: String,

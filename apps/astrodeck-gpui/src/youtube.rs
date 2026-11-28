@@ -14,6 +14,8 @@ pub enum Command {
     Search(String),
     Save(YouTubeSearchTrack),
     CreatePlaylist(String),
+    RenamePlaylist(String, String),
+    DeletePlaylist(String),
     AddToPlaylist(String, YouTubeSearchTrack),
     RemoveFromPlaylist(String, String),
     Play(YouTubeSearchTrack, Option<String>),
@@ -120,6 +122,26 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             &state, name,
                         )));
                     }
+                    Command::RenamePlaylist(id, name) => {
+                        match service::rename_playlist(&state, id, name) {
+                            Ok(library) => {
+                                let _ = tx.send(Update::Library(Ok(library)));
+                                let _ = tx.send(Update::Action(Ok(())));
+                            }
+                            Err(error) => {
+                                let _ = tx.send(Update::Action(Err(error)));
+                            }
+                        }
+                    }
+                    Command::DeletePlaylist(id) => match service::delete_playlist(&state, id) {
+                        Ok(library) => {
+                            let _ = tx.send(Update::Library(Ok(library)));
+                            let _ = tx.send(Update::Action(Ok(())));
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Update::Action(Err(error)));
+                        }
+                    },
                     Command::AddToPlaylist(playlist, track) => {
                         let result = service::add_track_with_metadata(&state, playlist, track);
                         match result {
@@ -174,6 +196,8 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             | Command::Search(_)
                             | Command::Save(_)
                             | Command::CreatePlaylist(_)
+                            | Command::RenamePlaylist(_, _)
+                            | Command::DeletePlaylist(_)
                             | Command::AddToPlaylist(_, _)
                             | Command::RemoveFromPlaylist(_, _)
                             | Command::SetSaved(_) => {
