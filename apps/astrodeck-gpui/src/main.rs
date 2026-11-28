@@ -45,8 +45,8 @@ const IDENTITY: Identity = Identity {
 
 use chrono::{Datelike, Local};
 use gpui::{
-    div, point, prelude::*, px, rgb, size, App, AppContext, Application, Bounds, Context, Window,
-    WindowBounds, WindowOptions,
+    div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, App, AppContext,
+    Application, Bounds, Context, Window, WindowBounds, WindowOptions,
 };
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -150,6 +150,21 @@ fn parse_color(value: &str, fallback: u32) -> u32 {
         return fallback;
     }
     u32::from_str_radix(&value[1..], 16).unwrap_or(fallback)
+}
+
+fn scene_backdrop(value: &str) -> gpui::Background {
+    let (start, end) = match value {
+        "aurora" => (0x07141f, 0x15545b),
+        "cosmos" => (0x0b1023, 0x37204f),
+        "horizon" => (0x111826, 0x783e36),
+        "off" => (0x101116, 0x101116),
+        _ => (0x101116, 0x27233c),
+    };
+    linear_gradient(
+        135.,
+        linear_color_stop(rgb(start), 0.),
+        linear_color_stop(rgb(end), 1.),
+    )
 }
 
 fn format_home_date(date: chrono::NaiveDate) -> String {
@@ -3189,6 +3204,37 @@ impl Render for Home {
             );
         }
         settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Scene background"))
+            .child(div().text_color(rgb(0xbec2ca)).child(
+                "GPUI approximates selected animated Tauri backgrounds with still gradients.",
+            ));
+        for (id, label) in [
+            ("off", "Off"),
+            ("mesh-gradient", "Mesh gradient"),
+            ("aurora", "Aurora"),
+            ("cosmos", "Cosmos"),
+            ("horizon", "Horizon"),
+        ] {
+            let selected = self.preferences.scene_background == id;
+            settings_view = settings_view.child(setting_button(
+                cx,
+                match id {
+                    "off" => "background-off",
+                    "mesh-gradient" => "background-mesh",
+                    "aurora" => "background-aurora",
+                    "cosmos" => "background-cosmos",
+                    _ => "background-horizon",
+                },
+                if selected {
+                    format!("{label} ✓")
+                } else {
+                    label.into()
+                },
+                settings::Change::SceneBackground(id.into()),
+                ready,
+            ));
+        }
+        settings_view = settings_view
             .child(div().text_size(px(18.)).child("Microsoft Teams"))
             .child(
                 div()
@@ -3623,6 +3669,24 @@ impl Render for Home {
                 plugin_view = plugin_view.child(self.action_status.clone());
             }
         }
+        let scene_page = matches!(
+            self.page,
+            Page::Performance
+                | Page::Weather
+                | Page::Media
+                | Page::Editor
+                | Page::Teams
+                | Page::YouTube
+                | Page::Spotify
+                | Page::Plugin(_)
+        );
+        let page_background = if self.page == Page::Home {
+            rgb(background).into()
+        } else if scene_page {
+            scene_backdrop(&self.preferences.scene_background)
+        } else {
+            rgb(0x101116).into()
+        };
         div()
             .id("astrodeck-root")
             .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
@@ -3667,11 +3731,7 @@ impl Render for Home {
             }))
             .size_full()
             .flex()
-            .bg(rgb(if self.page != Page::Home {
-                0x101116
-            } else {
-                background
-            }))
+            .bg(page_background)
             .font_family("Segoe UI")
             .child(
                 div()

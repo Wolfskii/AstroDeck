@@ -21,6 +21,7 @@ pub enum Change {
     WeatherCardColor(String),
     ClockBackground(bool),
     ClockLocation(String),
+    SceneBackground(String),
     PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: &'static str, enabled: bool },
 }
@@ -85,6 +86,14 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::ClockLocation(value) if value.len() <= 120 && !value.contains('\0') => {
             object.insert("clock_location".into(), value.trim().into());
+        }
+        Change::SceneBackground(value)
+            if matches!(
+                value.as_str(),
+                "off" | "mesh-gradient" | "aurora" | "cosmos" | "horizon"
+            ) =>
+        {
+            object.insert("scene_background".into(), value.into());
         }
         Change::PinPlaylist { id, pinned } if !id.is_empty() && id.len() <= 256 => {
             let mut items = object
