@@ -5221,6 +5221,11 @@ impl Render for Home {
         } else {
             rgb(0x101116).into()
         };
+        let particles_style = if scene_page {
+            self.preferences.scene_background.as_str()
+        } else {
+            "off"
+        };
         let audio_bands = self
             .audio_frame
             .as_ref()
@@ -5333,7 +5338,7 @@ impl Render for Home {
             .bg(page_background)
             .font_family("Segoe UI")
             .child(scene_particles(
-                &self.preferences.scene_background,
+                particles_style,
                 Local::now().timestamp_millis() as f32 / 1_000.0,
             ))
             .child(
