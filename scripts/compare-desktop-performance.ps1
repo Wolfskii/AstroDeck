@@ -120,7 +120,25 @@ if ($OutputPath) {
     $reportPath = [System.IO.Path]::GetFullPath($OutputPath)
     $directory = [System.IO.Path]::GetDirectoryName($reportPath)
     if ($directory) { New-Item -ItemType Directory -Force -Path $directory | Out-Null }
-    $table = $rows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    $displayRows = foreach ($row in $rows) {
+        $isDelta = $row.Build -eq "GPUI minus Tauri"
+        $format = if ($isDelta) { "+0.0;-0.0;0.0" } else { "0.0" }
+        $suffix = if ($isDelta) { " pp" } else { "%" }
+        $gpuAvg = if ($row.GPU_Avg_pct -is [ValueType]) { ([double]$row.GPU_Avg_pct).ToString($format, $invariant) + $suffix } else { $row.GPU_Avg_pct }
+        $gpuPeak = if ($row.GPU_Peak_pct -is [ValueType]) { ([double]$row.GPU_Peak_pct).ToString($format, $invariant) + $suffix } else { $row.GPU_Peak_pct }
+        [pscustomobject]@{
+            Build = $row.Build
+            "CPU avg" = ([double]$row.CPU_Avg_pct).ToString($format, $invariant) + $suffix
+            "CPU peak" = ([double]$row.CPU_Peak_pct).ToString($format, $invariant) + $suffix
+            "GPU avg" = $gpuAvg
+            "GPU peak" = $gpuPeak
+            "RAM avg" = ([double]$row.RAM_Avg_MiB).ToString($format, $invariant) + " MiB"
+            "RAM peak" = ([double]$row.RAM_Peak_MiB).ToString($format, $invariant) + " MiB"
+        }
+    }
+    $captured = Get-Date -Format "yyyy-MM-dd HH:mm zzz"
+    $table = $displayRows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Captured $captured. Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
     $style = @'
 <style>
 body{font:15px/1.5 Segoe UI,Arial,sans-serif;background:#101116;color:#f5f5f7;margin:32px}
