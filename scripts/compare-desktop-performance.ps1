@@ -120,7 +120,17 @@ if ($OutputPath) {
     $reportPath = [System.IO.Path]::GetFullPath($OutputPath)
     $directory = [System.IO.Path]::GetDirectoryName($reportPath)
     if ($directory) { New-Item -ItemType Directory -Force -Path $directory | Out-Null }
-    $table = $rows | ConvertTo-Html -Fragment -PreContent "<h2>AstroDeck desktop resource comparison</h2><p>Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
-    Set-Content -LiteralPath $reportPath -Value "<html><body>$table</body></html>" -Encoding utf8
+    $table = $rows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
+    $style = @'
+<style>
+body{font:15px/1.5 Segoe UI,Arial,sans-serif;background:#101116;color:#f5f5f7;margin:32px}
+h1{font-size:24px}p{color:#b9c0cc;max-width:900px}
+table{border-collapse:collapse;min-width:760px;background:#181b23;border:1px solid #303746;border-radius:10px;overflow:hidden}
+th,td{text-align:right;padding:12px 16px;border-bottom:1px solid #303746}
+th{background:#252b38;color:#dce7f6}th:first-child,td:first-child{text-align:left}
+tr:last-child td{font-weight:600;color:#8dd9f3;border-bottom:0}
+</style>
+'@
+    Set-Content -LiteralPath $reportPath -Value "<html><head>$style</head><body>$table</body></html>" -Encoding utf8
     Write-Output "Report: $reportPath"
 }
