@@ -84,6 +84,8 @@ struct Home {
     teams_job: Option<teams::TeamsJob>,
     teams_status: astrodeck_core::teams::TeamsStatus,
     teams_error: String,
+    teams_setup_status: astrodeck_core::teams::TeamsSetupStatus,
+    teams_setup_result: Option<Receiver<Result<astrodeck_core::teams::TeamsSetupStatus, String>>>,
     settings_result: Option<Receiver<Result<AppPreferences, String>>>,
     settings_status: String,
     autostart_enabled: Option<bool>,
@@ -481,12 +483,26 @@ impl Home {
     }
     fn show_settings(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Settings;
+        self.teams_setup_status = astrodeck_core::teams::setup_status();
         self.pause_teams();
         self.pause_sampling();
         self.plugin_image_updates = None;
         if self.autostart_result.is_none() {
             self.autostart_enabled = autostart::is_enabled().ok();
         }
+        cx.notify();
+    }
+
+    fn setup_teams(&mut self, cx: &mut Context<Self>) {
+        if self.teams_setup_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(astrodeck_core::teams::setup());
+        });
+        self.teams_setup_result = Some(rx);
+        self.settings_status = "Enabling Teams integration…".into();
         cx.notify();
     }
 
@@ -951,6 +967,21 @@ impl Render for Home {
                     }
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
                 }
+            }
+        }
+        if let Some(result) = self
+            .teams_setup_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.teams_setup_result = None;
+            match result {
+                Ok(status) => {
+                    self.teams_setup_status = status;
+                    self.settings_status =
+                        "Teams integration enabled. Restart Teams if it is already running.".into();
+                }
+                Err(error) => self.settings_status = format!("Could not enable Teams: {error}"),
             }
         }
         if let Some(result) = self
@@ -2862,7 +2893,45 @@ impl Render for Home {
                 settings::Change::ClockBackground(!self.preferences.clock_bg_color_custom),
                 ready,
             ))
-            .child(div().text_size(px(18.)).child("Apps"));
+            .child(div().text_size(px(18.)).child("Microsoft Teams"))
+            .child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child(self.teams_setup_status.message.clone()),
+            );
+        if let Some(path) = &self.teams_setup_status.path {
+            settings_view = settings_view.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(0x9298a4))
+                    .child(path.clone()),
+            );
+        }
+        if self.teams_setup_status.supported {
+            settings_view = settings_view.child(
+                div()
+                    .id("enable-teams-integration")
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x303a4a))
+                    .when(self.teams_setup_result.is_none(), |button| {
+                        button
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.setup_teams(cx);
+                            }))
+                    })
+                    .child(if self.teams_setup_status.configured {
+                        "Teams integration enabled"
+                    } else if self.teams_setup_result.is_some() {
+                        "Enabling Teams integration…"
+                    } else {
+                        "Enable Teams integration"
+                    }),
+            );
+        }
+        settings_view = settings_view.child(div().text_size(px(18.)).child("Apps"));
         for (id, label) in [
             ("spotify", "Spotify"),
             ("youtubeMusic", "YouTube Music"),
@@ -3453,6 +3522,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         teams_job: None,
                         teams_status: astrodeck_core::teams::TeamsStatus::default(),
                         teams_error: String::new(),
+                        teams_setup_status: astrodeck_core::teams::setup_status(),
+                        teams_setup_result: None,
                         settings_result: None,
                         settings_status: String::new(),
                         autostart_enabled: autostart::is_enabled().ok(),
@@ -3666,6 +3737,8 @@ mod tests {
             teams_job: None,
             teams_status: astrodeck_core::teams::TeamsStatus::default(),
             teams_error: String::new(),
+            teams_setup_status: astrodeck_core::teams::setup_status(),
+            teams_setup_result: None,
             settings_result: None,
             settings_status: String::new(),
             autostart_enabled: None,
