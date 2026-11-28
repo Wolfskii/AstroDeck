@@ -13,8 +13,9 @@ Settings. On Windows
 it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and
-launch actions and display raster or SVG button images. Built-in integration actions, automatic scene
-switching, and live plugin reload are not yet supported. System media currently
+launch actions and display raster or SVG button images. External grid plugins
+reload every three seconds; built-in integration actions and automatic scene
+switching are not yet supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.
 YouTube Music can search, save songs to the existing guest library, play songs

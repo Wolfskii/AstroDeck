@@ -80,6 +80,7 @@ struct Home {
     weather: Option<weather::Weather>,
     weather_status: String,
     plugins: Vec<astrodeck_core::PluginConfig>,
+    plugin_refresh: Option<Receiver<Vec<astrodeck_core::PluginConfig>>>,
     action_result: Option<Receiver<Result<(), String>>>,
     action_status: String,
     media_job: Option<media::MediaJob>,
@@ -1723,6 +1724,40 @@ impl Render for Home {
             while let Ok((index, image)) = rx.try_recv() {
                 if let Some(image) = image {
                     self.plugin_images.insert(index, image);
+                }
+            }
+        }
+        if let Some(rx) = &self.plugin_refresh {
+            let mut refreshed = None;
+            while let Ok(plugins) = rx.try_recv() {
+                refreshed = Some(plugins);
+            }
+            if let Some(plugins) = refreshed {
+                let old = serde_json::to_value(&self.plugins).ok();
+                let new = serde_json::to_value(&plugins).ok();
+                if old != new {
+                    let selected_id = match self.page {
+                        Page::Plugin(index) => {
+                            self.plugins.get(index).map(|plugin| plugin.id.clone())
+                        }
+                        _ => None,
+                    };
+                    self.plugins = plugins;
+                    self.plugin_images.clear();
+                    self.plugin_image_updates = None;
+                    if let Some(selected_id) = selected_id {
+                        if let Some(index) = self
+                            .plugins
+                            .iter()
+                            .position(|plugin| plugin.id == selected_id)
+                        {
+                            self.page = Page::Plugin(index);
+                            self.resume_plugin_images();
+                        } else {
+                            self.page = Page::Home;
+                        }
+                    }
+                    cx.notify();
                 }
             }
         }
@@ -5327,6 +5362,13 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let weather_card_color_input = cx.new(|cx| {
                         text_input::TextInput::with_text("#c5dbe8", &weather_card_color_value, cx)
                     });
+                    let (plugin_tx, plugin_refresh) = mpsc::sync_channel(1);
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(Duration::from_secs(3));
+                        if plugin_tx.send(plugins::load_external()).is_err() {
+                            break;
+                        }
+                    });
                     cx.spawn(async move |this, cx| loop {
                         let interval = this
                             .update(cx, |view: &mut Home, cx| {
@@ -5357,6 +5399,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         weather: None,
                         weather_status: "Finding location…".into(),
                         plugins: plugins::load_external(),
+                        plugin_refresh: Some(plugin_refresh),
                         action_result: None,
                         action_status: String::new(),
                         media_job: None,
@@ -5612,6 +5655,7 @@ mod tests {
             weather: None,
             weather_status: String::new(),
             plugins: Vec::new(),
+            plugin_refresh: None,
             action_result: None,
             action_status: String::new(),
             media_job: None,
