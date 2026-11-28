@@ -49,11 +49,17 @@ jobs:
             libxkbcommon-x11-dev \
             pkg-config
 
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path apps/astrodeck-gpui/Cargo.toml -- --check
+
       - name: Check GPUI port
         run: cargo check --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
 
       - name: Lint GPUI port
         run: cargo clippy --locked --manifest-path apps/astrodeck-gpui/Cargo.toml -- -D warnings
+
+      - name: Test GPUI port
+        run: cargo test --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
 
       - name: Build GPUI release binary
         run: cargo build --release --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
