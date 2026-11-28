@@ -19,15 +19,15 @@ reload every three seconds. Automatic scene switching evaluates the shared
 plugin process and window-title triggers every two seconds, selects the highest
 priority match, and can be enabled per scene in Settings. Teams, Spotify, local
 system media, VS Code, and external grid scenes are supported. System media currently
-supports title, artist, artwork, previous/play/next, timed seeking, and system
-volume on Windows. Sliders and non-Windows media support are still missing.
+supports title, artist, artwork, previous/play/next, seek and volume sliders, and
+timed seek controls on Windows. Non-Windows media support is still missing.
 YouTube Music can search, save songs to the existing guest library, play songs
-with cover art, basic transport, seeking, shuffle, like and volume controls, and create,
+with cover art, basic transport, seek and volume sliders, shuffle, like controls, and create,
 rename, and delete guest playlists.
 The full YouTube player layout is not yet available in GPUI. The experimental Spotify page can connect an
 account, browse and pin playlists, create playlists, add the current track to a
 playlist, and offer basic playback,
-seeking, shuffle, like, lyrics, and volume controls. It can show Spotify's queue
+seek and volume sliders, shuffle, like, and lyrics controls. It can show Spotify's queue
 and edit AstroDeck's local queue.
 The full player layout is not yet ported. Spotify Settings can choose official or
 custom client authentication and save a developer Client ID. Sign-in and playback

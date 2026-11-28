@@ -51,10 +51,10 @@ const IDENTITY: Identity = Identity {
 use chrono::{Datelike, Local};
 use gpui::{
     div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, App, AppContext,
-    Application, Bounds, Context, Window, WindowBounds, WindowOptions,
+    Application, Bounds, Context, MouseButton, Pixels, Window, WindowBounds, WindowOptions,
 };
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -169,6 +169,9 @@ struct Home {
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
+    active_slider: Option<&'static str>,
+    slider_value: Option<(&'static str, f32)>,
+    slider_last_update: Option<Instant>,
 }
 
 struct WeatherJob {
@@ -448,6 +451,156 @@ fn setting_button(
     } else {
         button
     }
+}
+
+fn interactive_slider(
+    id: &'static str,
+    value: f32,
+    accent: u32,
+    cx: &mut Context<Home>,
+    on_change: impl Fn(&mut Home, f32, &mut Context<Home>) + 'static,
+) -> impl IntoElement {
+    use std::{cell::RefCell, rc::Rc};
+    let value = cx
+        .entity()
+        .read(cx)
+        .slider_value
+        .filter(|(active_id, _)| *active_id == id)
+        .map_or(value, |(_, active_value)| active_value);
+    let track_bounds = Rc::new(RefCell::new(None::<Bounds<Pixels>>));
+    let on_change = Rc::new(on_change);
+
+    let click_bounds = track_bounds.clone();
+    let click_track = id;
+    let mut slider = div()
+        .id(click_track)
+        .relative()
+        .w_full()
+        .h(px(20.))
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                let Some(bounds) = *click_bounds.borrow() else {
+                    return;
+                };
+                let width = f32::from(bounds.size.width);
+                if width <= 0.0 {
+                    return;
+                }
+                let value = ((f32::from(event.position.x) - f32::from(bounds.origin.x)) / width)
+                    .clamp(0.0, 1.0);
+                this.active_slider = Some(click_track);
+                this.slider_value = Some((click_track, value));
+                this.slider_last_update = Some(Instant::now());
+                cx.notify();
+            }),
+        )
+        .child(
+            gpui::canvas(
+                {
+                    let bounds = track_bounds.clone();
+                    move |rect, _, _| {
+                        *bounds.borrow_mut() = Some(rect);
+                    }
+                },
+                move |bounds, (), window, _| {
+                    let filled = Bounds::new(
+                        bounds.origin,
+                        size(
+                            bounds.size.width * value.clamp(0.0, 1.0),
+                            bounds.size.height,
+                        ),
+                    );
+                    window.paint_quad(gpui::fill(bounds, rgb(0x343842)));
+                    window.paint_quad(gpui::fill(filled, rgb(accent)));
+                },
+            )
+            .absolute()
+            .left(px(0.))
+            .top(px(8.))
+            .w_full()
+            .h(px(4.)),
+        );
+
+    let move_bounds = track_bounds.clone();
+    slider = slider.on_mouse_move(
+        cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+            if this.active_slider != Some(id)
+                || this
+                    .slider_last_update
+                    .is_some_and(|last| last.elapsed().as_millis() < 24)
+            {
+                return;
+            }
+            let Some(bounds) = *move_bounds.borrow() else {
+                return;
+            };
+            let width = f32::from(bounds.size.width);
+            if width <= 0.0 {
+                return;
+            }
+            let value = ((f32::from(event.position.x) - f32::from(bounds.origin.x)) / width)
+                .clamp(0.0, 1.0);
+            this.slider_value = Some((id, value));
+            this.slider_last_update = Some(Instant::now());
+            cx.notify();
+        }),
+    );
+
+    let up_bounds = track_bounds.clone();
+    let up_change = on_change.clone();
+    slider = slider.on_mouse_up(
+        MouseButton::Left,
+        cx.listener(move |this, event: &gpui::MouseUpEvent, _, cx| {
+            if this.active_slider == Some(id) {
+                let ratio = up_bounds
+                    .borrow()
+                    .as_ref()
+                    .map(|bounds| {
+                        let width = f32::from(bounds.size.width);
+                        if width > 0.0 {
+                            ((f32::from(event.position.x) - f32::from(bounds.origin.x)) / width)
+                                .clamp(0.0, 1.0)
+                        } else {
+                            value
+                        }
+                    })
+                    .unwrap_or(value);
+                this.active_slider = None;
+                this.slider_value = None;
+                this.slider_last_update = None;
+                up_change(this, ratio, cx);
+            }
+        }),
+    );
+    let out_bounds = track_bounds.clone();
+    let out_change = on_change.clone();
+    slider = slider.on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(move |this, event: &gpui::MouseUpEvent, _, cx| {
+            if this.active_slider == Some(id) {
+                let ratio = out_bounds
+                    .borrow()
+                    .as_ref()
+                    .map(|bounds| {
+                        let width = f32::from(bounds.size.width);
+                        if width > 0.0 {
+                            ((f32::from(event.position.x) - f32::from(bounds.origin.x)) / width)
+                                .clamp(0.0, 1.0)
+                        } else {
+                            value
+                        }
+                    })
+                    .unwrap_or(value);
+                this.active_slider = None;
+                this.slider_value = None;
+                this.slider_last_update = None;
+                out_change(this, ratio, cx);
+            }
+        }),
+    );
+    slider
 }
 
 fn nav_button(
@@ -2642,7 +2795,7 @@ impl Render for Home {
                     .child(div().text_size(px(28.)).child(media.title.clone()))
                     .child(div().text_size(px(20.)).child(media.artist.clone()))
                     .child(media_controls(cx, "media", media.playing))
-                    .when(media.progress_ms.is_some(), |view| {
+                    .when(media.progress_ms.is_some() && duration > 0, |view| {
                         let ratio = if duration > 0 {
                             (progress as f32 / duration as f32).clamp(0., 1.)
                         } else {
@@ -2653,20 +2806,20 @@ impl Render for Home {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(
-                                    div()
-                                        .h(px(4.))
-                                        .w_full()
-                                        .rounded(px(2.))
-                                        .bg(rgb(0x343842))
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui::relative(ratio))
-                                                .rounded(px(2.))
-                                                .bg(rgb(0x8ec5ff)),
-                                        ),
-                                )
+                                .child(interactive_slider(
+                                    "media-seek",
+                                    ratio,
+                                    0x8ec5ff,
+                                    cx,
+                                    move |this, ratio, cx| {
+                                        this.send_media(
+                                            media::Command::Seek(
+                                                (duration as f32 * ratio).round() as i64
+                                            ),
+                                            cx,
+                                        );
+                                    },
+                                ))
                                 .child(
                                     div()
                                         .flex()
@@ -2708,35 +2861,56 @@ impl Render for Home {
                 view.when_some(media.volume, |view, volume| {
                     view.child(
                         div()
-                            .flex()
-                            .gap(px(12.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .id("volume-down")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_media(
-                                            media::Command::Volume(volume.saturating_sub(5)),
-                                            cx,
-                                        )
-                                    }))
-                                    .child("−"),
-                            )
+                            .flex_col()
+                            .gap(px(4.))
                             .child(format!("System volume {volume}%"))
+                            .child(interactive_slider(
+                                "media-volume",
+                                volume as f32 / 100.0,
+                                0x8ec5ff,
+                                cx,
+                                |this, ratio, cx| {
+                                    this.send_media(
+                                        media::Command::Volume(
+                                            (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
+                                        ),
+                                        cx,
+                                    );
+                                },
+                            ))
                             .child(
                                 div()
-                                    .id("volume-up")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_media(
-                                            media::Command::Volume(
-                                                volume.saturating_add(5).min(100),
-                                            ),
-                                            cx,
-                                        )
-                                    }))
-                                    .child("+"),
+                                    .flex()
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .id("volume-down")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_media(
+                                                    media::Command::Volume(
+                                                        volume.saturating_sub(5),
+                                                    ),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("−"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("volume-up")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_media(
+                                                    media::Command::Volume(
+                                                        volume.saturating_add(5).min(100),
+                                                    ),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("+"),
+                                    ),
                             ),
                     )
                 })
@@ -2891,69 +3065,113 @@ impl Render for Home {
                             || clock(position),
                             |end| format!("{} / {}", clock(position), clock(end)),
                         );
+                        let mut seek_controls = div().flex_col().gap(px(6.));
+                        if let Some(duration) = status.duration_ms.filter(|duration| *duration > 0)
+                        {
+                            seek_controls = seek_controls.child(interactive_slider(
+                                "youtube-seek",
+                                position as f32 / duration as f32,
+                                0xff6565,
+                                cx,
+                                move |this, ratio, cx| {
+                                    this.send_youtube(
+                                        youtube::Command::Seek(
+                                            (duration as f32 * ratio).round() as u64
+                                        ),
+                                        cx,
+                                    );
+                                },
+                            ));
+                        }
                         view.child(
-                            div()
-                                .flex()
-                                .gap(px(12.))
-                                .items_center()
-                                .child(
-                                    div()
-                                        .id("youtube-seek-back")
-                                        .cursor_pointer()
-                                        .p(px(8.))
-                                        .rounded(px(8.))
-                                        .bg(rgb(0x38383d))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send_youtube(youtube::Command::Seek(earlier), cx)
-                                        }))
-                                        .child("−15s"),
-                                )
-                                .child(time)
-                                .child(
-                                    div()
-                                        .id("youtube-seek-forward")
-                                        .cursor_pointer()
-                                        .p(px(8.))
-                                        .rounded(px(8.))
-                                        .bg(rgb(0x38383d))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send_youtube(youtube::Command::Seek(later), cx)
-                                        }))
-                                        .child("+15s"),
-                                ),
+                            seek_controls.child(
+                                div()
+                                    .flex()
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .id("youtube-seek-back")
+                                            .cursor_pointer()
+                                            .p(px(8.))
+                                            .rounded(px(8.))
+                                            .bg(rgb(0x38383d))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_youtube(
+                                                    youtube::Command::Seek(earlier),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("−15s"),
+                                    )
+                                    .child(time)
+                                    .child(
+                                        div()
+                                            .id("youtube-seek-forward")
+                                            .cursor_pointer()
+                                            .p(px(8.))
+                                            .rounded(px(8.))
+                                            .bg(rgb(0x38383d))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_youtube(youtube::Command::Seek(later), cx)
+                                            }))
+                                            .child("+15s"),
+                                    ),
+                            ),
                         )
                     })
                     .child(
                         div()
-                            .flex()
-                            .gap(px(12.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .id("youtube-volume-down")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_youtube(
-                                            youtube::Command::Volume(volume.saturating_sub(5)),
-                                            cx,
-                                        )
-                                    }))
-                                    .child("−"),
-                            )
+                            .flex_col()
+                            .gap(px(4.))
                             .child(format!("Volume {volume}%"))
+                            .child(interactive_slider(
+                                "youtube-volume",
+                                volume as f32 / 100.0,
+                                0xff6565,
+                                cx,
+                                |this, ratio, cx| {
+                                    this.send_youtube(
+                                        youtube::Command::Volume(
+                                            (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
+                                        ),
+                                        cx,
+                                    );
+                                },
+                            ))
                             .child(
                                 div()
-                                    .id("youtube-volume-up")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_youtube(
-                                            youtube::Command::Volume(
-                                                volume.saturating_add(5).min(100),
-                                            ),
-                                            cx,
-                                        )
-                                    }))
-                                    .child("+"),
+                                    .flex()
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .id("youtube-volume-down")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_youtube(
+                                                    youtube::Command::Volume(
+                                                        volume.saturating_sub(5),
+                                                    ),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("−"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("youtube-volume-up")
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_youtube(
+                                                    youtube::Command::Volume(
+                                                        volume.saturating_add(5).min(100),
+                                                    ),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("+"),
+                                    ),
                             ),
                     );
             }
@@ -3372,26 +3590,26 @@ impl Render for Home {
                         || clock(position),
                         |end| format!("{} / {}", clock(position), clock(end)),
                     );
+                    let mut seek_details = div().flex_col().gap(px(8.));
+                    if let Some(duration) = duration.filter(|duration| *duration > 0) {
+                        seek_details = seek_details.child(interactive_slider(
+                            "spotify-seek",
+                            progress_ratio,
+                            0x1db954,
+                            cx,
+                            move |this, ratio, cx| {
+                                this.send_spotify(
+                                        spotify::Command::Seek(
+                                            (duration as f32 * ratio).round() as u64
+                                        ),
+                                        cx,
+                                    );
+                            },
+                        ));
+                    }
                     spotify_view = spotify_view.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .h(px(5.))
-                                    .w_full()
-                                    .rounded(px(3.))
-                                    .bg(rgb(0x343842))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(gpui::relative(progress_ratio))
-                                            .rounded(px(3.))
-                                            .bg(rgb(0x1db954)),
-                                    ),
-                            )
-                            .child(
+                        seek_details.child(
+                            div().flex().gap(px(12.)).items_center().child(
                                 div()
                                     .flex()
                                     .gap(px(12.))
@@ -3425,6 +3643,7 @@ impl Render for Home {
                                             .child("+15s"),
                                     ),
                             ),
+                        ),
                     );
                 }
                 let shuffle_label = if status.is_shuffle {
@@ -3470,38 +3689,59 @@ impl Render for Home {
                 if let Some(volume) = status.current_volume_percent {
                     spotify_view = spotify_view.child(
                         div()
-                            .flex()
-                            .gap(px(12.))
-                            .child(
-                                div()
-                                    .id("spotify-volume-down")
-                                    .cursor_pointer()
-                                    .p(px(8.))
-                                    .bg(rgb(0x303a4a))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_spotify(
-                                            spotify::Command::Volume(volume.saturating_sub(10)),
-                                            cx,
-                                        )
-                                    }))
-                                    .child("−"),
-                            )
+                            .flex_col()
+                            .gap(px(4.))
                             .child(format!("Volume {volume}%"))
+                            .child(interactive_slider(
+                                "spotify-volume",
+                                volume as f32 / 100.0,
+                                0x1db954,
+                                cx,
+                                |this, ratio, cx| {
+                                    this.send_spotify(
+                                        spotify::Command::Volume(
+                                            (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
+                                        ),
+                                        cx,
+                                    );
+                                },
+                            ))
                             .child(
                                 div()
-                                    .id("spotify-volume-up")
-                                    .cursor_pointer()
-                                    .p(px(8.))
-                                    .bg(rgb(0x303a4a))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_spotify(
-                                            spotify::Command::Volume(
-                                                volume.saturating_add(10).min(100),
-                                            ),
-                                            cx,
-                                        )
-                                    }))
-                                    .child("+"),
+                                    .flex()
+                                    .gap(px(12.))
+                                    .child(
+                                        div()
+                                            .id("spotify-volume-down")
+                                            .cursor_pointer()
+                                            .p(px(8.))
+                                            .bg(rgb(0x303a4a))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_spotify(
+                                                    spotify::Command::Volume(
+                                                        volume.saturating_sub(10),
+                                                    ),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("−"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("spotify-volume-up")
+                                            .cursor_pointer()
+                                            .p(px(8.))
+                                            .bg(rgb(0x303a4a))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_spotify(
+                                                    spotify::Command::Volume(
+                                                        volume.saturating_add(10).min(100),
+                                                    ),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("+"),
+                                    ),
                             ),
                     );
                 }
@@ -5772,6 +6012,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         location_lookup: None,
                         location_matches: Vec::new(),
                         location_status: String::new(),
+                        active_slider: None,
+                        slider_value: None,
+                        slider_last_update: None,
                         ai_sessions: None,
                         ai_sessions_result: None,
                         ai_usage: None,
@@ -6035,6 +6278,9 @@ mod tests {
             location_lookup: None,
             location_matches: Vec::new(),
             location_status: String::new(),
+            active_slider: None,
+            slider_value: None,
+            slider_last_update: None,
             ai_sessions: None,
             ai_sessions_result: None,
             ai_usage: None,
