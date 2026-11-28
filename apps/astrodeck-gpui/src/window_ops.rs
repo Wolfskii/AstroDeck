@@ -89,10 +89,16 @@ pub fn save_geometry(window: &gpui::Window, fullscreen: bool, decorated: bool) {
         return;
     }
     let path = directory.join("gpui-window-state.json");
-    let temporary_path = directory.join("gpui-window-state.json.tmp");
     if let Ok(bytes) = serde_json::to_vec(&state) {
-        if std::fs::write(&temporary_path, bytes).is_ok() {
-            let _ = std::fs::rename(temporary_path, path);
+        if let Ok(mut temporary_file) = tempfile::NamedTempFile::new_in(directory) {
+            use std::io::Write;
+            if temporary_file
+                .write_all(&bytes)
+                .and_then(|_| temporary_file.as_file().sync_all())
+                .is_ok()
+            {
+                let _ = temporary_file.persist(path);
+            }
         }
     }
 }
