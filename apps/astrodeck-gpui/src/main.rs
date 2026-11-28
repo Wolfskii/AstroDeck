@@ -39,7 +39,7 @@ impl Identity {
 }
 #[cfg(windows)]
 const IDENTITY: Identity = Identity {
-    name: "AstroDeck GPUI experiment",
+    name: "AstroDeck",
     key: "AstroDeckGpui",
 };
 
@@ -3760,7 +3760,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("AstroDeck GPUI experiment".into()),
+                    title: Some("AstroDeck".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -3905,7 +3905,7 @@ fn main() {
         if !std::env::args().any(|arg| arg == "--autostart")
             && !tray::forward_action(&IDENTITY, "show")
         {
-            eprintln!("Could not contact the running AstroDeck GPUI experiment");
+            eprintln!("Could not contact the running AstroDeck");
         }
         return;
     };
