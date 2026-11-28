@@ -1,30 +1,29 @@
-# Provisional GPUI resource sample
+# GPUI resource sample
 
-Windows process-tree comparison captured on 2026-11-28 while Tauri and GPUI
-showed the same paused Spotify track (`Inner Light` by Elderbrook), at the same
-full-screen size and display. Both apps used the same saved Spotify account.
-The run used a 10-second warmup and 30 one-second samples.
+Latest Windows process-tree comparison, captured 2026-11-28 at 22:04 +01:00.
+Both applications showed the paused Spotify track `Inner Light` by Elderbrook
+at 1920×667 and 96 DPI. The windows were visible at the same time on separate
+monitors. The run used a 10-second warmup and 30 one-second samples.
 
 | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tauri | 1.5% | 2.0% | 8.3% | 13.0% | 487.9 MiB | 488.4 MiB |
-| GPUI | 0.0% | 1.0% | 0.0% | 0.0% | 108.2 MiB | 108.2 MiB |
-| GPUI minus Tauri | -1.5 pp | -1.0 pp | -8.3 pp | -13.0 pp | -379.7 MiB | -380.2 MiB |
+| Tauri | 1.9% | 2.0% | 6.0% | 7.0% | 446.0 MiB | 446.2 MiB |
+| GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 112.6 MiB | 113.4 MiB |
+| GPUI minus Tauri | -1.9 pp | -2.0 pp | -6.0 pp | -7.0 pp | -333.4 MiB | -332.8 MiB |
 
-Tauri was the installed build dated 2026-10-26; GPUI was release commit
-`16486ae`. The [generated HTML report](../artifacts/performance-spotify-comparison.html)
-records the capture time and process IDs. This sample shows lower observed
-resource use on that run, not a general performance guarantee. GPUI still lacks
-Tauri's WebGL scene effects and grain texture, so GPU work is not equivalent.
-The Tauri process tree includes WebView2 child processes; GPUI is native.
+Tauri was the installed build dated 2026-10-26 (PID 30256). GPUI was release
+commit `e9b320b` (PID 38968). The [generated HTML report](../artifacts/performance-spotify-comparison.html)
+records the sample window and process IDs. This is an observed result for this
+run, not a general performance guarantee. GPUI still lacks Tauri's animated
+WebGL scene effects, so GPU work is not visually equivalent. The Tauri process
+tree includes its WebView2 children; GPUI is a native process.
 
 CPU is normalized by logical processor count and rounded to one decimal place.
-Tauri's GPU values were available in this active sample; GPU counters remain
-driver-dependent. Process-tree working-set sums can double-count shared pages,
-and one-second samples can miss short spikes. A separately launched Home sample
-was excluded because the Tauri repo build showed a blank WebView beside the
-installed app.
+GPU counters are driver-dependent and summed across engines, capped at 100%.
+Working-set sums may count shared pages more than once. One-second samples can
+miss brief spikes and short-lived children. A previous repo Tauri Home sample
+was excluded because it opened a blank WebView beside the installed app.
 
-The [sampler](../scripts/compare-desktop-performance.ps1) supports attaching to
-two already-running process trees. Place both apps on the same page, display,
-data, and playback state before sampling.
+The [sampler](../scripts/compare-desktop-performance.ps1) can attach to two
+already-running process trees. For a meaningful comparison, show the same page,
+track, playback state, window size, and DPI in both apps before sampling.
