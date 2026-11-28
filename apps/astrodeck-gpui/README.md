@@ -99,7 +99,7 @@ installer, and other visual and interaction details are missing.
 
 ## Windows resource comparison
 
-The current Windows Home idle and active Spotify process-tree samples are
+The current Windows active Spotify process-tree sample is
 recorded in the [migration comparison](../../docs/gpui-migration-measurement.md).
 The active Spotify sample uses the same paused track in each player, but GPUI
 still lacks Tauri's WebGL scene effects, so the GPU result is not a like-for-like
@@ -110,8 +110,9 @@ to two already-running apps after placing them on the same page and workload:
 ./scripts/compare-desktop-performance.ps1 `
   -TauriExecutable ./src-tauri/target/release/astrodeck.exe `
   -GpuiExecutable ./apps/astrodeck-gpui/target/release/astrodeck-gpui.exe `
-  -WarmupSeconds 10 -Seconds 60 `
-  -OutputPath ./artifacts/performance-comparison.html
+  -TauriProcessId 30256 -GpuiProcessId 45656 `
+  -WarmupSeconds 10 -Seconds 30 `
+  -OutputPath ./artifacts/performance-spotify-comparison.html
 ```
 
 It reports average and peak CPU, GPU, and resident memory for each process tree,
