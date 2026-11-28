@@ -8,6 +8,7 @@ use std::{
 
 #[derive(Clone)]
 pub enum Change {
+    LyricsProviderOrder(Vec<String>),
     StartMinimized(bool),
     StartFullscreen(bool),
     HideTaskbar(bool),
@@ -37,6 +38,33 @@ pub enum Change {
     AutoSwitchScene { id: String, enabled: bool },
 }
 
+pub const DEFAULT_LYRICS_PROVIDER_ORDER: [&str; 4] = ["lrclib", "musixmatch", "kugou", "netease"];
+
+pub fn load_lyrics_provider_order(path: &Path) -> Vec<String> {
+    let parsed = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value.get("lyrics_provider_order").cloned())
+        .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok());
+    parsed
+        .filter(|order| {
+            order.len() == DEFAULT_LYRICS_PROVIDER_ORDER.len()
+                && DEFAULT_LYRICS_PROVIDER_ORDER.iter().all(|provider| {
+                    order
+                        .iter()
+                        .filter(|item| item.as_str() == *provider)
+                        .count()
+                        == 1
+                })
+        })
+        .unwrap_or_else(|| {
+            DEFAULT_LYRICS_PROVIDER_ORDER
+                .iter()
+                .map(|id| (*id).into())
+                .collect()
+        })
+}
+
 pub fn path() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(path) = std::env::var_os("ASTRODECK_GPUI_PREFERENCES") {
@@ -59,6 +87,21 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
     serde_json::from_value::<AppPreferences>(Value::Object(object.clone()))
         .map_err(|_| "Preferences have an unsupported format")?;
     match change {
+        Change::LyricsProviderOrder(order)
+            if order.len() == DEFAULT_LYRICS_PROVIDER_ORDER.len()
+                && DEFAULT_LYRICS_PROVIDER_ORDER.iter().all(|provider| {
+                    order
+                        .iter()
+                        .filter(|item| item.as_str() == *provider)
+                        .count()
+                        == 1
+                }) =>
+        {
+            object.insert(
+                "lyrics_provider_order".into(),
+                serde_json::to_value(order).map_err(|error| error.to_string())?,
+            );
+        }
         Change::StartMinimized(value) => {
             object.insert("start_minimized".into(), value.into());
         }
@@ -355,5 +398,24 @@ mod tests {
         assert!(prefs.start_fullscreen && prefs.hide_taskbar_icon);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["future"], 7);
+    }
+
+    #[test]
+    fn persists_and_validates_lyrics_provider_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        std::fs::write(&path, "{}").unwrap();
+        let order = vec!["kugou", "lrclib", "netease", "musixmatch"]
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        apply(&path, Change::LyricsProviderOrder(order.clone())).unwrap();
+        assert_eq!(load_lyrics_provider_order(&path), order);
+        assert!(apply(
+            &path,
+            Change::LyricsProviderOrder(vec!["lrclib".into(), "lrclib".into()])
+        )
+        .is_err());
+        assert_eq!(load_lyrics_provider_order(&path), order);
     }
 }

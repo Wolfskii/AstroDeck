@@ -30,7 +30,7 @@ metadata, transport, seek and volume sliders, shuffle, saved-track controls,
 playlist actions, search results, and the Trending, Most popular, Popular
 playlists, and Chill playlists discovery categories. It also searches LRCLIB,
 Musixmatch, Kugou, and NetEase for synced lyrics in that order; the provider
-order is currently fixed in GPUI. Its discovery controls are inline rather than
+order can be changed in Settings. Its discovery controls are inline rather than
 the Tauri search sheet, and the remaining details still need
 visual comparison. The Spotify page now uses a full-window player layout with
 large cover art, track metadata, transport and seek controls, volume, queue,
@@ -77,8 +77,8 @@ preferences. Simultaneous preference, guest-library, and Spotify data writes
 from GPUI and Tauri are not coordinated.
 Avoid using the same settings or music services in both at the same time. The
 native Settings page now uses a section sidebar and includes YouTube guest
-profile status, but it still lacks Tauri's show-terminal preference and
-configurable lyrics-provider order. The GPUI startup entry is separate from
+profile status and configurable lyrics-provider order. It still lacks Tauri's
+show-terminal preference. The GPUI startup entry is separate from
 Tauri's on Windows, macOS, and Linux; enabling or disabling it does not change
 the Tauri entry. Debug builds cannot be added to startup.
 

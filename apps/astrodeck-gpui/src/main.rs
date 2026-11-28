@@ -113,6 +113,7 @@ struct Home {
     youtube_lyrics: Option<lyrics::LyricsDocument>,
     youtube_lyrics_busy: bool,
     youtube_lyrics_open: bool,
+    youtube_lyrics_provider_order: Vec<String>,
     youtube_library: Option<astrodeck_youtube::YouTubeLocalLibrary>,
     youtube_message: String,
     youtube_search: Option<gpui::Entity<text_input::TextInput>>,
@@ -959,6 +960,13 @@ fn existing_preferences() -> AppPreferences {
         });
     }
     AppPreferences::default()
+}
+
+fn default_lyrics_provider_order() -> Vec<String> {
+    settings::DEFAULT_LYRICS_PROVIDER_ORDER
+        .iter()
+        .map(|provider| (*provider).to_string())
+        .collect()
 }
 
 impl Home {
@@ -2052,6 +2060,7 @@ impl Render for Home {
             }
         }
         let mut youtube_art_request = None;
+        let mut youtube_lyrics_request = None;
         if let Some(job) = &self.youtube_job {
             while let Ok(update) = job.updates.try_recv() {
                 match update {
@@ -2064,6 +2073,18 @@ impl Render for Home {
                         {
                             self.youtube_lyrics = None;
                             self.youtube_lyrics_busy = false;
+                            if self.youtube_lyrics_open {
+                                if let Some(track_id) = status.current_item_id.clone() {
+                                    self.youtube_lyrics_busy = true;
+                                    youtube_lyrics_request = Some((
+                                        track_id,
+                                        status.current_track_name.clone().unwrap_or_default(),
+                                        status.current_artist_name.clone().unwrap_or_default(),
+                                        status.current_album_name.clone(),
+                                        status.duration_ms,
+                                    ));
+                                }
+                            }
                         }
                         if let Some(url) = status
                             .current_cover_art_url
@@ -2149,6 +2170,19 @@ impl Render for Home {
         }
         if let Some(url) = youtube_art_request {
             self.send_youtube(youtube::Command::Artwork(url), cx);
+        }
+        if let Some((track_id, title, artist, album, duration_ms)) = youtube_lyrics_request {
+            self.send_youtube(
+                youtube::Command::FetchLyrics {
+                    track_id,
+                    title,
+                    artist,
+                    album,
+                    duration_ms,
+                    provider_order: self.youtube_lyrics_provider_order.clone(),
+                },
+                cx,
+            );
         }
         if let Some(job) = &self.spotify_job {
             while let Ok(update) = job.updates.try_recv() {
@@ -2363,6 +2397,10 @@ impl Render for Home {
                     self.settings_status = format!("Could not save: {error}");
                 }
             }
+            self.youtube_lyrics_provider_order = settings::path()
+                .as_deref()
+                .map(settings::load_lyrics_provider_order)
+                .unwrap_or_else(default_lyrics_provider_order);
             self.settings_result = None;
         }
         if let Some(result) = self
@@ -3659,6 +3697,7 @@ impl Render for Home {
                                     artist: track_artist.clone(),
                                     album: track_album.clone(),
                                     duration_ms,
+                                    provider_order: this.youtube_lyrics_provider_order.clone(),
                                 },
                                 cx,
                             );
@@ -5678,6 +5717,82 @@ impl Render for Home {
                         }))
                         .child("Refresh local profile"),
                 );
+            settings_view = settings_view
+                .child(
+                    div()
+                        .mt(px(16.))
+                        .text_size(px(18.))
+                        .child("YouTube lyrics providers"),
+                )
+                .child("GPUI searches synced lyrics in this order.");
+            for (index, provider) in self.youtube_lyrics_provider_order.iter().enumerate() {
+                let label = match provider.as_str() {
+                    "lrclib" => "LRCLIB",
+                    "musixmatch" => "Musixmatch",
+                    "kugou" => "Kugou",
+                    "netease" => "NetEase",
+                    _ => "Unknown provider",
+                };
+                let current = self.youtube_lyrics_provider_order.clone();
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().w(px(24.)).child(format!("{}.", index + 1)))
+                    .child(div().flex_1().child(label));
+                if index > 0 {
+                    row = row.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "lyrics-provider-up-{index}"
+                            )))
+                            .cursor_pointer()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(5.))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.settings_result.is_none() {
+                                    let mut order = current.clone();
+                                    order.swap(index, index - 1);
+                                    this.youtube_lyrics_provider_order = order.clone();
+                                    this.save_setting(
+                                        settings::Change::LyricsProviderOrder(order),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("↑"),
+                    );
+                }
+                if index + 1 < self.youtube_lyrics_provider_order.len() {
+                    let current = self.youtube_lyrics_provider_order.clone();
+                    row = row.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "lyrics-provider-down-{index}"
+                            )))
+                            .cursor_pointer()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(5.))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.settings_result.is_none() {
+                                    let mut order = current.clone();
+                                    order.swap(index, index + 1);
+                                    this.youtube_lyrics_provider_order = order.clone();
+                                    this.save_setting(
+                                        settings::Change::LyricsProviderOrder(order),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("↓"),
+                    );
+                }
+                settings_view = settings_view.child(row);
+            }
         }
         if self.settings_section == "spotify" {
             let spotify_locked = self
@@ -7081,6 +7196,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_lyrics: None,
                         youtube_lyrics_busy: false,
                         youtube_lyrics_open: false,
+                        youtube_lyrics_provider_order: settings::path()
+                            .as_deref()
+                            .map(settings::load_lyrics_provider_order)
+                            .unwrap_or_else(default_lyrics_provider_order),
                         youtube_library: None,
                         youtube_message: String::new(),
                         youtube_search: Some(youtube_search),
@@ -7385,6 +7504,10 @@ mod tests {
             youtube_lyrics: None,
             youtube_lyrics_busy: false,
             youtube_lyrics_open: false,
+            youtube_lyrics_provider_order: super::settings::DEFAULT_LYRICS_PROVIDER_ORDER
+                .iter()
+                .map(|provider| (*provider).to_string())
+                .collect(),
             youtube_library: None,
             youtube_message: String::new(),
             youtube_search: None,

@@ -35,6 +35,7 @@ pub enum Command {
         artist: String,
         album: Option<String>,
         duration_ms: Option<u64>,
+        provider_order: Vec<String>,
     },
 }
 
@@ -190,21 +191,16 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                         artist,
                         album,
                         duration_ms,
+                        provider_order,
                     } => {
                         let lyrics_tx = tx.clone();
                         if let Err(error) = std::thread::Builder::new()
                             .name("youtube-lyrics".into())
                             .spawn(move || {
-                                let order = [
-                                    "lrclib".to_string(),
-                                    "musixmatch".to_string(),
-                                    "kugou".to_string(),
-                                    "netease".to_string(),
-                                ];
                                 let result =
                                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                                         crate::lyrics::fetch(
-                                            &order,
+                                            &provider_order,
                                             &track_id,
                                             &title,
                                             &artist,
