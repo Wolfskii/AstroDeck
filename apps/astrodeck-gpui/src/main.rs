@@ -9,6 +9,9 @@ mod autostart;
 mod detection;
 mod editor;
 mod icons;
+#[rustfmt::skip]
+#[path = "../../../src-tauri/src/lyrics.rs"]
+mod lyrics;
 mod media;
 mod plugins;
 mod settings;
@@ -107,6 +110,9 @@ struct Home {
     pending_fullscreen: bool,
     youtube_job: Option<youtube::YouTubeJob>,
     youtube_status: Option<astrodeck_youtube::YouTubeStatus>,
+    youtube_lyrics: Option<lyrics::LyricsDocument>,
+    youtube_lyrics_busy: bool,
+    youtube_lyrics_open: bool,
     youtube_library: Option<astrodeck_youtube::YouTubeLocalLibrary>,
     youtube_message: String,
     youtube_search: Option<gpui::Entity<text_input::TextInput>>,
@@ -2050,6 +2056,15 @@ impl Render for Home {
             while let Ok(update) = job.updates.try_recv() {
                 match update {
                     youtube::Update::Status(status) => {
+                        if self
+                            .youtube_status
+                            .as_ref()
+                            .and_then(|old| old.current_item_id.as_ref())
+                            != status.current_item_id.as_ref()
+                        {
+                            self.youtube_lyrics = None;
+                            self.youtube_lyrics_busy = false;
+                        }
                         if let Some(url) = status
                             .current_cover_art_url
                             .as_ref()
@@ -2120,6 +2135,13 @@ impl Render for Home {
                         if self.youtube_art_url.as_deref() == Some(url.as_str()) {
                             self.youtube_palette = image.as_deref().map(media::album_palette);
                             self.youtube_art = image;
+                        }
+                    }
+                    youtube::Update::Lyrics(result) => {
+                        self.youtube_lyrics_busy = false;
+                        match result {
+                            Ok(document) => self.youtube_lyrics = Some(document),
+                            Err(error) => self.youtube_message = error,
                         }
                     }
                 }
@@ -3601,6 +3623,98 @@ impl Render for Home {
                                 },
                             )),
                     );
+                let track_id = status.current_item_id.clone().unwrap_or_default();
+                let lyrics_track_id = track_id.clone();
+                let track_title = status.current_track_name.clone().unwrap_or_default();
+                let track_artist = status.current_artist_name.clone().unwrap_or_default();
+                let track_album = status.current_album_name.clone();
+                let duration_ms = status.duration_ms;
+                let lyrics_toggle = div()
+                    .id("youtube-lyrics-toggle")
+                    .cursor_pointer()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(if self.youtube_lyrics_open {
+                        0x6c2730
+                    } else {
+                        0x38383d
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.youtube_lyrics_open = !this.youtube_lyrics_open;
+                        if this.youtube_lyrics_open
+                            && this
+                                .youtube_lyrics
+                                .as_ref()
+                                .map(|doc| doc.track_id.as_str())
+                                != Some(track_id.as_str())
+                            && !this.youtube_lyrics_busy
+                        {
+                            this.youtube_lyrics_busy = true;
+                            this.youtube_lyrics = None;
+                            this.send_youtube(
+                                youtube::Command::FetchLyrics {
+                                    track_id: track_id.clone(),
+                                    title: track_title.clone(),
+                                    artist: track_artist.clone(),
+                                    album: track_album.clone(),
+                                    duration_ms,
+                                },
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    }))
+                    .child(if self.youtube_lyrics_open {
+                        "Hide lyrics"
+                    } else {
+                        "♫ Lyrics"
+                    });
+                youtube_view = youtube_view.child(lyrics_toggle);
+                if self.youtube_lyrics_open {
+                    let mut lyrics_view = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .mt(px(12.))
+                        .p(px(16.))
+                        .rounded(px(10.))
+                        .bg(rgb(0x202024))
+                        .child(div().text_size(px(20.)).child("Lyrics"));
+                    if self.youtube_lyrics_busy {
+                        lyrics_view = lyrics_view.child("Loading lyrics…");
+                    } else if let Some(document) = self
+                        .youtube_lyrics
+                        .as_ref()
+                        .filter(|document| document.track_id == lyrics_track_id)
+                    {
+                        if !document.available {
+                            lyrics_view =
+                                lyrics_view.child("Lyrics aren’t available for this track.");
+                        } else {
+                            for line in &document.lines {
+                                let active = status
+                                    .progress_ms
+                                    .is_some_and(|position| line.start_time_ms <= position)
+                                    && !document.lines.iter().any(|next| {
+                                        next.start_time_ms > line.start_time_ms
+                                            && status.progress_ms.is_some_and(|position| {
+                                                next.start_time_ms <= position
+                                            })
+                                    });
+                                lyrics_view = lyrics_view.child(
+                                    div()
+                                        .text_size(px(if active { 20. } else { 16. }))
+                                        .text_color(rgb(if active { 0xffffff } else { 0xb5b5bb }))
+                                        .child(line.words.clone()),
+                                );
+                            }
+                        }
+                    } else if !self.youtube_lyrics_busy {
+                        lyrics_view = lyrics_view.child("Open lyrics to search this track.");
+                    }
+                    youtube_view = youtube_view.child(lyrics_view);
+                }
             }
         }
         if !self.youtube_message.is_empty() {
@@ -6964,6 +7078,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         pending_fullscreen: start_fullscreen,
                         youtube_job: None,
                         youtube_status: None,
+                        youtube_lyrics: None,
+                        youtube_lyrics_busy: false,
+                        youtube_lyrics_open: false,
                         youtube_library: None,
                         youtube_message: String::new(),
                         youtube_search: Some(youtube_search),
@@ -7265,6 +7382,9 @@ mod tests {
             pending_fullscreen: false,
             youtube_job: None,
             youtube_status: None,
+            youtube_lyrics: None,
+            youtube_lyrics_busy: false,
+            youtube_lyrics_open: false,
             youtube_library: None,
             youtube_message: String::new(),
             youtube_search: None,

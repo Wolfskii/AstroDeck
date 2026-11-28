@@ -28,8 +28,10 @@ macOS 15.4 and later because Apple enforces an entitlement on the private framew
 YouTube Music has a native full-window player with large cover art, track
 metadata, transport, seek and volume sliders, shuffle, saved-track controls,
 playlist actions, search results, and the Trending, Most popular, Popular
-playlists, and Chill playlists discovery categories. Its discovery controls are
-inline rather than the Tauri search sheet, and the remaining details still need
+playlists, and Chill playlists discovery categories. It also searches LRCLIB,
+Musixmatch, Kugou, and NetEase for synced lyrics in that order; the provider
+order is currently fixed in GPUI. Its discovery controls are inline rather than
+the Tauri search sheet, and the remaining details still need
 visual comparison. The Spotify page now uses a full-window player layout with
 large cover art, track metadata, transport and seek controls, volume, queue,
 playlists, lyrics, and saved-track actions. When Spotify is not connected in

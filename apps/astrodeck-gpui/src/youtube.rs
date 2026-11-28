@@ -29,6 +29,13 @@ pub enum Command {
     Shuffle,
     SetSaved(bool),
     Artwork(String),
+    FetchLyrics {
+        track_id: String,
+        title: String,
+        artist: String,
+        album: Option<String>,
+        duration_ms: Option<u64>,
+    },
 }
 
 pub enum Update {
@@ -38,6 +45,7 @@ pub enum Update {
     PlaylistCreated(Result<YouTubeLocalLibrary, String>),
     Action(Result<(), String>),
     Artwork(String, Option<Arc<gpui::RenderImage>>),
+    Lyrics(Result<crate::lyrics::LyricsDocument, String>),
 }
 
 pub struct YouTubeJob {
@@ -176,6 +184,45 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             }
                         }
                     }
+                    Command::FetchLyrics {
+                        track_id,
+                        title,
+                        artist,
+                        album,
+                        duration_ms,
+                    } => {
+                        let lyrics_tx = tx.clone();
+                        if let Err(error) = std::thread::Builder::new()
+                            .name("youtube-lyrics".into())
+                            .spawn(move || {
+                                let order = [
+                                    "lrclib".to_string(),
+                                    "musixmatch".to_string(),
+                                    "kugou".to_string(),
+                                    "netease".to_string(),
+                                ];
+                                let result =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        crate::lyrics::fetch(
+                                            &order,
+                                            &track_id,
+                                            &title,
+                                            &artist,
+                                            album.as_deref(),
+                                            duration_ms,
+                                        )
+                                    }))
+                                    .unwrap_or_else(|_| {
+                                        Err("Lyrics lookup stopped unexpectedly.".into())
+                                    });
+                                let _ = lyrics_tx.send(Update::Lyrics(result));
+                            })
+                        {
+                            let _ = tx.send(Update::Lyrics(Err(format!(
+                                "Could not start lyrics lookup: {error}"
+                            ))));
+                        }
+                    }
                     Command::DeletePlaylist(id) => match service::delete_playlist(&state, id) {
                         Ok(library) => {
                             let _ = tx.send(Update::Library(Ok(library)));
@@ -247,7 +294,7 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             | Command::SetSaved(_) => {
                                 unreachable!()
                             }
-                            Command::Artwork(_) => unreachable!(),
+                            Command::Artwork(_) | Command::FetchLyrics { .. } => unreachable!(),
                         };
                         let _ = tx.send(Update::Action(result));
                     }
