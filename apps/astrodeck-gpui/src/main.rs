@@ -915,6 +915,7 @@ impl Home {
         self.pause_teams();
         self.pause_sampling();
         self.plugin_image_updates = None;
+        self.resume_media();
         self.ensure_spotify();
         if self.spotify_job.is_some() {
             self.send_spotify(spotify::Command::Refresh, cx);
@@ -3680,144 +3681,202 @@ impl Render for Home {
         }
         let ready = self.settings_result.is_none() && self.autostart_result.is_none();
         let temp_unit = self.preferences.temperature_unit.as_str();
+        let spotify_status = self.spotify_status.as_ref();
+        let use_spotify = spotify_status
+            .is_some_and(|status| status.is_authenticated && status.current_track_name.is_some());
+        let system_track = (!use_spotify)
+            .then_some(self.media_snapshot.as_ref())
+            .flatten();
         let mut spotify_view = div()
             .id("spotify-view")
             .w_full()
             .h_full()
-            .p(px(28.))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .text_color(rgb(0xf5f5f7))
-            .child(div().text_size(px(28.)).child("Spotify"));
-        if let Some(status) = &self.spotify_status {
-            spotify_view = spotify_view.child(status.message.clone());
-            if status.is_authenticated {
-                if let Some(art) = self.spotify_art.clone() {
-                    spotify_view = spotify_view.child(
-                        gpui::img(art)
-                            .size(px(220.))
-                            .rounded(px(18.))
-                            .object_fit(gpui::ObjectFit::Cover),
-                    );
-                }
-                if let Some(track) = &status.current_track_name {
-                    spotify_view =
-                        spotify_view.child(div().text_size(px(20.)).child(track.clone()));
-                    if let Some(artist) = &status.current_artist_name {
-                        spotify_view = spotify_view.child(artist.clone());
-                    }
-                }
-                let playing = status.is_playing;
-                let controls = [
-                    ("previous", "⏮", "prevTrack"),
-                    ("toggle", if playing { "⏸" } else { "▶" }, "togglePlay"),
-                    ("next", "⏭", "nextTrack"),
-                ];
-                spotify_view = spotify_view.child(
+            .text_color(rgb(0xf5f5f7));
+        let top_actions = div()
+            .w_full()
+            .flex()
+            .justify_end()
+            .gap(px(12.))
+            .p(px(18.))
+            .child(
+                div()
+                    .id("spotify-show-queue")
+                    .cursor_pointer()
+                    .px(px(18.))
+                    .py(px(10.))
+                    .rounded(px(24.))
+                    .bg(rgb(0x171719))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send_spotify(spotify::Command::Queue(0), cx)
+                    }))
+                    .child("☷  Queue"),
+            )
+            .child(
+                div()
+                    .id("spotify-show-playlists")
+                    .cursor_pointer()
+                    .px(px(18.))
+                    .py(px(10.))
+                    .rounded(px(24.))
+                    .bg(rgb(0x171719))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send_spotify(spotify::Command::Playlists(0), cx)
+                    }))
+                    .child("♫  Playlists"),
+            )
+            .child(
+                div()
+                    .id("spotify-refresh")
+                    .cursor_pointer()
+                    .px(px(18.))
+                    .py(px(10.))
+                    .rounded(px(24.))
+                    .bg(rgb(0x171719))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send_spotify(spotify::Command::Refresh, cx)
+                    }))
+                    .child("Refresh"),
+            )
+            .when(!use_spotify && !self.spotify_signing_in, |bar| {
+                bar.child(
                     div()
-                        .flex()
-                        .gap(px(12.))
-                        .p(px(4.))
-                        .rounded(px(12.))
-                        .bg(media_controls_overlay)
-                        .children(controls.into_iter().map(|(id, label, command)| {
-                            div()
-                                .id(gpui::SharedString::from(format!("spotify-{id}")))
-                                .cursor_pointer()
-                                .p(px(10.))
-                                .rounded(px(8.))
-                                .bg(rgb(0x303a4a))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.send_spotify(spotify::Command::Transport(command), cx)
-                                }))
-                                .child(label)
-                        })),
-                );
-                spotify_view = spotify_view.child(
+                        .id("spotify-signin")
+                        .cursor_pointer()
+                        .px(px(18.))
+                        .py(px(10.))
+                        .rounded(px(24.))
+                        .bg(rgb(0x1db954))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_spotify(spotify::Command::SignIn, cx)
+                        }))
+                        .child("Connect Spotify"),
+                )
+            })
+            .when(use_spotify, |bar| {
+                bar.child(
                     div()
                         .id("spotify-load-lyrics")
                         .cursor_pointer()
-                        .p(px(8.))
-                        .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .px(px(18.))
+                        .py(px(10.))
+                        .rounded(px(24.))
+                        .bg(rgb(0x171719))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send_spotify(spotify::Command::Lyrics, cx)
                         }))
-                        .child("Load lyrics"),
-                );
-                if let Some(position) = status.progress_ms {
-                    let duration = status.duration_ms;
-                    let progress_ratio = duration.map_or(0., |duration| {
-                        (position as f32 / duration.max(1) as f32).clamp(0., 1.)
-                    });
-                    let earlier = position.saturating_sub(15_000);
-                    let later = duration.map_or(position.saturating_add(15_000), |end| {
-                        position.saturating_add(15_000).min(end)
-                    });
-                    let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60);
-                    let time = duration.map_or_else(
-                        || clock(position),
-                        |end| format!("{} / {}", clock(position), clock(end)),
-                    );
-                    let mut seek_details = div().flex_col().gap(px(8.));
-                    if let Some(duration) = duration.filter(|duration| *duration > 0) {
-                        seek_details = seek_details.child(interactive_slider(
-                            "spotify-seek",
-                            progress_ratio,
-                            slider_preview(self.slider_value, "spotify-seek"),
-                            0x1db954,
-                            cx,
-                            move |this, ratio, cx| {
-                                this.send_spotify(
-                                        spotify::Command::Seek(
-                                            (duration as f32 * ratio).round() as u64
-                                        ),
-                                        cx,
-                                    );
-                            },
-                        ));
-                    }
-                    spotify_view = spotify_view.child(
-                        seek_details.child(
-                            div().flex().gap(px(12.)).items_center().child(
-                                div()
-                                    .flex()
-                                    .gap(px(12.))
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .id("spotify-seek-back")
-                                            .cursor_pointer()
-                                            .p(px(8.))
-                                            .rounded(px(8.))
-                                            .bg(rgb(0x303a4a))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.send_spotify(
-                                                    spotify::Command::Seek(earlier),
-                                                    cx,
-                                                )
-                                            }))
-                                            .child("−15s"),
-                                    )
-                                    .child(time)
-                                    .child(
-                                        div()
-                                            .id("spotify-seek-forward")
-                                            .cursor_pointer()
-                                            .p(px(8.))
-                                            .rounded(px(8.))
-                                            .bg(rgb(0x303a4a))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.send_spotify(spotify::Command::Seek(later), cx)
-                                            }))
-                                            .child("+15s"),
-                                    ),
-                            ),
-                        ),
-                    );
-                }
+                        .child("Lyrics"),
+                )
+                .child(
+                    div()
+                        .id("spotify-disconnect")
+                        .cursor_pointer()
+                        .px(px(18.))
+                        .py(px(10.))
+                        .rounded(px(24.))
+                        .bg(rgb(0x171719))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Disconnect, cx)
+                        }))
+                        .child("Disconnect"),
+                )
+            });
+        spotify_view = spotify_view.child(top_actions);
+        let playing = if use_spotify {
+            spotify_status.is_some_and(|status| status.is_playing)
+        } else {
+            system_track.is_some_and(|media| media.playing)
+        };
+        let art_image = if use_spotify {
+            self.spotify_art.clone()
+        } else {
+            system_track.and_then(|media| media.artwork.clone())
+        };
+        let album_art = div()
+            .size(px(400.))
+            .flex_none()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(rgb(0x1a1a1a))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(art_image, |frame, art| {
+                frame.child(
+                    gpui::img(art)
+                        .size(px(400.))
+                        .object_fit(gpui::ObjectFit::Cover),
+                )
+            })
+            .when(
+                self.spotify_art.is_none()
+                    && system_track.is_none_or(|media| media.artwork.is_none()),
+                |frame| {
+                    frame
+                        .text_size(px(96.))
+                        .text_color(rgb(0x777777))
+                        .child("♫")
+                },
+            );
+        let title = if use_spotify {
+            spotify_status
+                .and_then(|status| status.current_track_name.clone())
+                .unwrap_or_default()
+        } else {
+            system_track
+                .map(|media| media.title.clone())
+                .unwrap_or_else(|| "Nothing playing".into())
+        };
+        let artist = if use_spotify {
+            spotify_status
+                .and_then(|status| status.current_artist_name.clone())
+                .unwrap_or_default()
+        } else {
+            system_track
+                .map(|media| media.artist.clone())
+                .unwrap_or_else(|| "Connect Spotify to play your music".into())
+        };
+        let track_info = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(rgb(0xc5c5c5))
+                    .child("NOW PLAYING"),
+            )
+            .child(
+                div()
+                    .text_size(px(52.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(30.))
+                    .text_color(rgb(0xe2e2e2))
+                    .child(artist),
+            );
+        spotify_view = spotify_view.child(
+            div()
+                .flex_1()
+                .min_h(px(360.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(72.))
+                .px(px(56.))
+                .child(album_art)
+                .child(track_info),
+        );
+        if use_spotify {
+            if let Some(status) = spotify_status {
                 let shuffle_label = if status.is_shuffle {
                     "Shuffle: on"
                 } else {
@@ -3918,60 +3977,110 @@ impl Render for Home {
                             ),
                     );
                 }
-                spotify_view = spotify_view.child(
-                    div()
-                        .id("spotify-show-queue")
-                        .cursor_pointer()
-                        .p(px(10.))
-                        .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send_spotify(spotify::Command::Queue(0), cx)
-                        }))
-                        .child("Show queue"),
-                );
-                spotify_view = spotify_view.child(
-                    div()
-                        .id("spotify-disconnect")
-                        .cursor_pointer()
-                        .p(px(10.))
-                        .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send_spotify(spotify::Command::Disconnect, cx)
-                        }))
-                        .child("Disconnect"),
-                );
-            } else if !self.spotify_signing_in {
-                spotify_view = spotify_view.child(
-                    div()
-                        .id("spotify-signin")
-                        .cursor_pointer()
-                        .p(px(10.))
-                        .rounded(px(8.))
-                        .bg(rgb(0x1d793b))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send_spotify(spotify::Command::SignIn, cx)
-                        }))
-                        .child("Connect Spotify"),
-                );
             }
         }
+        let transport = [
+            ("previous", "◀|", "prevTrack"),
+            ("toggle", if playing { "Ⅱ" } else { "▶" }, "togglePlay"),
+            ("next", "|▶", "nextTrack"),
+        ];
+        let transport_controls = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(56.))
+            .py(px(12.))
+            .children(transport.into_iter().map(|(id, label, command)| {
+                let is_play = id == "toggle";
+                div()
+                    .id(gpui::SharedString::from(format!("spotify-player-{id}")))
+                    .cursor_pointer()
+                    .text_size(px(if is_play { 34. } else { 26. }))
+                    .text_color(rgb(if is_play { 0xffffff } else { 0xeeeeee }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if use_spotify {
+                            this.send_spotify(spotify::Command::Transport(command), cx)
+                        } else {
+                            this.send_media(
+                                match command {
+                                    "prevTrack" => media::Command::Previous,
+                                    "nextTrack" => media::Command::Next,
+                                    _ => media::Command::Toggle,
+                                },
+                                cx,
+                            )
+                        }
+                    }))
+                    .child(label)
+            }));
+        spotify_view = spotify_view.child(
+            div()
+                .w_full()
+                .p(px(20.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .bg(rgb(0x090a0d))
+                .child(transport_controls)
+                .when_some(
+                    if use_spotify {
+                        spotify_status.and_then(|status| status.progress_ms.zip(status.duration_ms))
+                    } else {
+                        system_track.and_then(|media| {
+                            Some((media.progress_ms? as u64, media.duration_ms? as u64))
+                                .filter(|(_, end)| *end > 0)
+                        })
+                    },
+                    |footer, (position, duration)| {
+                        let ratio = (position as f32 / duration.max(1) as f32).clamp(0., 1.);
+                        let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60);
+                        let progress = interactive_slider(
+                            "spotify-seek",
+                            ratio,
+                            slider_preview(self.slider_value, "spotify-seek"),
+                            0xeeeeee,
+                            cx,
+                            move |this, ratio, cx| {
+                                if use_spotify {
+                                    this.send_spotify(
+                                        spotify::Command::Seek(
+                                            (duration as f32 * ratio).round() as u64
+                                        ),
+                                        cx,
+                                    )
+                                } else {
+                                    this.send_media(
+                                        media::Command::Seek(
+                                            (duration as f32 * ratio).round() as i64
+                                        ),
+                                        cx,
+                                    )
+                                }
+                            },
+                        );
+                        footer.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .px(px(64.))
+                                .child(progress)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(0xc5c5c5))
+                                        .child(clock(position))
+                                        .child(clock(duration)),
+                                ),
+                        )
+                    },
+                ),
+        );
         if self.spotify_signing_in {
             spotify_view = spotify_view.child("Finish signing in in your browser…");
         }
-        spotify_view = spotify_view.child(
-            div()
-                .id("spotify-refresh")
-                .cursor_pointer()
-                .p(px(10.))
-                .rounded(px(8.))
-                .bg(rgb(0x303a4a))
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.send_spotify(spotify::Command::Refresh, cx)),
-                )
-                .child("Refresh"),
-        );
         if let Some(queue) = &self.spotify_queue {
             spotify_view = spotify_view.child(div().text_size(px(20.)).child("Up next"));
             spotify_view = spotify_view.child(
