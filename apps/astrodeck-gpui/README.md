@@ -96,7 +96,8 @@ sharing can be stopped from the GPUI page when Teams grants that permission. The
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
-repository root. The Tauri app remains the published build while shader effects,
+repository root. Pass `-- --show` to open a window even when startup is set to
+minimize to the tray. The Tauri app remains the published build while shader effects,
 several appearance and integration settings, Linux webviews, a GPUI
 installer, and other visual and interaction details are missing.
 

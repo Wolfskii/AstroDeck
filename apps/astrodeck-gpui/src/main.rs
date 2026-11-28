@@ -7050,7 +7050,9 @@ fn main() {
         return;
     };
 
-    Application::new().run(|cx: &mut App| {
+    #[cfg(windows)]
+    let force_show_window = std::env::args().any(|argument| argument == "--show");
+    Application::new().run(move |cx: &mut App| {
         text_input::bind_keys(cx);
         #[cfg(windows)]
         {
@@ -7059,7 +7061,7 @@ fn main() {
             match tray::start(&IDENTITY, &["Open AstroDeck", "Quit"], tx) {
                 Ok(tray) => {
                     let window = Rc::new(RefCell::new(None::<gpui::WindowHandle<Home>>));
-                    if !existing_preferences().start_minimized {
+                    if force_show_window || !existing_preferences().start_minimized {
                         *window.borrow_mut() = Some(open_window(cx, true));
                         cx.activate(true);
                     }
