@@ -2828,9 +2828,15 @@ impl Render for Home {
             );
         }
         let media_panel = div()
+            .id("media-player")
+            .w_full()
+            .h_full()
+            .min_w(px(0.))
+            .p(px(30.))
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .justify_between()
+            .gap(px(20.))
             .text_color(rgb(0xf5f5f7))
             .child(div().text_size(px(28.)).child("System media"))
             .when_some(self.media_snapshot.as_ref(), |view, media| {
@@ -2842,17 +2848,60 @@ impl Render for Home {
                 } else {
                     progress.saturating_add(10_000)
                 };
-                let view = view
-                    .when_some(media.artwork.clone(), |view, artwork| {
-                        view.child(
+                let artwork = div()
+                    .id("media-artwork-frame")
+                    .size(px(300.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .bg(rgb(0x1a1a1a))
+                    .when_some(media.artwork.clone(), |frame, artwork| {
+                        frame.child(
                             gpui::img(artwork)
-                                .size(px(180.))
-                                .rounded(px(12.))
+                                .size(px(300.))
                                 .object_fit(gpui::ObjectFit::Cover),
                         )
                     })
-                    .child(div().text_size(px(28.)).child(media.title.clone()))
-                    .child(div().text_size(px(20.)).child(media.artist.clone()))
+                    .when(media.artwork.is_none(), |frame| {
+                        frame
+                            .text_size(px(72.))
+                            .text_color(rgb(0x777777))
+                            .child("♪")
+                    });
+                let track_info = div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(38.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(media.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(23.))
+                            .text_color(rgb(0xe8e8e8))
+                            .child(media.artist.clone()),
+                    );
+                let player = div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(42.))
+                    .child(artwork)
+                    .child(track_info);
+                let view = view
+                    .child(player)
                     .child(media_controls(
                         cx,
                         "media",
@@ -2870,6 +2919,9 @@ impl Render for Home {
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
+                                .p(px(8.))
+                                .rounded(px(8.))
+                                .bg(media_controls_overlay)
                                 .child(interactive_slider(
                                     "media-seek",
                                     ratio,
