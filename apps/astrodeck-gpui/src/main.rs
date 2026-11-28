@@ -140,6 +140,7 @@ struct Home {
     clock_border_color_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_background_input: Option<gpui::Entity<text_input::TextInput>>,
     weather_card_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    controls_overlay_color_input: Option<gpui::Entity<text_input::TextInput>>,
     ai_sessions: Option<ai_status::AiSessions>,
     ai_sessions_result: Option<Receiver<ai_status::AiSessions>>,
     ai_usage: Option<ai_status::AiUsage>,
@@ -2050,7 +2051,15 @@ impl Render for Home {
                         preferences.hide_taskbar_icon != self.preferences.hide_taskbar_icon;
                     let pins_changed =
                         preferences.pinned_playlists != self.preferences.pinned_playlists;
+                    let overlay_color_changed = preferences.controls_overlay_color
+                        != self.preferences.controls_overlay_color;
+                    let overlay_color = preferences.controls_overlay_color.clone();
                     self.preferences = preferences;
+                    if overlay_color_changed {
+                        if let Some(input) = &self.controls_overlay_color_input {
+                            input.update(cx, move |input, cx| input.set_text(&overlay_color, cx));
+                        }
+                    }
                     if copilot_token_changed && self.page == Page::AiStatus {
                         self.refresh_ai_usage(true, cx);
                     }
@@ -4401,6 +4410,41 @@ impl Render for Home {
             ));
         }
         settings_view = settings_view.child(overlay_colors);
+        settings_view = settings_view.child(
+            div()
+                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                .child("Custom control tint (#RRGGBB)"),
+        );
+        if let Some(input) = &self.controls_overlay_color_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-controls-overlay-color")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.controls_overlay_color_input {
+                                    this.save_setting(
+                                        settings::Change::ControlsOverlayColor(
+                                            input.read(cx).text(),
+                                        ),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("Save tint"),
+                    ),
+            );
+        }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Home"))
             .child(
@@ -6144,6 +6188,14 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let weather_card_color_input = cx.new(|cx| {
                         text_input::TextInput::with_text("#c5dbe8", &weather_card_color_value, cx)
                     });
+                    let controls_overlay_color_value = preferences.controls_overlay_color.clone();
+                    let controls_overlay_color_input = cx.new(|cx| {
+                        text_input::TextInput::with_text(
+                            "#000000",
+                            &controls_overlay_color_value,
+                            cx,
+                        )
+                    });
                     let (plugin_tx, plugin_refresh) = mpsc::sync_channel(1);
                     std::thread::spawn(move || loop {
                         std::thread::sleep(Duration::from_secs(3));
@@ -6240,6 +6292,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         clock_border_color_input: Some(clock_border_color_input),
                         clock_background_input: Some(clock_background_input),
                         weather_card_color_input: Some(weather_card_color_input),
+                        controls_overlay_color_input: Some(controls_overlay_color_input),
                         location_lookup: None,
                         location_matches: Vec::new(),
                         location_status: String::new(),
@@ -6514,6 +6567,7 @@ mod tests {
             clock_border_color_input: None,
             clock_background_input: None,
             weather_card_color_input: None,
+            controls_overlay_color_input: None,
             location_lookup: None,
             location_matches: Vec::new(),
             location_status: String::new(),
