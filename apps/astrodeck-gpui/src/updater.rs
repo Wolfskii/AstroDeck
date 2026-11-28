@@ -161,7 +161,10 @@ fn pick_release_candidate<'a>(
 fn pick_installer_asset(assets: &[GitHubReleaseAsset]) -> Option<&GitHubReleaseAsset> {
     let ranked = installer_asset_rank();
     for pattern in ranked {
-        if let Some(asset) = assets.iter().find(|asset| pattern(&asset.name)) {
+        if let Some(asset) = assets
+            .iter()
+            .find(|asset| asset.name.to_ascii_lowercase().contains("gpui") && pattern(&asset.name))
+        {
             return Some(asset);
         }
     }

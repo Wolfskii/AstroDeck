@@ -1314,6 +1314,8 @@ impl Render for Home {
                     self.update_prompt = info.available && self.preferences.show_update_popups;
                     self.update_status = if info.available {
                         "A new version is available.".into()
+                    } else if info.latest_version.is_some() {
+                        "A Tauri release is available, but there is no GPUI installer yet.".into()
                     } else {
                         "AstroDeck is up to date.".into()
                     };
@@ -4395,6 +4397,28 @@ impl Render for Home {
                             } else {
                                 "Update now"
                             }),
+                    );
+                }
+            } else if let Some(version) = &info.latest_version {
+                settings_view = settings_view.child(format!(
+                    "Tauri version {version} is available; a GPUI installer has not been published yet."
+                ));
+                if let Some(url) = info.release_url.clone() {
+                    settings_view = settings_view.child(
+                        div()
+                            .id("open-update-release")
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_plugin_action(
+                                    astrodeck_core::ActionSpec::OpenUrl { url: url.clone() },
+                                    cx,
+                                );
+                            }))
+                            .child("Open release page"),
                     );
                 }
             } else if !update_checking {

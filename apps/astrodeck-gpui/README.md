@@ -45,9 +45,10 @@ to Home and captures audio only while Home is open.
 Custom websites can be added, shown or hidden in the sidebar, and opened in a
 child WebView inside the GPUI window on Windows. The GPUI settings form currently
 supports names and addresses; the Tauri icon and accent color editor is not
-ported. Release checks use GitHub and can run at startup. Installing an update
-downloads the matching release installer and launches it through the platform
-installer flow.
+ported. Release checks use GitHub and can run at startup. The updater ignores
+Tauri installer assets and only offers an installer whose release asset name
+includes GPUI, so it cannot replace this build with the Tauri app. Until a GPUI
+installer is published, release notes can be opened manually.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
 not coordinate simultaneous preference, guest-library, or Spotify data writes.
