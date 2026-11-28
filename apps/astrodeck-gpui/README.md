@@ -37,8 +37,9 @@ search for a place and choose a result, or return to device location. The browse
 geolocation fallback is not yet ported. Its appearance is not yet a match for the
 Tauri app. The forecast view separates current conditions and each forecast day
 into cards. Scene backgrounds can be selected from Settings; GPUI animates native
-gradients for the supported presets, but does not reproduce Tauri's WebGL shader
-effects. Keep using the existing app for normal operation.
+gradients for the supported presets and adds a lightweight native starfield to
+Cosmos and Aurora. It still does not reproduce Tauri's WebGL shader effects.
+Keep using the existing app for normal operation.
 
 The AI status page reads active Claude Code sessions and Claude/Copilot usage.
 Copilot usage needs an optional GitHub token saved in Settings. The Performance

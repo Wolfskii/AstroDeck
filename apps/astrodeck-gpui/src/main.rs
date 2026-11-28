@@ -228,6 +228,39 @@ fn scene_backdrop(value: &str, phase: f32) -> gpui::Background {
     )
 }
 
+fn scene_particles(style: &str, phase: f32) -> impl IntoElement {
+    let style = style.to_owned();
+    let show_stars = matches!(style.as_str(), "cosmos" | "aurora");
+    div()
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .w_full()
+        .h_full()
+        .child(gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                if !show_stars {
+                    return;
+                }
+                for index in 0..96 {
+                    let seed = index as f32 + 1.0;
+                    let hash = |salt: f32| {
+                        let value = (seed * salt).sin() * 43_758.547;
+                        value - value.floor()
+                    };
+                    let x = bounds.origin.x + bounds.size.width * hash(12.9898);
+                    let y = bounds.origin.y + bounds.size.height * hash(78.233);
+                    let radius = if hash(39.425) > 0.9 { 2.0 } else { 1.0 };
+                    let twinkle = ((phase * (0.5 + hash(8.317) * 1.5) + seed).sin() + 1.0) * 0.5;
+                    let alpha = 0.16 + twinkle * if style == "aurora" { 0.36 } else { 0.54 };
+                    let star = Bounds::new(point(x, y), size(px(radius), px(radius)));
+                    window.paint_quad(gpui::fill(star, gpui::hsla(0., 0., 0.96, alpha)));
+                }
+            },
+        ))
+}
+
 fn custom_app_icon(name: &str) -> std::sync::Arc<gpui::RenderImage> {
     static ICONS: std::sync::OnceLock<
         std::collections::HashMap<&'static str, std::sync::Arc<gpui::RenderImage>>,
@@ -5281,9 +5314,14 @@ impl Render for Home {
                 }
             }))
             .size_full()
+            .relative()
             .flex()
             .bg(page_background)
             .font_family("Segoe UI")
+            .child(scene_particles(
+                &self.preferences.scene_background,
+                Local::now().timestamp_millis() as f32 / 1_000.0,
+            ))
             .child(
                 div()
                     .id("navigation")
