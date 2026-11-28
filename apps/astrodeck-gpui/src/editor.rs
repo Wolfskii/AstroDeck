@@ -16,6 +16,11 @@ fn shortcut(action: &str) -> Option<Shortcut> {
         "vscode.extensions" => (0x58, true, true),
         "teams.goCalendar" => (0x34, true, false),
         "teams.goActivity" => (0x31, true, false),
+        "teams.toggleMute" => (0x4d, true, true),
+        "teams.toggleCamera" => (0x4f, true, true),
+        "teams.shareScreen" => (0x45, true, true),
+        "teams.raiseHand" => (0x4b, true, true),
+        "teams.leaveMeeting" => (0x48, true, true),
         _ => return None,
     };
     Some(Shortcut { key, ctrl, shift })

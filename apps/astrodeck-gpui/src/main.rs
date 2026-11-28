@@ -573,6 +573,11 @@ impl Home {
         self.pause_teams();
         self.pause_sampling();
         self.plugin_image_updates = None;
+        self.ensure_youtube();
+        cx.notify();
+    }
+
+    fn ensure_youtube(&mut self) {
         if self.youtube_job.is_none() {
             let base =
                 settings::path().and_then(|path| path.parent().map(std::path::Path::to_path_buf));
@@ -586,7 +591,6 @@ impl Home {
                 self.youtube_message = error;
             }
         }
-        cx.notify();
     }
 
     fn send_youtube(&mut self, command: youtube::Command, cx: &mut Context<Self>) {
@@ -1047,7 +1051,16 @@ impl Home {
     }
 
     fn run_teams_action(&mut self, action: &str, cx: &mut Context<Self>) {
-        if matches!(action, "goCalendar" | "goActivity") {
+        if matches!(
+            action,
+            "goCalendar"
+                | "goActivity"
+                | "toggleMute"
+                | "toggleCamera"
+                | "shareScreen"
+                | "raiseHand"
+                | "leaveMeeting"
+        ) {
             self.teams_error = editor::execute(&format!("teams.{action}"))
                 .err()
                 .unwrap_or_default();
@@ -1252,6 +1265,92 @@ impl Home {
         self.action_result = Some(rx);
         self.action_status = "Opening…".into();
         cx.notify();
+    }
+
+    fn run_plugin_action_string(&mut self, action: String, cx: &mut Context<Self>) {
+        let Some((namespace, command)) = action.split_once('.') else {
+            self.action_status = format!("Invalid action: {action}");
+            cx.notify();
+            return;
+        };
+        match namespace {
+            "core" => match command {
+                "settings" => self.show_settings(cx),
+                "refresh" => {
+                    self.resume_plugin_images();
+                    self.action_status = "Refreshed".into();
+                    cx.notify();
+                }
+                "plugins" | "info" => {
+                    self.action_status = "Done".into();
+                    cx.notify();
+                }
+                _ => {
+                    self.action_status = format!("Unknown core action: {command}");
+                    cx.notify();
+                }
+            },
+            "teams" => {
+                self.show_teams(cx);
+                self.run_teams_action(command, cx);
+            }
+            "vscode" => self.run_editor_action(action, cx),
+            "spotify" => {
+                let command = match command {
+                    "togglePlay" => spotify::Command::Transport("togglePlay"),
+                    "nextTrack" => spotify::Command::Transport("nextTrack"),
+                    "prevTrack" => spotify::Command::Transport("prevTrack"),
+                    "toggleShuffle" => spotify::Command::Shuffle,
+                    "like" => spotify::Command::Like,
+                    _ => {
+                        self.action_status = format!("Unknown Spotify action: {command}");
+                        cx.notify();
+                        return;
+                    }
+                };
+                self.ensure_spotify();
+                self.send_spotify(command, cx);
+            }
+            "youtubeMusic" => {
+                let command = match command {
+                    "togglePlay" => youtube::Command::Toggle,
+                    "prevTrack" => youtube::Command::Previous,
+                    "nextTrack" => youtube::Command::Next,
+                    "toggleShuffle" => youtube::Command::Shuffle,
+                    "like" => youtube::Command::SetSaved(
+                        !self
+                            .youtube_status
+                            .as_ref()
+                            .is_some_and(|status| status.is_current_track_saved),
+                    ),
+                    _ => {
+                        self.action_status = format!("Unknown YouTube Music action: {command}");
+                        cx.notify();
+                        return;
+                    }
+                };
+                self.ensure_youtube();
+                self.send_youtube(command, cx);
+            }
+            "media" => {
+                let command = match command {
+                    "togglePlay" => media::Command::Toggle,
+                    "prevTrack" => media::Command::Previous,
+                    "nextTrack" => media::Command::Next,
+                    _ => {
+                        self.action_status = format!("Unknown media action: {command}");
+                        cx.notify();
+                        return;
+                    }
+                };
+                self.show_media(cx);
+                self.send_media(command, cx);
+            }
+            _ => {
+                self.action_status = format!("Unknown action namespace: {namespace}");
+                cx.notify();
+            }
+        }
     }
 }
 
@@ -5002,6 +5101,13 @@ impl Render for Home {
                             tile.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.run_plugin_action(action.clone(), cx)
+                                }));
+                    } else if !button.action.is_empty() {
+                        let action = button.action.clone();
+                        tile =
+                            tile.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_plugin_action_string(action.clone(), cx)
                                 }));
                     } else {
                         tile = tile.child(
