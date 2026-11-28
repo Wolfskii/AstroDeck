@@ -2061,7 +2061,10 @@ impl Render for Home {
             .text_size(px(20.))
             .child(div().text_size(px(32.)).child("Performance"))
             .children(details.into_iter().map(|line| div().child(line)))
-            .child(speed_section);
+            .child(speed_section)
+            .when(!self.preferences.performance_frosted, |panel| {
+                panel.bg(rgb(0x101116))
+            });
         let weather_enabled = !self
             .preferences
             .disabled_apps
@@ -4086,6 +4089,25 @@ impl Render for Home {
             settings::Change::AudioVisualizer(!self.preferences.audio_visualizer),
             ready && audio_viz::supported(),
         ));
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Performance appearance"))
+            .child(div().text_color(rgb(0xbec2ca)).child(
+                "Choose a transparent panel over the scene background or a solid dark surface.",
+            ))
+            .child(setting_button(
+                cx,
+                "performance-frosted",
+                format!(
+                    "Frosted performance panel: {}",
+                    if self.preferences.performance_frosted {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::PerformanceFrosted(!self.preferences.performance_frosted),
+                ready,
+            ));
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Scene background"))
             .child(div().text_color(rgb(0xbec2ca)).child(

@@ -23,6 +23,7 @@ pub enum Change {
     ClockLocation(String),
     SceneBackground(String),
     SpeedTestProvider(String),
+    PerformanceFrosted(bool),
     AudioVisualizer(bool),
     ShowUpdatePopups(bool),
     CustomViews(Vec<astrodeck_core::preferences::CustomViewPref>),
@@ -107,6 +108,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             if matches!(value.as_str(), "cloudflare" | "fast" | "bredbandskollen") =>
         {
             object.insert("speed_test_provider".into(), value.into());
+        }
+        Change::PerformanceFrosted(value) => {
+            object.insert("performance_frosted".into(), value.into());
         }
         Change::AudioVisualizer(value) => {
             object.insert("audio_visualizer".into(), value.into());
