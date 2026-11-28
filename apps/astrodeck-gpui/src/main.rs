@@ -5963,7 +5963,19 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
     let decorated = saved_window
         .map(|state| state.decorated)
         .unwrap_or(!start_fullscreen);
-    let bounds = Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.)));
+    let default_bounds = Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.)));
+    let bounds = if cfg!(windows) {
+        default_bounds
+    } else {
+        saved_window
+            .map(|state| {
+                Bounds::new(
+                    point(px(state.x as f32), px(state.y as f32)),
+                    size(px(state.width as f32), px(state.height as f32)),
+                )
+            })
+            .unwrap_or(default_bounds)
+    };
     let handle = cx
         .open_window(
             WindowOptions {
@@ -6183,6 +6195,14 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                             cx.notify();
                         });
                         false
+                    });
+                }
+                #[cfg(not(windows))]
+                {
+                    let decorated = decorated;
+                    window.on_window_should_close(cx, move |window, _cx| {
+                        window_ops::save_geometry(window, window.is_fullscreen(), decorated);
+                        true
                     });
                 }
                 view

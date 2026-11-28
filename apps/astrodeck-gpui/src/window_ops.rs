@@ -52,6 +52,31 @@ impl SavedWindowState {
     }
 }
 
+fn persist_geometry(state: SavedWindowState) {
+    let Some(state) = SavedWindowState::validated(state) else {
+        return;
+    };
+    let Some(directory) = dirs::config_dir().map(|path| path.join("com.astrodeck.app")) else {
+        return;
+    };
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let path = directory.join("gpui-window-state.json");
+    if let Ok(bytes) = serde_json::to_vec(&state) {
+        if let Ok(mut temporary_file) = tempfile::NamedTempFile::new_in(directory) {
+            use std::io::Write;
+            if temporary_file
+                .write_all(&bytes)
+                .and_then(|_| temporary_file.as_file().sync_all())
+                .is_ok()
+            {
+                let _ = temporary_file.persist(path);
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn save_geometry(window: &gpui::Window, fullscreen: bool, decorated: bool) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -79,32 +104,22 @@ pub fn save_geometry(window: &gpui::Window, fullscreen: bool, decorated: bool) {
         fullscreen,
         decorated,
     };
-    let Some(state) = SavedWindowState::validated(state) else {
-        return;
-    };
-    let Some(directory) = dirs::config_dir().map(|path| path.join("com.astrodeck.app")) else {
-        return;
-    };
-    if std::fs::create_dir_all(&directory).is_err() {
-        return;
-    }
-    let path = directory.join("gpui-window-state.json");
-    if let Ok(bytes) = serde_json::to_vec(&state) {
-        if let Ok(mut temporary_file) = tempfile::NamedTempFile::new_in(directory) {
-            use std::io::Write;
-            if temporary_file
-                .write_all(&bytes)
-                .and_then(|_| temporary_file.as_file().sync_all())
-                .is_ok()
-            {
-                let _ = temporary_file.persist(path);
-            }
-        }
-    }
+    persist_geometry(state);
 }
 
 #[cfg(not(windows))]
-pub fn save_geometry(_: &gpui::Window, _: bool, _: bool) {}
+pub fn save_geometry(window: &gpui::Window, fullscreen: bool, decorated: bool) {
+    let bounds = window.bounds();
+    persist_geometry(SavedWindowState {
+        width: f64::from(bounds.size.width),
+        height: f64::from(bounds.size.height),
+        x: f64::from(bounds.origin.x),
+        y: f64::from(bounds.origin.y),
+        maximized: false,
+        fullscreen,
+        decorated,
+    });
+}
 
 #[cfg(windows)]
 pub fn restore_geometry(window: &gpui::Window, state: SavedWindowState) {
