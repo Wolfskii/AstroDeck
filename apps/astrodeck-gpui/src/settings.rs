@@ -136,7 +136,7 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
                 if !valid_hex_color(&view.color) {
                     view.color = "#38bdf8".into();
                 }
-                if view.icon.is_empty() || view.icon.len() > 32 {
+                if !valid_custom_icon(&view.icon) {
                     view.icon = "globe".into();
                 }
                 views.push(view);
@@ -218,6 +218,21 @@ fn valid_hex_color(value: &str) -> bool {
     value.len() == 7
         && value.starts_with('#')
         && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_custom_icon(value: &str) -> bool {
+    matches!(
+        value,
+        "globe"
+            | "browser"
+            | "book-open"
+            | "newspaper"
+            | "chat-circle"
+            | "music-notes"
+            | "monitor"
+            | "house"
+            | "code"
+    )
 }
 
 fn normalize_url(value: &str) -> Result<String, String> {

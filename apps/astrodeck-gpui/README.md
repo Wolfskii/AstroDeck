@@ -43,9 +43,9 @@ progress. An optional Windows loopback audio visualizer adds audio reactive bars
 to Home and captures audio only while Home is open.
 
 Custom websites can be added, shown or hidden in the sidebar, and opened in a
-child WebView inside the GPUI window on Windows. The GPUI settings form currently
-supports names and addresses; the Tauri icon and accent color editor is not
-ported. Release checks use GitHub and can run at startup. The updater ignores
+child WebView inside the GPUI window on Windows. GPUI settings support names,
+addresses, accent colors, and a smaller set of sidebar icons. Release checks use
+GitHub and can run at startup. The updater ignores
 Tauri installer assets and only offers an installer whose release asset name
 includes GPUI, so it cannot replace this build with the Tauri app. Until a GPUI
 installer is published, release notes can be opened manually.

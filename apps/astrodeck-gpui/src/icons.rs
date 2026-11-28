@@ -87,6 +87,10 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
 }
 
+pub fn load_svg(svg: &str) -> Option<Arc<RenderImage>> {
+    decode_svg(svg.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

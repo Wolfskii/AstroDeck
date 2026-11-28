@@ -151,6 +151,7 @@ struct Home {
     custom_view_name_input: Option<gpui::Entity<text_input::TextInput>>,
     custom_view_url_input: Option<gpui::Entity<text_input::TextInput>>,
     custom_view_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    custom_view_icon_input: Option<gpui::Entity<text_input::TextInput>>,
     editing_custom_view: Option<String>,
     #[cfg(windows)]
     webview: Option<wry::WebView>,
@@ -221,6 +222,60 @@ fn scene_backdrop(value: &str, phase: f32) -> gpui::Background {
         linear_color_stop(rgb(start), 0.),
         linear_color_stop(rgb(end), 1.),
     )
+}
+
+fn custom_app_icon(name: &str) -> std::sync::Arc<gpui::RenderImage> {
+    static ICONS: std::sync::OnceLock<
+        std::collections::HashMap<&'static str, std::sync::Arc<gpui::RenderImage>>,
+    > = std::sync::OnceLock::new();
+    let icons = ICONS.get_or_init(|| {
+        [
+            (
+                "globe",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#ffffff" stroke-width="1.8"/><path d="M3.5 12h17M12 3c2.5 2.5 3.7 5.5 3.7 9s-1.2 6.5-3.7 9c-2.5-2.5-3.7-5.5-3.7-9S9.5 5.5 12 3Z" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg>"##,
+            ),
+            (
+                "browser",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="#ffffff" stroke-width="1.8"/><path d="M3 8h18M6 6h.1M9 6h.1M6 11h12M6 14h8" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round"/></svg>"##,
+            ),
+            (
+                "book-open",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 6c-2.4-2-5.4-2.2-8-1.4v14c2.6-.8 5.6-.6 8 1.4 2.4-2 5.4-2.2 8-1.4v-14c-2.6-.8-5.6-.6-8 1.4Zm0 0v14" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/></svg>"##,
+            ),
+            (
+                "newspaper",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1.5" fill="none" stroke="#ffffff" stroke-width="1.8"/><path d="M8 8h8M8 11h8M8 14h3M14 14h2M8 17h8" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round"/></svg>"##,
+            ),
+            (
+                "chat-circle",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8 8.5 8.5 0 0 1-3.7-.8L4 20l1.3-3.5a8.5 8.5 0 0 1-.8-3.7 8 8 0 1 1 15.5-1.3Z" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 12h8M8 9h5" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round"/></svg>"##,
+            ),
+            (
+                "music-notes",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M15 17V5l6-1v12M15 8l6-1M15 17c0 1.7-1.3 3-3 3s-3-1.3-3-3 1.3-3 3-3 3 1.3 3 3Zm6-1c0 1.7-1.3 3-3 3s-3-1.3-3-3 1.3-3 3-3 3 1.3 3 3Z" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+            ),
+            (
+                "monitor",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1.5" fill="none" stroke="#ffffff" stroke-width="1.8"/><path d="M8 21h8M12 17v4" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/></svg>"##,
+            ),
+            (
+                "house",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m3 11 9-7 9 7M5 10v10h14V10M9 20v-6h6v6" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+            ),
+            (
+                "code",
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, svg)| icons::load_svg(svg).map(|icon| (name, icon)))
+        .collect()
+    });
+    icons
+        .get(name)
+        .or_else(|| icons.get("globe"))
+        .expect("the bundled globe icon should render")
+        .clone()
 }
 
 fn format_home_date(date: chrono::NaiveDate) -> String {
@@ -708,6 +763,11 @@ impl Home {
             .as_ref()
             .map(|input| input.read(cx).text())
             .unwrap_or_else(|| "#38bdf8".into());
+        let icon = self
+            .custom_view_icon_input
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_else(|| "globe".into());
         if name.is_empty() || name.chars().count() > 40 {
             self.settings_status = "Custom app names must be 1 to 40 characters.".into();
             cx.notify();
@@ -724,6 +784,7 @@ impl Home {
                 view.name = name;
                 view.url = url;
                 view.color = color;
+                view.icon = icon;
             } else {
                 self.settings_status = "That custom app no longer exists.".into();
                 cx.notify();
@@ -734,7 +795,7 @@ impl Home {
                 id: format!("view-{}", chrono::Utc::now().timestamp_millis()),
                 name,
                 url,
-                icon: "globe".into(),
+                icon,
                 color,
             });
         }
@@ -754,6 +815,9 @@ impl Home {
         }
         if let Some(input) = &self.custom_view_color_input {
             input.update(cx, |input, cx| input.set_text(&view.color, cx));
+        }
+        if let Some(input) = &self.custom_view_icon_input {
+            input.update(cx, |input, cx| input.set_text(&view.icon, cx));
         }
         cx.notify();
     }
@@ -4278,15 +4342,48 @@ impl Render for Home {
             .child(div().text_color(rgb(0xbec2ca)).child(
                 "Add a website as an AstroDeck app. Only http and https addresses are allowed.",
             ));
-        if let (Some(name), Some(url), Some(color)) = (
+        if let (Some(name), Some(url), Some(color), Some(icon)) = (
             &self.custom_view_name_input,
             &self.custom_view_url_input,
             &self.custom_view_color_input,
+            &self.custom_view_icon_input,
         ) {
             settings_view = settings_view
                 .child(name.clone())
                 .child(url.clone())
                 .child(color.clone())
+                .child(icon.clone())
+                .child(
+                    div().flex().flex_wrap().gap(px(6.)).children(
+                        [
+                            ("globe", "Web"),
+                            ("browser", "Browser"),
+                            ("book-open", "Book"),
+                            ("newspaper", "News"),
+                            ("chat-circle", "Chat"),
+                            ("music-notes", "Music"),
+                            ("monitor", "Monitor"),
+                            ("house", "Home"),
+                            ("code", "Code"),
+                        ]
+                        .into_iter()
+                        .map(|(icon_name, label)| {
+                            div()
+                                .id(gpui::SharedString::from(format!("custom-icon-{icon_name}")))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .rounded(px(7.))
+                                .bg(rgb(0x303a4a))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(input) = &this.custom_view_icon_input {
+                                        input.update(cx, |input, cx| input.set_text(icon_name, cx));
+                                    }
+                                }))
+                                .child(label)
+                        }),
+                    ),
+                )
                 .child(
                     div()
                         .id("add-custom-view")
@@ -5044,11 +5141,15 @@ impl Render for Home {
                             .map(|(index, view)| {
                                 div()
                                     .id(gpui::SharedString::from(format!("custom-app-{index}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.show_custom_view(index, cx)
                                     }))
                                     .text_color(rgb(parse_color(&view.color, 0x38bdf8)))
+                                    .child(gpui::img(custom_app_icon(&view.icon)).size(px(18.)))
                                     .child(view.name.clone())
                             }),
                     )
@@ -5182,6 +5283,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("https://example.com", cx));
                     let custom_view_color_input =
                         cx.new(|cx| text_input::TextInput::with_text("#38bdf8", "#38bdf8", cx));
+                    let custom_view_icon_input =
+                        cx.new(|cx| text_input::TextInput::with_text("Icon", "globe", cx));
                     let location_value = preferences.clock_location.clone();
                     let location_input = cx.new(|cx| {
                         text_input::TextInput::with_text("City or region", &location_value, cx)
@@ -5304,6 +5407,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         custom_view_name_input: Some(custom_view_name_input),
                         custom_view_url_input: Some(custom_view_url_input),
                         custom_view_color_input: Some(custom_view_color_input),
+                        custom_view_icon_input: Some(custom_view_icon_input),
                         editing_custom_view: None,
                         #[cfg(windows)]
                         webview: None,
@@ -5558,6 +5662,7 @@ mod tests {
             custom_view_name_input: None,
             custom_view_url_input: None,
             custom_view_color_input: None,
+            custom_view_icon_input: None,
             editing_custom_view: None,
             #[cfg(windows)]
             webview: None,
