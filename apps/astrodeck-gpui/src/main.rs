@@ -3116,7 +3116,6 @@ impl Render for Home {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .bg(rgb(0x171719))
             .text_color(rgb(0xf5f5f7))
             .child(div().text_size(px(28.)).child("YouTube Music"));
         if let Some(input) = &self.youtube_search {
@@ -3178,24 +3177,70 @@ impl Render for Home {
         if let Some(status) = &self.youtube_status {
             if status.current_item_id.is_some() {
                 let volume = status.current_volume_percent;
-                if let Some(art) = self.youtube_art.clone() {
-                    youtube_view = youtube_view.child(
-                        gpui::img(art)
-                            .size(px(224.))
-                            .rounded(px(18.))
-                            .object_fit(gpui::ObjectFit::Cover),
-                    );
-                }
-                youtube_view = youtube_view
+                let artwork = div()
+                    .size(px(380.))
+                    .flex_none()
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .bg(rgb(0x1a1a1a))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(self.youtube_art.clone(), |frame, art| {
+                        frame.child(
+                            gpui::img(art)
+                                .size(px(380.))
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                    })
+                    .when(self.youtube_art.is_none(), |frame| {
+                        frame
+                            .text_size(px(88.))
+                            .text_color(rgb(0x777777))
+                            .child("♫")
+                    });
+                let track_info = div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(10.))
                     .child(
                         div()
-                            .text_size(px(24.))
+                            .text_size(px(14.))
+                            .text_color(rgb(0xc5c5c5))
+                            .child("NOW PLAYING"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(48.))
+                            .font_weight(gpui::FontWeight::BOLD)
                             .child(status.current_track_name.clone().unwrap_or_default()),
                     )
-                    .child(status.current_artist_name.clone().unwrap_or_default())
+                    .child(
+                        div()
+                            .text_size(px(28.))
+                            .text_color(rgb(0xe2e2e2))
+                            .child(status.current_artist_name.clone().unwrap_or_default()),
+                    )
                     .when_some(status.current_album_name.clone(), |view, album| {
                         view.child(div().text_color(rgb(0xb5b5bb)).child(album))
-                    })
+                    });
+                youtube_view = youtube_view.child(
+                    div()
+                        .flex_1()
+                        .min_h(px(360.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(72.))
+                        .pl(px(100.))
+                        .pr(px(56.))
+                        .child(artwork)
+                        .child(track_info),
+                );
+                youtube_view = youtube_view
                     .child(youtube_controls(
                         cx,
                         "youtube",
@@ -3324,41 +3369,7 @@ impl Render for Home {
                                         cx,
                                     );
                                 },
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(12.))
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .id("youtube-volume-down")
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.send_youtube(
-                                                    youtube::Command::Volume(
-                                                        volume.saturating_sub(5),
-                                                    ),
-                                                    cx,
-                                                )
-                                            }))
-                                            .child("−"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("youtube-volume-up")
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.send_youtube(
-                                                    youtube::Command::Volume(
-                                                        volume.saturating_add(5).min(100),
-                                                    ),
-                                                    cx,
-                                                )
-                                            }))
-                                            .child("+"),
-                                    ),
-                            ),
+                            )),
                     );
             }
         }
