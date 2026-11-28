@@ -119,6 +119,7 @@ struct Home {
     youtube_visible: bool,
     youtube_art_url: Option<String>,
     youtube_art: Option<std::sync::Arc<gpui::RenderImage>>,
+    youtube_palette: Option<Vec<u32>>,
     spotify_job: Option<spotify::SpotifyJob>,
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_client_config: Option<astrodeck_spotify::spotify::SpotifyClientConfigResponse>,
@@ -130,6 +131,7 @@ struct Home {
     spotify_lyrics: Option<astrodeck_spotify::spotify::SpotifyTrackLyrics>,
     spotify_art_url: Option<String>,
     spotify_art: Option<std::sync::Arc<gpui::RenderImage>>,
+    spotify_palette: Option<Vec<u32>>,
     spotify_playlist_name: Option<gpui::Entity<text_input::TextInput>>,
     spotify_playlist_creating: bool,
     spotify_message: String,
@@ -218,13 +220,23 @@ fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
-fn scene_backdrop(value: &str, phase: f32) -> gpui::Background {
-    let (start, end, glow) = match value {
-        "aurora" => (0x07141f, 0x15545b, 0x54a88c),
-        "cosmos" => (0x0b1023, 0x37204f, 0x7353bd),
-        "horizon" => (0x111826, 0x783e36, 0xd28a58),
-        "off" => (0x101116, 0x101116, 0x101116),
-        _ => (0x101116, 0x27233c, 0x536a9a),
+fn scene_backdrop(value: &str, phase: f32, palette: Option<&[u32]>) -> gpui::Background {
+    let (start, end, glow) = if value == "off" {
+        (0x101116, 0x101116, 0x101116)
+    } else if let Some(colors) = palette.filter(|colors| !colors.is_empty()) {
+        let color = |index: usize| colors.get(index).copied().unwrap_or(colors[0]);
+        (
+            lerp_color(0x101116, color(0), 0.82),
+            lerp_color(0x101116, color(1), 0.78),
+            color(2),
+        )
+    } else {
+        match value {
+            "aurora" => (0x07141f, 0x15545b, 0x54a88c),
+            "cosmos" => (0x0b1023, 0x37204f, 0x7353bd),
+            "horizon" => (0x111826, 0x783e36, 0xd28a58),
+            _ => (0x101116, 0x27233c, 0x536a9a),
+        }
     };
     let wave = (phase.sin() + 1.0) * 0.5;
     let start = lerp_color(start, glow, wave * 0.12);
@@ -1850,10 +1862,12 @@ impl Render for Home {
                         {
                             self.youtube_art_url = Some(url.clone());
                             self.youtube_art = None;
+                            self.youtube_palette = None;
                             youtube_art_request = Some(url);
                         } else if status.current_cover_art_url.is_none() {
                             self.youtube_art_url = None;
                             self.youtube_art = None;
+                            self.youtube_palette = None;
                         }
                         self.youtube_status = Some(status);
                     }
@@ -1908,6 +1922,7 @@ impl Render for Home {
                     }
                     youtube::Update::Artwork(url, image) => {
                         if self.youtube_art_url.as_deref() == Some(url.as_str()) {
+                            self.youtube_palette = image.as_deref().map(media::album_palette);
                             self.youtube_art = image;
                         }
                     }
@@ -1930,6 +1945,7 @@ impl Render for Home {
                             self.spotify_lyrics = None;
                             self.spotify_art_url = None;
                             self.spotify_art = None;
+                            self.spotify_palette = None;
                         }
                         if !status.is_authenticated {
                             self.spotify_playlists = None;
@@ -1943,6 +1959,7 @@ impl Render for Home {
                         {
                             self.spotify_art_url = Some(url.clone());
                             self.spotify_art = None;
+                            self.spotify_palette = None;
                             if let Some(job) = &self.spotify_job {
                                 if let Err(error) =
                                     job.send(spotify::Command::Artwork(url.clone(), 512))
@@ -1993,6 +2010,7 @@ impl Render for Home {
                     spotify::Update::Lyrics(Err(error)) => self.spotify_message = error,
                     spotify::Update::Artwork(url, image) => {
                         if self.spotify_art_url.as_deref() == Some(url.as_str()) {
+                            self.spotify_palette = image.as_deref().map(media::album_palette);
                             self.spotify_art = image.clone();
                         }
                         if let Some(image) = image {
@@ -5922,12 +5940,18 @@ impl Render for Home {
                 | Page::CustomView(_)
                 | Page::Plugin(_)
         );
+        let scene_palette = match self.page {
+            Page::Spotify => self.spotify_palette.as_deref(),
+            Page::YouTube => self.youtube_palette.as_deref(),
+            _ => None,
+        };
         let page_background = if self.page == Page::Home {
             rgb(background).into()
         } else if scene_page {
             scene_backdrop(
                 &self.preferences.scene_background,
                 Local::now().timestamp_millis() as f32 / 7_000.0,
+                scene_palette,
             )
         } else {
             rgb(0x101116).into()
@@ -6481,6 +6505,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_visible: false,
                         youtube_art_url: None,
                         youtube_art: None,
+                        youtube_palette: None,
                         spotify_job: None,
                         spotify_status: None,
                         spotify_client_config: None,
@@ -6492,6 +6517,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_lyrics: None,
                         spotify_art_url: None,
                         spotify_art: None,
+                        spotify_palette: None,
                         spotify_message: String::new(),
                         spotify_config_busy: false,
                         spotify_signing_in: false,
@@ -6759,6 +6785,7 @@ mod tests {
             youtube_visible: false,
             youtube_art_url: None,
             youtube_art: None,
+            youtube_palette: None,
             spotify_job: None,
             spotify_status: None,
             spotify_client_config: None,
@@ -6770,6 +6797,7 @@ mod tests {
             spotify_lyrics: None,
             spotify_art_url: None,
             spotify_art: None,
+            spotify_palette: None,
             spotify_message: String::new(),
             spotify_config_busy: false,
             spotify_signing_in: false,

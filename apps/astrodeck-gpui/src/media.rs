@@ -141,6 +141,110 @@ pub(crate) fn decode_image(
     ])))
 }
 
+/// Extract the same cover-driven colors used by the Tauri shader backgrounds.
+/// GPUI stores rendered artwork in BGRA order, so swap red/blue while sampling.
+pub(crate) fn album_palette(image: &gpui::RenderImage) -> Vec<u32> {
+    use std::collections::BTreeMap;
+
+    let Some(bytes) = image.as_bytes(0) else {
+        return Vec::new();
+    };
+    let mut buckets = BTreeMap::<u16, (u32, u8)>::new();
+    for pixel in bytes.as_chunks::<4>().0 {
+        let [b, g, r, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        if a < 128 {
+            continue;
+        }
+        let luminance = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+        if !(16.0..=252.0).contains(&luminance) {
+            continue;
+        }
+        let chroma = r.max(g).max(b) - r.min(g).min(b);
+        let key = (u16::from(r >> 4) << 8) | (u16::from(g >> 4) << 4) | u16::from(b >> 4);
+        let entry = buckets.entry(key).or_default();
+        entry.0 += 1;
+        entry.1 = entry.1.max(chroma);
+    }
+    if buckets.is_empty() {
+        return Vec::new();
+    }
+
+    let mut by_count: Vec<_> = buckets
+        .iter()
+        .map(|(&key, &(count, _))| (key, count))
+        .collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut by_vivid: Vec<_> = buckets
+        .iter()
+        .map(|(&key, &(count, chroma))| {
+            let vividness = (f32::from(chroma) / 255.0).powf(1.45) * (count as f32).sqrt();
+            (key, vividness)
+        })
+        .collect();
+    by_vivid.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut keys = vec![by_count[0].0];
+    while keys.len() < 6 {
+        let next = by_vivid
+            .iter()
+            .filter(|(key, _)| !keys.contains(key))
+            .map(|(key, _)| {
+                let (_, chroma) = buckets[key];
+                let hue = palette_hue(palette_rgb(*key));
+                let minimum_hue_delta = keys
+                    .iter()
+                    .map(|picked| palette_hue(palette_rgb(*picked)))
+                    .map(|picked| {
+                        let delta = (hue - picked).abs() % 360.0;
+                        delta.min(360.0 - delta)
+                    })
+                    .fold(360.0_f32, f32::min);
+                let score = f32::from(chroma) / 255.0 * 1.15 + minimum_hue_delta / 180.0 * 1.55;
+                (*key, score)
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
+        let Some((key, _)) = next else {
+            break;
+        };
+        keys.push(key);
+    }
+
+    keys.into_iter()
+        .take(5)
+        .map(|key| {
+            let (r, g, b) = palette_rgb(key);
+            let darken = |channel: u8| (f32::from(channel) * 0.82).round() as u32;
+            (darken(r) << 16) | (darken(g) << 8) | darken(b)
+        })
+        .collect()
+}
+
+fn palette_rgb(key: u16) -> (u8, u8, u8) {
+    (
+        (((key >> 8) & 0xf) * 17) as u8,
+        (((key >> 4) & 0xf) * 17) as u8,
+        ((key & 0xf) * 17) as u8,
+    )
+}
+
+fn palette_hue((r, g, b): (u8, u8, u8)) -> f32 {
+    let r = f32::from(r) / 255.0;
+    let g = f32::from(g) / 255.0;
+    let b = f32::from(b) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / delta).rem_euclid(6.0) * 60.0
+    } else if max == g {
+        ((b - r) / delta + 2.0) * 60.0
+    } else {
+        ((r - g) / delta + 4.0) * 60.0
+    }
+}
+
 #[cfg(windows)]
 fn read_artwork(
     props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
