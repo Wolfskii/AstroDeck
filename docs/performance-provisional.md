@@ -1,16 +1,16 @@
 # Provisional GPUI resource sample
 
 This is an exploratory Windows release-build sample, captured 2026-11-28 after
-the native Cosmos/Aurora starfield was added. Each app
+seek and volume sliders were added to the GPUI media pages. Each app
 was launched separately, warmed up for 10 seconds, then sampled once per second
 for 30 seconds. CPU and RAM include the launched process and descendants. GPU
 comes from Windows GPU engine counters.
 
 | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tauri | 0.0% | 0.0% | unavailable | unavailable | 53.3 MiB | 53.5 MiB |
-| GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 104.7 MiB | 104.7 MiB |
-| GPUI minus Tauri | 0.0 pp | 0.0 pp | unavailable | unavailable | +51.4 MiB | +51.2 MiB |
+| Tauri | 0.0% | 0.0% | unavailable | unavailable | 53.0 MiB | 53.0 MiB |
+| GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 105.6 MiB | 105.6 MiB |
+| GPUI minus Tauri | 0.0 pp | 0.0 pp | unavailable | unavailable | +52.6 MiB | +52.6 MiB |
 
 These values describe default startup on this machine. The sample did not force
 a matching page or visibility state, and Tauri's GPU counter was unavailable.
