@@ -28,7 +28,8 @@ The full YouTube player layout is not yet available in GPUI. The experimental Sp
 account, browse and pin playlists, create playlists, add the current track to a
 playlist, and offer basic playback,
 seek and volume sliders, shuffle, like, and lyrics controls. It can show Spotify's queue
-and edit AstroDeck's local queue.
+and edit AstroDeck's local queue. Playlist browsing uses cover-art cards with pinning and
+background image loading that does not block playback commands.
 The full player layout is not yet ported. Spotify Settings can choose official or
 custom client authentication and save a developer Client ID. Sign-in and playback
 have not yet been verified in a live account.

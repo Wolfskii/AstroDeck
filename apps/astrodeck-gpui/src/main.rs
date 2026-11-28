@@ -123,6 +123,9 @@ struct Home {
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_client_config: Option<astrodeck_spotify::spotify::SpotifyClientConfigResponse>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
+    spotify_artwork_loader: Option<spotify::ArtworkLoader>,
+    spotify_playlist_art: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
+    spotify_playlist_art_requested: std::collections::HashSet<String>,
     spotify_queue: Option<astrodeck_spotify::spotify::SpotifyQueueView>,
     spotify_lyrics: Option<astrodeck_spotify::spotify::SpotifyTrackLyrics>,
     spotify_art_url: Option<String>,
@@ -892,6 +895,9 @@ impl Home {
         cx.notify();
     }
     fn ensure_spotify(&mut self) {
+        if self.spotify_artwork_loader.is_none() {
+            self.spotify_artwork_loader = Some(spotify::ArtworkLoader::start());
+        }
         if self.spotify_job.is_none() {
             let preferences = settings::path();
             if let Some(base) = preferences.as_ref().and_then(|path| path.parent()) {
@@ -1937,7 +1943,8 @@ impl Render for Home {
                             self.spotify_art_url = Some(url.clone());
                             self.spotify_art = None;
                             if let Some(job) = &self.spotify_job {
-                                if let Err(error) = job.send(spotify::Command::Artwork(url.clone()))
+                                if let Err(error) =
+                                    job.send(spotify::Command::Artwork(url.clone(), 512))
                                 {
                                     self.spotify_message = error;
                                 }
@@ -1949,6 +1956,21 @@ impl Render for Home {
                     }
                     spotify::Update::Status(Err(error)) => self.spotify_message = error,
                     spotify::Update::Playlists(Ok(playlists)) => {
+                        if let Some(loader) = &self.spotify_artwork_loader {
+                            for url in playlists
+                                .items
+                                .iter()
+                                .filter_map(|playlist| playlist.image_url.as_ref())
+                                .filter(|url| {
+                                    self.spotify_playlist_art_requested.insert((*url).clone())
+                                })
+                            {
+                                if let Err(error) = loader.request(url.clone(), 192) {
+                                    self.spotify_message = error;
+                                    break;
+                                }
+                            }
+                        }
                         self.spotify_playlists = Some(playlists);
                         self.spotify_message.clear();
                         if self.spotify_playlist_creating {
@@ -1970,7 +1992,10 @@ impl Render for Home {
                     spotify::Update::Lyrics(Err(error)) => self.spotify_message = error,
                     spotify::Update::Artwork(url, image) => {
                         if self.spotify_art_url.as_deref() == Some(url.as_str()) {
-                            self.spotify_art = image;
+                            self.spotify_art = image.clone();
+                        }
+                        if let Some(image) = image {
+                            self.spotify_playlist_art.insert(url, image);
                         }
                     }
                     spotify::Update::Action(Ok(())) => {
@@ -1997,6 +2022,13 @@ impl Render for Home {
                         }
                         self.spotify_client_config = Some(config);
                     }
+                }
+            }
+        }
+        if let Some(loader) = &self.spotify_artwork_loader {
+            while let Ok((url, image)) = loader.updates.try_recv() {
+                if let Some(image) = image {
+                    self.spotify_playlist_art.insert(url, image);
                 }
             }
         }
@@ -4153,48 +4185,81 @@ impl Render for Home {
                         ),
                 );
             }
-            for (index, playlist) in playlists.items.iter().enumerate() {
-                let id = playlist.uri.clone();
-                let playlist_id = playlist.id.clone();
-                let add_playlist_id = playlist.id.clone();
-                let pinned = self
-                    .preferences
-                    .pinned_playlists
-                    .iter()
-                    .any(|item| item == &playlist.id);
-                spotify_view = spotify_view.child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .items_center()
+            let cards = div().flex().flex_wrap().gap(px(16.)).children(
+                playlists.items.iter().enumerate().map(|(index, playlist)| {
+                    let id = playlist.uri.clone();
+                    let playlist_id = playlist.id.clone();
+                    let add_playlist_id = playlist.id.clone();
+                    let image_url = playlist.image_url.clone();
+                    let pinned = self
+                        .preferences
+                        .pinned_playlists
+                        .iter()
+                        .any(|item| item == &playlist.id);
+                    let art = image_url
+                        .as_ref()
+                        .and_then(|url| self.spotify_playlist_art.get(url))
+                        .cloned();
+                    let has_art = art.is_some();
+                    let mut card = div()
+                        .id(gpui::SharedString::from(format!(
+                            "spotify-playlist-{index}"
+                        )))
+                        .w(px(196.))
+                        .flex_none()
+                        .cursor_pointer()
+                        .p(px(12.))
+                        .rounded(px(12.))
+                        .bg(rgb(0x202126))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_spotify(spotify::Command::PlayPlaylist(id.clone()), cx)
+                        }))
                         .child(
                             div()
-                                .id(gpui::SharedString::from(format!(
-                                    "spotify-playlist-{index}"
-                                )))
-                                .flex_1()
-                                .cursor_pointer()
-                                .p(px(10.))
+                                .size(px(172.))
                                 .rounded(px(8.))
-                                .bg(rgb(0x29292d))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.send_spotify(
-                                        spotify::Command::PlayPlaylist(id.clone()),
-                                        cx,
+                                .bg(rgb(0x303a4a))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when_some(art, |frame, art| {
+                                    frame.child(
+                                        gpui::img(art)
+                                            .size(px(172.))
+                                            .rounded(px(8.))
+                                            .object_fit(gpui::ObjectFit::Cover),
                                     )
-                                }))
+                                })
+                                .when(!has_art, |frame| {
+                                    frame.child(div().text_size(px(44.)).child("♪"))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .mt(px(10.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(15.))
+                                .child(playlist.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .mt(px(3.))
+                                .text_size(px(12.))
+                                .text_color(rgb(0xa9adb7))
                                 .child(format!(
-                                    "{}  ·  {} tracks",
-                                    playlist.name, playlist.track_count
+                                    "{} · {} tracks",
+                                    playlist.owner_name.as_deref().unwrap_or("Spotify"),
+                                    playlist.track_count
                                 )),
                         )
                         .child(
                             div()
                                 .id(gpui::SharedString::from(format!("spotify-pin-{index}")))
+                                .mt(px(6.))
                                 .cursor_pointer()
-                                .p(px(8.))
-                                .rounded(px(8.))
-                                .bg(rgb(0x303a4a))
+                                .text_color(rgb(if pinned { 0xf3d37a } else { 0xc5c8ce }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.save_setting(
                                         settings::Change::PinPlaylist {
@@ -4202,38 +4267,44 @@ impl Render for Home {
                                             pinned: !pinned,
                                         },
                                         cx,
-                                    )
+                                    );
+                                    cx.stop_propagation();
                                 }))
-                                .child(if pinned { "★" } else { "☆" }),
-                        )
-                        .when(
-                            self.spotify_status
-                                .as_ref()
-                                .is_some_and(|status| status.current_item_id.is_some()),
-                            |row| {
-                                row.child(
-                                    div()
-                                        .id(gpui::SharedString::from(format!(
-                                            "spotify-add-current-{index}"
-                                        )))
-                                        .cursor_pointer()
-                                        .p(px(8.))
-                                        .rounded(px(8.))
-                                        .bg(rgb(0x303a4a))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send_spotify(
-                                                spotify::Command::AddCurrentToPlaylist(
-                                                    add_playlist_id.clone(),
-                                                ),
-                                                cx,
-                                            )
-                                        }))
-                                        .child("Add current"),
-                                )
-                            },
-                        ),
-                );
-            }
+                                .child(if pinned {
+                                    "★ Pinned"
+                                } else {
+                                    "☆ Pin playlist"
+                                }),
+                        );
+                    if self
+                        .spotify_status
+                        .as_ref()
+                        .is_some_and(|status| status.current_item_id.is_some())
+                    {
+                        card = card.child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "spotify-add-current-{index}"
+                                )))
+                                .mt(px(4.))
+                                .cursor_pointer()
+                                .text_color(rgb(0x72d99a))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_spotify(
+                                        spotify::Command::AddCurrentToPlaylist(
+                                            add_playlist_id.clone(),
+                                        ),
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }))
+                                .child("Add current track"),
+                        );
+                    }
+                    card
+                }),
+            );
+            spotify_view = spotify_view.child(cards);
             let mut pages = div().flex().gap(px(12.)).items_center();
             if playlists.offset > 0 {
                 let previous = playlists.offset.saturating_sub(50);
@@ -6330,6 +6401,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_status: None,
                         spotify_client_config: None,
                         spotify_playlists: None,
+                        spotify_artwork_loader: None,
+                        spotify_playlist_art: std::collections::HashMap::new(),
+                        spotify_playlist_art_requested: std::collections::HashSet::new(),
                         spotify_queue: None,
                         spotify_lyrics: None,
                         spotify_art_url: None,
@@ -6605,6 +6679,9 @@ mod tests {
             spotify_status: None,
             spotify_client_config: None,
             spotify_playlists: None,
+            spotify_artwork_loader: None,
+            spotify_playlist_art: std::collections::HashMap::new(),
+            spotify_playlist_art_requested: std::collections::HashSet::new(),
             spotify_queue: None,
             spotify_lyrics: None,
             spotify_art_url: None,

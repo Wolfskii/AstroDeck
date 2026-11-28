@@ -26,7 +26,7 @@ pub enum Command {
     Shuffle,
     Like,
     Lyrics,
-    Artwork(String),
+    Artwork(String, u32),
     CreatePlaylist(String),
     AddCurrentToPlaylist(String),
     StopLocal,
@@ -49,6 +49,57 @@ pub enum Update {
 pub struct SpotifyJob {
     commands: mpsc::Sender<Command>,
     pub updates: mpsc::Receiver<Update>,
+}
+
+pub struct ArtworkLoader {
+    requests: mpsc::Sender<(String, u32)>,
+    pub updates: mpsc::Receiver<(String, Option<Arc<gpui::RenderImage>>)>,
+}
+
+impl ArtworkLoader {
+    pub fn start() -> Self {
+        let (requests, request_rx) = mpsc::channel::<(String, u32)>();
+        let (update_tx, updates) = mpsc::channel();
+        let request_rx = Arc::new(std::sync::Mutex::new(request_rx));
+        for index in 0..4 {
+            let request_rx = request_rx.clone();
+            let update_tx = update_tx.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("spotify-art-{index}"))
+                .spawn(move || loop {
+                    let request = request_rx
+                        .lock()
+                        .ok()
+                        .and_then(|receiver| receiver.recv().ok());
+                    let Some((url, max_size)) = request else {
+                        break;
+                    };
+                    let image = fetch_artwork(&url, max_size);
+                    if update_tx.send((url, image)).is_err() {
+                        break;
+                    }
+                });
+        }
+        Self { requests, updates }
+    }
+
+    pub fn request(&self, url: String, max_size: u32) -> Result<(), String> {
+        self.requests
+            .send((url, max_size))
+            .map_err(|_| "Spotify artwork workers are unavailable".into())
+    }
+}
+
+fn fetch_artwork(url: &str, max_size: u32) -> Option<Arc<gpui::RenderImage>> {
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .ok()
+        .and_then(|client| client.get(url).send().ok())
+        .filter(|response| response.status().is_success())
+        .and_then(|response| response.bytes().ok())
+        .filter(|bytes| bytes.len() <= 4_000_000)
+        .and_then(|bytes| crate::media::decode_image(&bytes, Some(max_size)))
 }
 
 impl SpotifyJob {
@@ -152,7 +203,7 @@ pub fn start(
                         });
                         let _ = tx.send(Update::Lyrics(result));
                     }
-                    Command::Artwork(url) => {
+                    Command::Artwork(url, max_size) => {
                         let image = reqwest::blocking::Client::builder()
                             .timeout(std::time::Duration::from_secs(8))
                             .build()
@@ -161,7 +212,7 @@ pub fn start(
                             .filter(|response| response.status().is_success())
                             .and_then(|response| response.bytes().ok())
                             .filter(|bytes| bytes.len() <= 4_000_000)
-                            .and_then(|bytes| crate::media::decode_image(&bytes, Some(512)));
+                            .and_then(|bytes| crate::media::decode_image(&bytes, Some(max_size)));
                         let _ = tx.send(Update::Artwork(url, image));
                     }
                     Command::CreatePlaylist(name) => {
@@ -280,7 +331,7 @@ pub fn start(
                             | Command::QueueRemove(_, _, _)
                             | Command::QueueMove(_, _, _, _)
                             | Command::Lyrics
-                            | Command::Artwork(_)
+                            | Command::Artwork(_, _)
                             | Command::CreatePlaylist(_)
                             | Command::AddCurrentToPlaylist(_)
                             | Command::SaveClientId(_)
