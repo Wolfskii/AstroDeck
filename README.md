@@ -79,6 +79,10 @@ Or using Taskfile (after copying `.env.example` to `.env`):
 task install && task dev
 ```
 
+The GPUI migration is currently a separate build while feature parity is in
+progress. Start it with `npm run gpui:start` or build it with
+`npm run gpui:build`.
+
 ## Releases (GitHub Actions)
 
 Pushes and merges to **`develop`** and **`production`** trigger the [Release workflow](.github/workflows/release.yml).

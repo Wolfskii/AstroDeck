@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "gpui:start": "cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml",
+    "gpui:build": "cargo build --release --manifest-path apps/astrodeck-gpui/Cargo.toml",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",

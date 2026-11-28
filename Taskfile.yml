@@ -19,6 +19,16 @@ tasks:
       - npm run build
       - npx tauri build
 
+  gpui:dev:
+    desc: Run the GPUI migration build
+    cmds:
+      - cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+  gpui:build:
+    desc: Build the GPUI migration app for production
+    cmds:
+      - cargo build --release --manifest-path apps/astrodeck-gpui/Cargo.toml
+
   test:
     desc: Run all tests
     cmds:
