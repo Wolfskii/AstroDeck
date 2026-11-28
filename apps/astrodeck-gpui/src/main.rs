@@ -150,6 +150,8 @@ struct Home {
     audio_capture_active: bool,
     custom_view_name_input: Option<gpui::Entity<text_input::TextInput>>,
     custom_view_url_input: Option<gpui::Entity<text_input::TextInput>>,
+    custom_view_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    editing_custom_view: Option<String>,
     #[cfg(windows)]
     webview: Option<wry::WebView>,
     webview_url: Option<String>,
@@ -701,6 +703,11 @@ impl Home {
             .as_ref()
             .map(|input| input.read(cx).text())
             .unwrap_or_default();
+        let color = self
+            .custom_view_color_input
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_else(|| "#38bdf8".into());
         if name.is_empty() || name.chars().count() > 40 {
             self.settings_status = "Custom app names must be 1 to 40 characters.".into();
             cx.notify();
@@ -712,20 +719,52 @@ impl Home {
             return;
         }
         let mut views = self.preferences.custom_views.clone();
-        views.push(astrodeck_core::preferences::CustomViewPref {
-            id: format!("view-{}", chrono::Utc::now().timestamp_millis()),
-            name,
-            url,
-            icon: "globe".into(),
-            color: "#38bdf8".into(),
-        });
+        if let Some(editing_id) = self.editing_custom_view.as_deref() {
+            if let Some(view) = views.iter_mut().find(|view| view.id == editing_id) {
+                view.name = name;
+                view.url = url;
+                view.color = color;
+            } else {
+                self.settings_status = "That custom app no longer exists.".into();
+                cx.notify();
+                return;
+            }
+        } else {
+            views.push(astrodeck_core::preferences::CustomViewPref {
+                id: format!("view-{}", chrono::Utc::now().timestamp_millis()),
+                name,
+                url,
+                icon: "globe".into(),
+                color,
+            });
+        }
         self.save_setting(settings::Change::CustomViews(views), cx);
+    }
+
+    fn edit_custom_view(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(view) = self.preferences.custom_views.get(index) else {
+            return;
+        };
+        self.editing_custom_view = Some(view.id.clone());
+        if let Some(input) = &self.custom_view_name_input {
+            input.update(cx, |input, cx| input.set_text(&view.name, cx));
+        }
+        if let Some(input) = &self.custom_view_url_input {
+            input.update(cx, |input, cx| input.set_text(&view.url, cx));
+        }
+        if let Some(input) = &self.custom_view_color_input {
+            input.update(cx, |input, cx| input.set_text(&view.color, cx));
+        }
+        cx.notify();
     }
 
     fn remove_custom_view(&mut self, index: usize, cx: &mut Context<Self>) {
         let mut views = self.preferences.custom_views.clone();
         if index < views.len() {
-            views.remove(index);
+            let removed = views.remove(index);
+            if self.editing_custom_view.as_deref() == Some(removed.id.as_str()) {
+                self.editing_custom_view = None;
+            }
             self.save_setting(settings::Change::CustomViews(views), cx);
         }
     }
@@ -4239,25 +4278,36 @@ impl Render for Home {
             .child(div().text_color(rgb(0xbec2ca)).child(
                 "Add a website as an AstroDeck app. Only http and https addresses are allowed.",
             ));
-        if let (Some(name), Some(url)) = (&self.custom_view_name_input, &self.custom_view_url_input)
-        {
-            settings_view = settings_view.child(name.clone()).child(url.clone()).child(
-                div()
-                    .id("add-custom-view")
-                    .w(px(160.))
-                    .px(px(14.))
-                    .py(px(9.))
-                    .rounded(px(8.))
-                    .bg(rgb(0x303a4a))
-                    .when(ready, |button| {
-                        button
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add_custom_view(cx);
-                            }))
-                    })
-                    .child("Add website"),
-            );
+        if let (Some(name), Some(url), Some(color)) = (
+            &self.custom_view_name_input,
+            &self.custom_view_url_input,
+            &self.custom_view_color_input,
+        ) {
+            settings_view = settings_view
+                .child(name.clone())
+                .child(url.clone())
+                .child(color.clone())
+                .child(
+                    div()
+                        .id("add-custom-view")
+                        .w(px(160.))
+                        .px(px(14.))
+                        .py(px(9.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .when(ready, |button| {
+                            button
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.add_custom_view(cx);
+                                }))
+                        })
+                        .child(if self.editing_custom_view.is_some() {
+                            "Save website"
+                        } else {
+                            "Add website"
+                        }),
+                );
         }
         for (index, view) in self.preferences.custom_views.iter().enumerate() {
             let enabled = !self.preferences.disabled_apps.contains(&view.id);
@@ -4280,6 +4330,21 @@ impl Render for Home {
                             this.show_custom_view(index, cx);
                         }))
                         .child("Open"),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "edit-custom-view-{index}"
+                        )))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.edit_custom_view(index, cx);
+                        }))
+                        .child("Edit"),
                 )
                 .child(
                     div()
@@ -4983,6 +5048,7 @@ impl Render for Home {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.show_custom_view(index, cx)
                                     }))
+                                    .text_color(rgb(parse_color(&view.color, 0x38bdf8)))
                                     .child(view.name.clone())
                             }),
                     )
@@ -5114,6 +5180,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("Website app name", cx));
                     let custom_view_url_input =
                         cx.new(|cx| text_input::TextInput::new("https://example.com", cx));
+                    let custom_view_color_input =
+                        cx.new(|cx| text_input::TextInput::with_text("#38bdf8", "#38bdf8", cx));
                     let location_value = preferences.clock_location.clone();
                     let location_input = cx.new(|cx| {
                         text_input::TextInput::with_text("City or region", &location_value, cx)
@@ -5235,6 +5303,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         audio_capture_active: false,
                         custom_view_name_input: Some(custom_view_name_input),
                         custom_view_url_input: Some(custom_view_url_input),
+                        custom_view_color_input: Some(custom_view_color_input),
+                        editing_custom_view: None,
                         #[cfg(windows)]
                         webview: None,
                         webview_url: None,
@@ -5487,6 +5557,8 @@ mod tests {
             audio_capture_active: false,
             custom_view_name_input: None,
             custom_view_url_input: None,
+            custom_view_color_input: None,
+            editing_custom_view: None,
             #[cfg(windows)]
             webview: None,
             webview_url: None,
