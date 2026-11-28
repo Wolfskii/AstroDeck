@@ -5,8 +5,8 @@ currently shows a clock, a basic weather forecast, system media controls on
 Windows, a VS Code / Cursor shortcut page, and a system statistics view. Its
 partial Settings page changes tray startup, Windows sign-in startup,
 fullscreen and taskbar options, temperature units, clock color presets and
-custom hex colors, and
-visibility of the available apps. F11 toggles fullscreen and Escape exits it.
+custom hex colors, settings themes, and visibility of the available apps. F11
+toggles fullscreen and Escape exits it.
 It supports clock digit outlines, custom clock colors and backgrounds, and a
 custom Home weather-card color. The outline color and width are adjustable in
 Settings. On Windows
