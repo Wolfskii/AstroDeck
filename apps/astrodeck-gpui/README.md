@@ -2,7 +2,7 @@
 
 This is the in-progress native GPUI port of AstroDeck. It currently shows a
 clock, a basic weather forecast, system media controls on
-Windows and Linux, a VS Code / Cursor shortcut page, and a system statistics view. Its
+Windows, macOS, and Linux, a VS Code / Cursor shortcut page, and a system statistics view. Its
 partial Settings page changes tray startup, Windows sign-in startup,
 fullscreen and taskbar options, temperature units, clock color presets and
 custom hex colors, settings themes, and visibility of the available apps. F11
@@ -22,7 +22,9 @@ system media, VS Code, and external grid scenes are supported. System media curr
 supports title, artist, artwork, previous/play/next, seek and volume sliders, and
 timed seek controls on Windows. Linux uses MPRIS for metadata, artwork, transport,
 seeking and per-player volume where the player exposes it. macOS system media
-support is still missing.
+uses the same MediaRemote transport and output-volume integration as Tauri; that
+platform does not support seek commands. MediaRemote access may be unavailable on
+macOS 15.4 and later because Apple enforces an entitlement on the private framework.
 YouTube Music can search, save songs to the existing guest library, play songs
 with cover art, basic transport, seek and volume sliders, shuffle, like controls, and create,
 rename, and delete guest playlists.

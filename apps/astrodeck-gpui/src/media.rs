@@ -532,11 +532,127 @@ fn control(command: Command) -> Result<(), String> {
     result
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+thread_local! {
+    static MAC_NOW_PLAYING: std::cell::RefCell<Option<media_remote::prelude::NowPlaying>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "macos")]
+fn mac_output_volume() -> Result<u8, String> {
+    let output = std::process::Command::new("osascript")
+        .args(["-e", "output volume of (get volume settings)"])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err("Failed to read macOS output volume".into());
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u8>()
+        .map_err(|_| "Failed to parse macOS output volume".into())
+}
+
+#[cfg(target_os = "macos")]
+fn set_mac_output_volume(percent: u8) -> Result<(), String> {
+    let status = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(format!("set volume output volume {}", percent.min(100)))
+        .status()
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("osascript exited with status {status}"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mac_artwork(cover: &image::DynamicImage) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let resized = if cover.width() > 512 || cover.height() > 512 {
+        cover.thumbnail(512, 512)
+    } else {
+        cover.clone()
+    };
+    let mut pixels = resized.into_rgba8();
+    for pixel in pixels.as_mut().as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
+        image::Frame::new(pixels),
+    ])))
+}
+
+#[cfg(target_os = "macos")]
+fn read() -> Result<Option<Snapshot>, String> {
+    use media_remote::prelude::Subscription;
+    MAC_NOW_PLAYING.with(|slot| {
+        if slot.borrow().is_none() {
+            *slot.borrow_mut() = Some(media_remote::prelude::NowPlaying::new());
+        }
+        let slot = slot.borrow();
+        let now_playing = slot.as_ref().expect("initialized above");
+        let info = now_playing.get_info();
+        let Some(info) = info.as_ref() else {
+            return Ok(None);
+        };
+        let source = info
+            .bundle_id
+            .clone()
+            .or_else(|| info.bundle_name.clone())
+            .unwrap_or_default();
+        if ignored_source(&source) {
+            return Ok(None);
+        }
+        let playing = info.is_playing.unwrap_or(false);
+        let title = info.title.clone().unwrap_or_default();
+        if title.is_empty() && !playing {
+            return Ok(None);
+        }
+        Ok(Some(Snapshot {
+            title,
+            artist: info.artist.clone().unwrap_or_default(),
+            playing,
+            progress_ms: info
+                .elapsed_time
+                .map(|seconds| (seconds.max(0.0) * 1000.0).round() as i64),
+            duration_ms: info
+                .duration
+                .map(|seconds| (seconds.max(0.0) * 1000.0).round() as i64)
+                .filter(|duration| *duration > 0),
+            volume: mac_output_volume().ok(),
+            artwork: info.album_cover.as_ref().and_then(mac_artwork),
+        }))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn control(command: Command) -> Result<(), String> {
+    use media_remote::prelude::NowPlaying;
+    match command {
+        Command::Volume(volume) => set_mac_output_volume(volume),
+        Command::Seek(_) => Err("Seek is not available for this macOS media session".into()),
+        Command::Toggle | Command::Previous | Command::Next => {
+            let now_playing = NowPlaying::new();
+            let accepted = match command {
+                Command::Toggle => now_playing.toggle(),
+                Command::Previous => now_playing.previous(),
+                Command::Next => now_playing.next(),
+                Command::Seek(_) | Command::Volume(_) => unreachable!(),
+            };
+            if accepted {
+                Ok(())
+            } else {
+                Err("Failed to send macOS media command".into())
+            }
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn read() -> Result<Option<Snapshot>, String> {
     Err("System media is not available on this platform yet".into())
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn control(_: Command) -> Result<(), String> {
     Err("System media is not available on this platform yet".into())
 }
