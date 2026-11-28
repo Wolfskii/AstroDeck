@@ -66,17 +66,25 @@ impl ArtworkLoader {
             let update_tx = update_tx.clone();
             let _ = std::thread::Builder::new()
                 .name(format!("spotify-art-{index}"))
-                .spawn(move || loop {
-                    let request = request_rx
-                        .lock()
-                        .ok()
-                        .and_then(|receiver| receiver.recv().ok());
-                    let Some((url, max_size)) = request else {
-                        break;
+                .spawn(move || {
+                    let Ok(client) = reqwest::blocking::Client::builder()
+                        .timeout(std::time::Duration::from_secs(8))
+                        .build()
+                    else {
+                        return;
                     };
-                    let image = fetch_artwork(&url, max_size);
-                    if update_tx.send((url, image)).is_err() {
-                        break;
+                    loop {
+                        let request = request_rx
+                            .lock()
+                            .ok()
+                            .and_then(|receiver| receiver.recv().ok());
+                        let Some((url, max_size)) = request else {
+                            break;
+                        };
+                        let image = fetch_artwork(&client, &url, max_size);
+                        if update_tx.send((url, image)).is_err() {
+                            break;
+                        }
                     }
                 });
         }
@@ -90,12 +98,15 @@ impl ArtworkLoader {
     }
 }
 
-fn fetch_artwork(url: &str, max_size: u32) -> Option<Arc<gpui::RenderImage>> {
-    reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
+fn fetch_artwork(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    max_size: u32,
+) -> Option<Arc<gpui::RenderImage>> {
+    client
+        .get(url)
+        .send()
         .ok()
-        .and_then(|client| client.get(url).send().ok())
         .filter(|response| response.status().is_success())
         .and_then(|response| response.bytes().ok())
         .filter(|bytes| bytes.len() <= 4_000_000)
