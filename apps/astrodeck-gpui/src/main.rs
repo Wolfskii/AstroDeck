@@ -625,6 +625,10 @@ fn format_home_date(date: chrono::NaiveDate) -> String {
     )
 }
 
+fn format_home_time(time: chrono::NaiveTime) -> String {
+    time.format("%-H:%M").to_string()
+}
+
 fn editor_plugin() -> &'static astrodeck_core::PluginConfig {
     static PLUGIN: std::sync::OnceLock<astrodeck_core::PluginConfig> = std::sync::OnceLock::new();
     PLUGIN.get_or_init(|| {
@@ -2670,7 +2674,7 @@ impl Render for Home {
             audio_bands,
             parse_color(&self.preferences.clock_digit_color, 0xf3d37a),
         );
-        let time_label = now.format("%H:%M").to_string();
+        let time_label = format_home_time(now.time());
         let mut clock_digits = div().relative().top(px(-clock_size * 0.13));
         if self.preferences.clock_digit_border {
             let width = f32::from(self.preferences.clock_digit_border_width.clamp(1, 8));
@@ -7660,8 +7664,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_home_date, home_shader_palette, parse_color, scene_backdrop_image, AppPreferences,
-        Home, Page,
+        format_home_date, format_home_time, home_shader_palette, parse_color, scene_backdrop_image,
+        AppPreferences, Home, Page,
     };
 
     #[test]
@@ -7672,6 +7676,22 @@ mod tests {
         assert_eq!(format_home_date(date(3)), "Tuesday, 3rd of November");
         assert_eq!(format_home_date(date(11)), "Wednesday, 11th of November");
         assert_eq!(format_home_date(date(21)), "Saturday, 21st of November");
+    }
+
+    #[test]
+    fn home_clock_matches_unpadded_tauri_hour_format() {
+        assert_eq!(
+            format_home_time(chrono::NaiveTime::from_hms_opt(0, 6, 0).unwrap()),
+            "0:06"
+        );
+        assert_eq!(
+            format_home_time(chrono::NaiveTime::from_hms_opt(9, 41, 0).unwrap()),
+            "9:41"
+        );
+        assert_eq!(
+            format_home_time(chrono::NaiveTime::from_hms_opt(14, 2, 0).unwrap()),
+            "14:02"
+        );
     }
 
     #[test]
