@@ -39,8 +39,9 @@ Tauri app. The forecast view separates current conditions and each forecast day
 into cards. Scene backgrounds can be selected from Settings; GPUI animates native
 gradients for the supported presets and adds a lightweight native starfield to
 Cosmos and Aurora. It still does not reproduce Tauri's WebGL shader effects.
-Media settings include a control backdrop toggle, transparency slider, and black,
-navy, or plum overlay presets that tint the GPUI playback control surfaces.
+Media settings include a control backdrop toggle, transparency slider, black,
+navy, or plum overlay presets, and a custom `#RRGGBB` tint for GPUI playback
+control surfaces.
 Keep using the existing app for normal operation.
 
 The AI status page reads active Claude Code sessions and Claude/Copilot usage.
