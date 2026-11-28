@@ -30,12 +30,17 @@ custom client authentication and save a developer Client ID. Sign-in and playbac
 have not yet been verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
 search for a place and choose a result, or return to device location. The browser
-geolocation fallback and animated backgrounds are not yet ported. Its appearance
-is not yet a match for the Tauri app. The forecast view separates current
-conditions and each forecast day into cards. Scene backgrounds can be selected
-from Settings; GPUI renders still gradients for the supported presets. The
-animated shader backgrounds are not ported. Keep using the existing app for
-normal operation.
+geolocation fallback is not yet ported. Its appearance is not yet a match for the
+Tauri app. The forecast view separates current conditions and each forecast day
+into cards. Scene backgrounds can be selected from Settings; GPUI animates native
+gradients for the supported presets, but does not reproduce Tauri's WebGL shader
+effects. Keep using the existing app for normal operation.
+
+The AI status page reads active Claude Code sessions and Claude/Copilot usage.
+Copilot usage needs an optional GitHub token saved in Settings. The Performance
+page includes Cloudflare, Fast.com, and Bredbandskollen speed tests with live
+progress. An optional Windows loopback audio visualizer adds audio reactive bars
+to Home and captures audio only while Home is open.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
 not coordinate simultaneous preference, guest-library, or Spotify data writes.
@@ -61,8 +66,8 @@ sharing can be stopped from the GPUI page when Teams grants that permission. The
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
-repository root. Do not use it for performance comparisons until it implements
-equivalent functionality and visuals.
+repository root. It remains an experiment while embedded custom websites,
+updater screens, shader effects, and other interactions are missing.
 
 ## Windows resource comparison
 
@@ -79,7 +84,7 @@ process-tree sampler from an interactive Windows session:
 
 It reports average and peak CPU, GPU, and resident memory for each process tree,
 plus GPUI minus Tauri deltas. GPU values come from Windows GPU engine counters
-and show as unavailable when the driver does not expose them. Capture both apps
-with the same display, window size, page, data, and idle/playback state before
-using the numbers as a migration comparison. No comparable baseline is recorded
-yet because GPUI still lacks several Tauri screens and visuals.
+and show as unavailable when the driver does not expose them. A provisional
+default startup sample is recorded in `../../docs/performance-provisional.md`.
+Capture both apps with the same display, window size, page, data, and
+idle/playback state before treating numbers as an apples-to-apples comparison.
