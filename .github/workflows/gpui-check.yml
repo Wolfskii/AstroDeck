@@ -17,10 +17,16 @@ jobs:
         include:
           - platform: Windows
             os: windows-latest
+            gpui_format: wix
+            installer_extension: msi
           - platform: macOS
             os: macos-latest
+            gpui_format: dmg
+            installer_extension: dmg
           - platform: Linux
             os: ubuntu-24.04
+            gpui_format: deb
+            installer_extension: deb
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -64,6 +70,13 @@ jobs:
       - name: Build GPUI release binary
         run: cargo build --release --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
 
+      - name: Install GPUI packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Package GPUI installer
+        working-directory: apps/astrodeck-gpui
+        run: cargo packager --release --formats "${{ matrix.gpui_format }}"
+
       - name: Upload Windows preview binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
@@ -88,5 +101,13 @@ jobs:
         with:
           name: astrodeck-gpui-linux-preview
           path: apps/astrodeck-gpui/target/release/astrodeck-gpui
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload GPUI installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-${{ matrix.platform }}-installer
+          path: apps/astrodeck-gpui/target/release/*.${{ matrix.installer_extension }}
           if-no-files-found: error
           retention-days: 7

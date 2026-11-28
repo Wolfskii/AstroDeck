@@ -10,7 +10,9 @@ const platform = process.argv[2];
 const target = process.argv[3] || "";
 
 if (!platform) {
-  console.error("[ci-collect-artifacts] Usage: node ci-collect-artifacts.mjs <windows|linux|macos> [rust-target]");
+  console.error(
+    "[ci-collect-artifacts] Usage: node ci-collect-artifacts.mjs <windows|linux|macos> [rust-target]",
+  );
   process.exit(1);
 }
 
@@ -55,9 +57,17 @@ ensureDir(outputDir);
 
 const binaryName = platform === "windows" ? "astrodeck.exe" : "astrodeck";
 copyFile(path.join(targetRoot, binaryName), `portable-${binaryName}`);
-const gpuiBinaryName = platform === "windows" ? "astrodeck-gpui.exe" : "astrodeck-gpui";
-if (!copyFile(path.join(gpuiTargetRoot, gpuiBinaryName), `preview-${gpuiBinaryName}`)) {
-  console.error(`[ci-collect-artifacts] GPUI binary not found: ${path.join(gpuiTargetRoot, gpuiBinaryName)}`);
+const gpuiBinaryName =
+  platform === "windows" ? "astrodeck-gpui.exe" : "astrodeck-gpui";
+if (
+  !copyFile(
+    path.join(gpuiTargetRoot, gpuiBinaryName),
+    `preview-${gpuiBinaryName}`,
+  )
+) {
+  console.error(
+    `[ci-collect-artifacts] GPUI binary not found: ${path.join(gpuiTargetRoot, gpuiBinaryName)}`,
+  );
   process.exit(1);
 }
 const gpuiInstallerPattern = {
@@ -65,13 +75,20 @@ const gpuiInstallerPattern = {
   linux: /\.deb$/i,
   macos: /\.dmg$/i,
 }[platform];
-if (gpuiInstallerPattern && copyNewestMatching(gpuiTargetRoot, gpuiInstallerPattern, "installer") === 0) {
-  console.error(`[ci-collect-artifacts] GPUI installer not found in ${gpuiTargetRoot}`);
+if (
+  gpuiInstallerPattern &&
+  copyNewestMatching(gpuiTargetRoot, gpuiInstallerPattern, "installer") === 0
+) {
+  console.error(
+    `[ci-collect-artifacts] GPUI installer not found in ${gpuiTargetRoot}`,
+  );
   process.exit(1);
 }
 
 if (!existsSync(bundleDir)) {
-  console.error(`[ci-collect-artifacts] Bundle directory not found: ${bundleDir}`);
+  console.error(
+    `[ci-collect-artifacts] Bundle directory not found: ${bundleDir}`,
+  );
   process.exit(1);
 }
 
@@ -79,7 +96,11 @@ copyNewestMatching(path.join(bundleDir, "msi"), /\.msi$/i, "installer");
 copyNewestMatching(path.join(bundleDir, "nsis"), /\.exe$/i, "installer");
 copyNewestMatching(path.join(bundleDir, "deb"), /\.deb$/i, "installer");
 copyNewestMatching(path.join(bundleDir, "rpm"), /\.rpm$/i, "installer");
-copyNewestMatching(path.join(bundleDir, "appimage"), /\.AppImage$/i, "portable");
+copyNewestMatching(
+  path.join(bundleDir, "appimage"),
+  /\.AppImage$/i,
+  "portable",
+);
 copyNewestMatching(path.join(bundleDir, "dmg"), /\.dmg$/i, "installer");
 
 const macosBundleDir = path.join(bundleDir, "macos");
@@ -97,9 +118,12 @@ if (existsSync(macosBundleDir)) {
     const zipName = `portable-${name}.zip`;
     const zipPath = path.join(outputDir, zipName);
     if (process.platform === "darwin") {
-      execSync(`ditto -c -k --sequesterRsrc --keepParent "${fullPath}" "${zipPath}"`, {
-        stdio: "inherit",
-      });
+      execSync(
+        `ditto -c -k --sequesterRsrc --keepParent "${fullPath}" "${zipPath}"`,
+        {
+          stdio: "inherit",
+        },
+      );
     } else {
       cpSync(fullPath, path.join(outputDir, name), { recursive: true });
     }
@@ -113,4 +137,6 @@ if (copied.length === 0) {
   process.exit(1);
 }
 
-console.log(`[ci-collect-artifacts] Collected ${copied.length} file(s) for ${platform}`);
+console.log(
+  `[ci-collect-artifacts] Collected ${copied.length} file(s) for ${platform}`,
+);
