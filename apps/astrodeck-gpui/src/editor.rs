@@ -14,6 +14,8 @@ fn shortcut(action: &str) -> Option<Shortcut> {
         "vscode.git" => (0x47, true, true),
         "vscode.search" => (0x46, true, true),
         "vscode.extensions" => (0x58, true, true),
+        "teams.goCalendar" => (0x34, true, false),
+        "teams.goActivity" => (0x31, true, false),
         _ => return None,
     };
     Some(Shortcut { key, ctrl, shift })
@@ -24,6 +26,17 @@ fn matches_editor(executable: &str) -> bool {
     ["code.exe", "code - insiders.exe", "cursor.exe"]
         .iter()
         .any(|expected| name.eq_ignore_ascii_case(expected))
+}
+
+fn matches_target(executable: &str, teams: bool) -> bool {
+    if teams {
+        let name = executable.rsplit(['\\', '/']).next().unwrap_or("");
+        ["ms-teams.exe", "teams.exe", "msteams.exe"]
+            .iter()
+            .any(|expected| name.eq_ignore_ascii_case(expected))
+    } else {
+        matches_editor(executable)
+    }
 }
 
 #[cfg(windows)]
@@ -43,6 +56,11 @@ pub fn execute(action: &str) -> Result<(), String> {
         EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
         IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
+
+    struct Search {
+        target: Option<HWND>,
+        teams: bool,
+    }
 
     unsafe extern "system" fn find_window(hwnd: HWND, parameter: LPARAM) -> BOOL {
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() || unsafe { GetWindowTextLengthW(hwnd) } <= 0
@@ -68,30 +86,39 @@ pub fn execute(action: &str) -> Result<(), String> {
             )
         };
         let _ = unsafe { CloseHandle(process) };
+        let search = unsafe { &mut *(parameter.0 as *mut Search) };
         if read.is_ok()
-            && super::editor::matches_editor(&String::from_utf16_lossy(&buffer[..length as usize]))
+            && super::editor::matches_target(
+                &String::from_utf16_lossy(&buffer[..length as usize]),
+                search.teams,
+            )
         {
-            unsafe {
-                *(parameter.0 as *mut Option<HWND>) = Some(hwnd);
-            }
+            search.target = Some(hwnd);
             BOOL(0)
         } else {
             BOOL(1)
         }
     }
 
-    let shortcut = shortcut(action).ok_or("Unknown VS Code action")?;
-    let mut target = None;
+    let shortcut = shortcut(action).ok_or("Unknown shortcut action")?;
+    let mut search = Search {
+        target: None,
+        teams: action.starts_with("teams."),
+    };
     unsafe {
-        let _ = EnumWindows(Some(find_window), LPARAM(&mut target as *mut _ as isize));
+        let _ = EnumWindows(Some(find_window), LPARAM(&mut search as *mut _ as isize));
     }
-    let target = target.ok_or("No VS Code or Cursor window found")?;
+    let target = search.target.ok_or(if search.teams {
+        "No Microsoft Teams window found"
+    } else {
+        "No VS Code or Cursor window found"
+    })?;
     unsafe {
         if IsIconic(target).as_bool() {
             let _ = ShowWindow(target, SW_RESTORE);
         }
         if !SetForegroundWindow(target).as_bool() || GetForegroundWindow() != target {
-            return Err("Could not focus the editor; no shortcut was sent".into());
+            return Err("Could not focus the target app; no shortcut was sent".into());
         }
     }
     fn key(code: u16, up: bool) -> INPUT {
@@ -126,7 +153,7 @@ pub fn execute(action: &str) -> Result<(), String> {
         inputs.push(key(0x11, true));
     }
     if unsafe { GetForegroundWindow() } != target {
-        return Err("Editor lost focus; no shortcut was sent".into());
+        return Err("Target app lost focus; no shortcut was sent".into());
     }
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } as usize;
     if sent != inputs.len() {
@@ -142,7 +169,7 @@ pub fn execute(action: &str) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub fn execute(_: &str) -> Result<(), String> {
-    Err("VS Code shortcuts are not available on this platform yet".into())
+    Err("Desktop app shortcuts are not available on this platform yet".into())
 }
 
 #[cfg(test)]
@@ -156,12 +183,23 @@ mod tests {
         assert!(matches_editor("cursor.exe"));
         assert!(!matches_editor("codec.exe"));
         assert!(!matches_editor("my-code.exe"));
+        assert!(matches_target(
+            "C:\\Program Files\\Teams\\ms-teams.exe",
+            true
+        ));
+        assert!(!matches_target("TeamsUpdater.exe", true));
     }
     #[test]
     fn maps_expected_shortcuts_and_rejects_unknown_actions() {
         let debug = shortcut("vscode.debug").unwrap();
         assert_eq!(debug.key, 0x74);
         assert!(!debug.ctrl && !debug.shift);
+        let calendar = shortcut("teams.goCalendar").unwrap();
+        assert_eq!(calendar.key, 0x34);
+        assert!(calendar.ctrl && !calendar.shift);
+        let activity = shortcut("teams.goActivity").unwrap();
+        assert_eq!(activity.key, 0x31);
+        assert!(activity.ctrl && !activity.shift);
         let search = shortcut("vscode.search").unwrap();
         assert!(search.ctrl && search.shift);
         assert!(shortcut("vscode.unknown").is_none());

@@ -589,6 +589,13 @@ impl Home {
     }
 
     fn run_teams_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        if matches!(action, "goCalendar" | "goActivity") {
+            self.teams_error = editor::execute(&format!("teams.{action}"))
+                .err()
+                .unwrap_or_default();
+            cx.notify();
+            return;
+        }
         self.teams_error = self
             .teams_job
             .as_ref()

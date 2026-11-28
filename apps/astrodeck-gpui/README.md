@@ -50,9 +50,9 @@ device API and show its configuration path. It shows connection, meeting, mute,
 camera, hand, sharing, recording, and unread chat state, and reflects active
 call controls. Enable the device API using the
 existing AstroDeck settings and approve the GPUI pairing request in Teams.
-Available meeting actions depend on Teams permissions; Calendar and Activity
-shortcuts and calendar/activity navigation are not yet ported. Screen sharing can
-be stopped from the GPUI page when Teams grants that permission. The new page has
+Available meeting actions depend on Teams permissions. Calendar and Activity
+focus Teams and send the same Ctrl+4 / Ctrl+1 shortcuts on Windows. Screen
+sharing can be stopped from the GPUI page when Teams grants that permission. The new page has
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
