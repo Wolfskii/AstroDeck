@@ -78,7 +78,8 @@ from GPUI and Tauri are not coordinated.
 Avoid using the same settings or music services in both at the same time. The
 native Settings page now uses a section sidebar and includes YouTube guest
 profile status and configurable lyrics-provider order. It still lacks Tauri's
-show-terminal preference. The GPUI startup entry is separate from
+full log stream; its optional Settings terminal currently shows native GPUI
+session and preference-save activity. The GPUI startup entry is separate from
 Tauri's on Windows, macOS, and Linux; enabling or disabling it does not change
 the Tauri entry. Debug builds cannot be added to startup.
 

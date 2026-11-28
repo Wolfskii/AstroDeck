@@ -9,6 +9,7 @@ use std::{
 #[derive(Clone)]
 pub enum Change {
     LyricsProviderOrder(Vec<String>),
+    ShowSettingsTerminal(bool),
     StartMinimized(bool),
     StartFullscreen(bool),
     HideTaskbar(bool),
@@ -87,6 +88,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
     serde_json::from_value::<AppPreferences>(Value::Object(object.clone()))
         .map_err(|_| "Preferences have an unsupported format")?;
     match change {
+        Change::ShowSettingsTerminal(value) => {
+            object.insert("show_settings_terminal".into(), value.into());
+        }
         Change::LyricsProviderOrder(order)
             if order.len() == DEFAULT_LYRICS_PROVIDER_ORDER.len()
                 && DEFAULT_LYRICS_PROVIDER_ORDER.iter().all(|provider| {
@@ -394,8 +398,9 @@ mod tests {
         let path = dir.path().join("preferences.json");
         std::fs::write(&path, r#"{"future":7}"#).unwrap();
         apply(&path, Change::StartFullscreen(true)).unwrap();
+        apply(&path, Change::ShowSettingsTerminal(true)).unwrap();
         let prefs = apply(&path, Change::HideTaskbar(true)).unwrap();
-        assert!(prefs.start_fullscreen && prefs.hide_taskbar_icon);
+        assert!(prefs.start_fullscreen && prefs.hide_taskbar_icon && prefs.show_settings_terminal);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["future"], 7);
     }

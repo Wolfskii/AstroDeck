@@ -103,6 +103,7 @@ struct Home {
     teams_setup_result: Option<Receiver<Result<astrodeck_core::teams::TeamsSetupStatus, String>>>,
     settings_result: Option<Receiver<Result<AppPreferences, String>>>,
     settings_status: String,
+    activity_log: Vec<String>,
     autostart_enabled: Option<bool>,
     autostart_result: Option<Receiver<Result<bool, String>>>,
     focus: Option<gpui::FocusHandle>,
@@ -970,6 +971,15 @@ fn default_lyrics_provider_order() -> Vec<String> {
 }
 
 impl Home {
+    fn record_activity(&mut self, message: impl Into<String>) {
+        let timestamp = Local::now().format("%H:%M:%S");
+        self.activity_log
+            .push(format!("[{timestamp}] {}", message.into()));
+        if self.activity_log.len() > 200 {
+            self.activity_log.drain(..self.activity_log.len() - 200);
+        }
+    }
+
     fn create_youtube_playlist(&mut self, cx: &mut Context<Self>) {
         if self.youtube_playlist_creating {
             return;
@@ -1477,6 +1487,7 @@ impl Home {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        self.record_activity("Saving application preference");
         std::thread::spawn(move || {
             let result = settings::path()
                 .ok_or_else(|| "Could not locate preferences".to_string())
@@ -2347,6 +2358,7 @@ impl Render for Home {
         {
             match result {
                 Ok(preferences) => {
+                    self.record_activity("Application preferences saved");
                     let copilot_token_changed =
                         preferences.copilot_token != self.preferences.copilot_token;
                     let weather_changed = preferences.temperature_unit
@@ -2394,6 +2406,7 @@ impl Render for Home {
                     };
                 }
                 Err(error) => {
+                    self.record_activity(format!("Preference save failed: {error}"));
                     self.settings_status = format!("Could not save: {error}");
                 }
             }
@@ -4996,6 +5009,21 @@ impl Render for Home {
                         .on_click(|_, window, _| window.toggle_fullscreen())
                         .child("Toggle fullscreen (F11)"),
                 );
+            settings_view = settings_view.child(setting_button(
+                cx,
+                settings_light,
+                "show-settings-terminal",
+                format!(
+                    "Show activity terminal in Settings: {}",
+                    if self.preferences.show_settings_terminal {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::ShowSettingsTerminal(!self.preferences.show_settings_terminal),
+                ready,
+            ));
         }
         if self.settings_section == "appearance" {
             settings_view = settings_view
@@ -6306,6 +6334,35 @@ impl Render for Home {
                 settings_view = settings_view.child(self.settings_status.clone());
             }
         }
+        if self.preferences.show_settings_terminal {
+            let mut terminal = div()
+                .id("settings-activity-terminal")
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .max_h(px(180.))
+                .overflow_y_scroll()
+                .p(px(10.))
+                .rounded(px(6.))
+                .bg(rgb(0x11151a))
+                .text_color(rgb(0xb8c5d3))
+                .child(div().text_size(px(12.)).child(format!(
+                    "GPUI activity · AstroDeck {} · {}",
+                    env!("CARGO_PKG_VERSION"),
+                    self.settings_section
+                )));
+            for line in &self.activity_log {
+                terminal = terminal.child(div().text_size(px(11.)).child(line.clone()));
+            }
+            settings_view = settings_view
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(14.))
+                        .child("Activity terminal"),
+                )
+                .child(terminal);
+        }
         let settings_sidebar = div()
             .w(px(218.))
             .h_full()
@@ -7186,6 +7243,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         teams_setup_result: None,
                         settings_result: None,
                         settings_status: String::new(),
+                        activity_log: vec![format!(
+                            "[{}] GPUI session started",
+                            Local::now().format("%H:%M:%S")
+                        )],
                         autostart_enabled: autostart::is_enabled().ok(),
                         autostart_result: None,
                         focus: Some(cx.focus_handle()),
@@ -7494,6 +7555,7 @@ mod tests {
             teams_setup_result: None,
             settings_result: None,
             settings_status: String::new(),
+            activity_log: Vec::new(),
             autostart_enabled: None,
             autostart_result: None,
             focus: None,
