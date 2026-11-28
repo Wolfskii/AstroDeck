@@ -27,6 +27,7 @@ pub enum Command {
     Seek(u64),
     Shuffle,
     SetSaved(bool),
+    Artwork(String),
 }
 
 pub enum Update {
@@ -35,6 +36,7 @@ pub enum Update {
     Search(Result<Vec<YouTubeSearchTrack>, String>),
     PlaylistCreated(Result<YouTubeLocalLibrary, String>),
     Action(Result<(), String>),
+    Artwork(String, Option<Arc<gpui::RenderImage>>),
 }
 
 pub struct YouTubeJob {
@@ -107,6 +109,25 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                                 "Could not start search: {error}"
                             ))));
                         }
+                    }
+                    Command::Artwork(url) => {
+                        let image_tx = tx.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("youtube-artwork".into())
+                            .spawn(move || {
+                                let image = reqwest::blocking::Client::builder()
+                                    .timeout(std::time::Duration::from_secs(8))
+                                    .build()
+                                    .ok()
+                                    .and_then(|client| client.get(&url).send().ok())
+                                    .filter(|response| response.status().is_success())
+                                    .and_then(|response| response.bytes().ok())
+                                    .filter(|bytes| bytes.len() <= 4_000_000)
+                                    .and_then(|bytes| {
+                                        crate::media::decode_image(&bytes, Some(512))
+                                    });
+                                let _ = image_tx.send(Update::Artwork(url, image));
+                            });
                     }
                     Command::Save(track) => match service::save_track(&state, track) {
                         Ok(library) => {
@@ -203,6 +224,7 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             | Command::SetSaved(_) => {
                                 unreachable!()
                             }
+                            Command::Artwork(_) => unreachable!(),
                         };
                         let _ = tx.send(Update::Action(result));
                     }

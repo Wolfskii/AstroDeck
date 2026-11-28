@@ -106,6 +106,8 @@ struct Home {
     youtube_playlist_creating: bool,
     youtube_scroll: gpui::ScrollHandle,
     youtube_visible: bool,
+    youtube_art_url: Option<String>,
+    youtube_art: Option<std::sync::Arc<gpui::RenderImage>>,
     spotify_job: Option<spotify::SpotifyJob>,
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
@@ -833,10 +835,26 @@ impl Render for Home {
                 self.teams_status = status;
             }
         }
+        let mut youtube_art_request = None;
         if let Some(job) = &self.youtube_job {
             while let Ok(update) = job.updates.try_recv() {
                 match update {
-                    youtube::Update::Status(status) => self.youtube_status = Some(status),
+                    youtube::Update::Status(status) => {
+                        if let Some(url) = status
+                            .current_cover_art_url
+                            .as_ref()
+                            .filter(|url| self.youtube_art_url.as_deref() != Some(url.as_str()))
+                            .cloned()
+                        {
+                            self.youtube_art_url = Some(url.clone());
+                            self.youtube_art = None;
+                            youtube_art_request = Some(url);
+                        } else if status.current_cover_art_url.is_none() {
+                            self.youtube_art_url = None;
+                            self.youtube_art = None;
+                        }
+                        self.youtube_status = Some(status);
+                    }
                     youtube::Update::Search(result) => {
                         self.youtube_searching = false;
                         match result {
@@ -886,8 +904,16 @@ impl Render for Home {
                             self.youtube_message.clear();
                         }
                     }
+                    youtube::Update::Artwork(url, image) => {
+                        if self.youtube_art_url.as_deref() == Some(url.as_str()) {
+                            self.youtube_art = image;
+                        }
+                    }
                 }
             }
+        }
+        if let Some(url) = youtube_art_request {
+            self.send_youtube(youtube::Command::Artwork(url), cx);
         }
         if let Some(job) = &self.spotify_job {
             while let Ok(update) = job.updates.try_recv() {
@@ -1636,6 +1662,14 @@ impl Render for Home {
         if let Some(status) = &self.youtube_status {
             if status.current_item_id.is_some() {
                 let volume = status.current_volume_percent;
+                if let Some(art) = self.youtube_art.clone() {
+                    youtube_view = youtube_view.child(
+                        gpui::img(art)
+                            .size(px(224.))
+                            .rounded(px(18.))
+                            .object_fit(gpui::ObjectFit::Cover),
+                    );
+                }
                 youtube_view = youtube_view
                     .child(
                         div()
@@ -1643,6 +1677,9 @@ impl Render for Home {
                             .child(status.current_track_name.clone().unwrap_or_default()),
                     )
                     .child(status.current_artist_name.clone().unwrap_or_default())
+                    .when_some(status.current_album_name.clone(), |view, album| {
+                        view.child(div().text_color(rgb(0xb5b5bb)).child(album))
+                    })
                     .child(youtube_controls(cx, "youtube", status.is_playing))
                     .child({
                         let saved = status.is_current_track_saved;
@@ -3599,6 +3636,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_playlist_creating: false,
                         youtube_scroll: gpui::ScrollHandle::new(),
                         youtube_visible: false,
+                        youtube_art_url: None,
+                        youtube_art: None,
                         spotify_job: None,
                         spotify_status: None,
                         spotify_playlists: None,
@@ -3814,6 +3853,8 @@ mod tests {
             youtube_playlist_creating: false,
             youtube_scroll: gpui::ScrollHandle::new(),
             youtube_visible: false,
+            youtube_art_url: None,
+            youtube_art: None,
             spotify_job: None,
             spotify_status: None,
             spotify_playlists: None,

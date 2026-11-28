@@ -15,7 +15,7 @@ switching, and live plugin reload are not yet supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.
 YouTube Music can search, save songs to the existing guest library, play songs
-with basic transport, seeking, shuffle, like and volume controls, and create,
+with cover art, basic transport, seeking, shuffle, like and volume controls, and create,
 rename, and delete guest playlists.
 The full YouTube player layout is not yet available in GPUI. The experimental Spotify page can connect an
 account, browse and pin playlists, create playlists, add the current track to a
