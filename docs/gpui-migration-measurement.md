@@ -8,13 +8,13 @@ process tree; GPU is summed from Windows GPU-engine counters.
 
 | Scenario | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Spotify, paused track | Tauri | 1.9% | 2.0% | 6.0% | 7.0% | 446.0 MiB | 446.2 MiB |
-| Spotify, paused track | GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 112.6 MiB | 113.4 MiB |
-| GPUI minus Tauri | — | -1.9 pp | -2.0 pp | -6.0 pp | -7.0 pp | -333.4 MiB | -332.8 MiB |
+| Spotify, paused track | Tauri | 2.0% | 3.0% | 4.8% | 14.0% | 446.7 MiB | 447.3 MiB |
+| Spotify, paused track | GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 111.6 MiB | 111.9 MiB |
+| GPUI minus Tauri | — | -2.0 pp | -3.0 pp | -4.8 pp | -14.0 pp | -335.1 MiB | -335.4 MiB |
 
-Captured 2026-11-28 at 22:04 +01:00 with a 10-second warmup and 30 one-second
+Captured 2026-11-28 at 22:19 +01:00 with a 10-second warmup and 30 one-second
 samples. Tauri was the installed build dated 2026-10-26 (PID 30256). GPUI was
-release build commit `e9b320b` (PID 38968). The [HTML report](../artifacts/performance-spotify-comparison.html)
+release build commit `e1b2026` (PID 26944). The [HTML report](../artifacts/performance-spotify-comparison.html)
 records the capture time, attached process IDs, and formatted table.
 
 This sample shows lower observed CPU, GPU, and memory use for the GPUI process
