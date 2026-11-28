@@ -158,8 +158,8 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             }
             object.insert("pinned_playlists".into(), Value::Array(items));
         }
-        Change::AppEnabled { id, enabled }
-            if matches!(
+        Change::AppEnabled { id, enabled } => {
+            let builtin = matches!(
                 id.as_str(),
                 "media"
                     | "aiStatus"
@@ -169,8 +169,18 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
                     | "weather"
                     | "youtubeMusic"
                     | "spotify"
-            ) =>
-        {
+            );
+            let custom = object
+                .get("custom_views")
+                .and_then(Value::as_array)
+                .is_some_and(|views| {
+                    views
+                        .iter()
+                        .any(|view| view.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                });
+            if !builtin && !custom {
+                return Err("Unsupported app id".into());
+            }
             let mut disabled = object
                 .get("disabled_apps")
                 .and_then(Value::as_array)
