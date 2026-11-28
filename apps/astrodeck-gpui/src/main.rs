@@ -123,6 +123,7 @@ struct Home {
     location_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_color_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_background_input: Option<gpui::Entity<text_input::TextInput>>,
+    weather_card_color_input: Option<gpui::Entity<text_input::TextInput>>,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -3056,6 +3057,38 @@ impl Render for Home {
                     ),
             );
         }
+        settings_view = settings_view.child(
+            div()
+                .text_color(rgb(0xbec2ca))
+                .child("Home weather card color (#RRGGBB)"),
+        );
+        if let Some(input) = &self.weather_card_color_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-weather-card-color")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.weather_card_color_input {
+                                    this.save_setting(
+                                        settings::Change::WeatherCardColor(input.read(cx).text()),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("Save weather card color"),
+                    ),
+            );
+        }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Microsoft Teams"))
             .child(
@@ -3668,6 +3701,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let clock_background_input = cx.new(|cx| {
                         text_input::TextInput::with_text("#3b82f6", &clock_background_value, cx)
                     });
+                    let weather_card_color_value = preferences.clock_weather_card_color.clone();
+                    let weather_card_color_input = cx.new(|cx| {
+                        text_input::TextInput::with_text("#c5dbe8", &weather_card_color_value, cx)
+                    });
                     cx.spawn(async move |this, cx| loop {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -3731,6 +3768,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         location_input: Some(location_input),
                         clock_color_input: Some(clock_color_input),
                         clock_background_input: Some(clock_background_input),
+                        weather_card_color_input: Some(weather_card_color_input),
                         location_lookup: None,
                         location_matches: Vec::new(),
                         location_status: String::new(),
@@ -3950,6 +3988,7 @@ mod tests {
             location_input: None,
             clock_color_input: None,
             clock_background_input: None,
+            weather_card_color_input: None,
             location_lookup: None,
             location_matches: Vec::new(),
             location_status: String::new(),

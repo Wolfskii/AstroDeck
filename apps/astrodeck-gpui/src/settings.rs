@@ -16,6 +16,7 @@ pub enum Change {
     ClockBackgroundColor(String),
     ClockBorder(bool),
     WeatherCard(bool),
+    WeatherCardColor(String),
     ClockBackground(bool),
     ClockLocation(String),
     PinPlaylist { id: String, pinned: bool },
@@ -67,6 +68,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::WeatherCard(value) => {
             object.insert("clock_weather_card".into(), value.into());
+        }
+        Change::WeatherCardColor(value) if valid_hex_color(&value) => {
+            object.insert("clock_weather_card_color".into(), value.into());
         }
         Change::ClockBackground(value) => {
             object.insert("clock_bg_color_custom".into(), value.into());
