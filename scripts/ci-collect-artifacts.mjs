@@ -17,6 +17,9 @@ if (!platform) {
 const targetRoot = target
   ? path.join(tauriDir, "target", target, "release")
   : path.join(tauriDir, "target", "release");
+const gpuiTargetRoot = target
+  ? path.join(rootDir, "apps", "astrodeck-gpui", "target", target, "release")
+  : path.join(rootDir, "apps", "astrodeck-gpui", "target", "release");
 
 const bundleDir = path.join(targetRoot, "bundle");
 const outputDir = path.join(rootDir, "release-artifacts", platform);
@@ -51,6 +54,11 @@ ensureDir(outputDir);
 
 const binaryName = platform === "windows" ? "astrodeck.exe" : "astrodeck";
 copyFile(path.join(targetRoot, binaryName), `portable-${binaryName}`);
+const gpuiBinaryName = platform === "windows" ? "astrodeck-gpui.exe" : "astrodeck-gpui";
+if (!copyFile(path.join(gpuiTargetRoot, gpuiBinaryName), `preview-${gpuiBinaryName}`)) {
+  console.error(`[ci-collect-artifacts] GPUI binary not found: ${path.join(gpuiTargetRoot, gpuiBinaryName)}`);
+  process.exit(1);
+}
 
 if (!existsSync(bundleDir)) {
   console.error(`[ci-collect-artifacts] Bundle directory not found: ${bundleDir}`);

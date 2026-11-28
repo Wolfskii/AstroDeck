@@ -71,8 +71,9 @@ provide. GPUI settings support names,
 addresses, accent colors, and a smaller set of sidebar icons. Release checks use
 GitHub and can run at startup. The updater ignores
 Tauri installer assets and only offers an installer whose release asset name
-includes GPUI, so it cannot replace this build with the Tauri app. Until a GPUI
-installer is published, release notes can be opened manually.
+includes GPUI. Release builds attach standalone GPUI preview binaries, but the
+updater does not treat those binaries as installers. Until a GPUI installer is
+published, release notes can be opened manually.
 
 Settings writes preserve unrelated JSON fields, including the per-scene switch
 preferences. Simultaneous preference, guest-library, and Spotify data writes
