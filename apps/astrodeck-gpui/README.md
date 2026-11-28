@@ -14,8 +14,10 @@ it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and
 launch actions and display raster or SVG button images. External grid plugins
-reload every three seconds; built-in integration actions and automatic scene
-switching are not yet supported. System media currently
+reload every three seconds. Automatic scene switching evaluates the shared
+plugin process and window-title triggers every two seconds, selects the highest
+priority match, and can be enabled per scene in Settings. Teams, Spotify, VS Code,
+and external grid scenes are supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.
 YouTube Music can search, save songs to the existing guest library, play songs
@@ -51,8 +53,9 @@ Tauri installer assets and only offers an installer whose release asset name
 includes GPUI, so it cannot replace this build with the Tauri app. Until a GPUI
 installer is published, release notes can be opened manually.
 
-Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
-not coordinate simultaneous preference, guest-library, or Spotify data writes.
+Settings writes preserve unrelated JSON fields, including the per-scene switch
+preferences. Simultaneous preference, guest-library, and Spotify data writes
+from GPUI and Tauri are not coordinated.
 Avoid using the same settings or music services in both at the same time. Most
 appearance and integration settings are not yet available in GPUI. The GPUI
 Windows startup entry is separate from Tauri's;
@@ -75,9 +78,9 @@ sharing can be stopped from the GPUI page when Teams grants that permission. The
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
-repository root. It remains an experiment while shader effects, settings
-controls, cross-platform webviews, and other visual and interaction details are
-missing.
+repository root. It remains an experiment while shader effects, several
+appearance and integration settings, cross-platform webviews, a GPUI installer,
+and other visual and interaction details are missing.
 
 ## Windows resource comparison
 
