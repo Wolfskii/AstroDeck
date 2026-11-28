@@ -1121,7 +1121,14 @@ impl Render for Home {
                         .text_color(rgb(0xbec2ca))
                         .child(weather.city.clone()),
                 )
-                .child(div().text_size(px(22.)).child(weather.label))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().text_size(px(34.)).child(weather::icon(weather.label)))
+                        .child(div().text_size(px(22.)).child(weather.label)),
+                )
                 .child(
                     div()
                         .text_size(px(72.))
@@ -1156,6 +1163,7 @@ impl Render for Home {
             .when_some(self.weather.as_ref(), |view, weather| {
                 let view = view
                     .child(div().text_size(px(22.)).child(weather.city.clone()))
+                    .child(div().text_size(px(42.)).child(weather::icon(weather.label)))
                     .child(
                         div()
                             .text_size(px(64.))

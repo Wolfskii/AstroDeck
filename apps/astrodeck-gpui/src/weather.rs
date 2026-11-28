@@ -39,6 +39,18 @@ fn label(code: i64) -> &'static str {
     }
 }
 
+pub fn icon(label: &str) -> &'static str {
+    match label {
+        "Clear" => "☀",
+        "Mainly Clear" | "Partly Cloudy" => "🌤",
+        "Overcast" | "Fog" => "☁",
+        "Drizzle" | "Rain" | "Showers" => "🌧",
+        "Snow" | "Snow Showers" => "❄",
+        "Thunderstorm" => "⛈",
+        _ => "◌",
+    }
+}
+
 fn coordinate(value: &Value) -> Option<f64> {
     value
         .as_f64()
