@@ -99,7 +99,7 @@ struct ArtworkCache {
 }
 
 pub(crate) fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
-    decode_image(bytes, None)
+    decode_image(bytes, Some(512))
 }
 
 pub(crate) fn decode_image(
