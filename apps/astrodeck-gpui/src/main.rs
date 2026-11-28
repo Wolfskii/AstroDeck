@@ -6774,11 +6774,15 @@ impl Render for Home {
             None
         };
         let page_background = if self.page == Page::Home {
-            scene_backdrop(
-                &self.preferences.scene_background,
-                now.timestamp_millis() as f32 / 7_000.0,
-                Some(&home_palette),
-            )
+            if self.preferences.scene_background == "off" {
+                rgb(background).into()
+            } else {
+                scene_backdrop(
+                    &self.preferences.scene_background,
+                    now.timestamp_millis() as f32 / 7_000.0,
+                    Some(&home_palette),
+                )
+            }
         } else if scene_page {
             scene_backdrop(
                 &self.preferences.scene_background,
