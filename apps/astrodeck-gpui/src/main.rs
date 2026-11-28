@@ -317,7 +317,7 @@ fn scene_backdrop_image(
             let mut rgb = [0.0f32; 3];
             for channel in 0..3 {
                 let shift = [16, 8, 0][channel];
-                let mut value = [0x101116u32, 0x101116, 0x101116][channel] as f32 * base;
+                let mut value = ((0x101116u32 >> shift) & 0xff) as f32 * base;
                 for index in 0..4 {
                     value += ((colors[index] >> shift) & 0xff) as f32
                         * (weights[index] / total.max(0.01))
@@ -4051,8 +4051,9 @@ impl Render for Home {
             );
         spotify_view = spotify_view.child(
             div()
-                .flex_1()
-                .min_h(px(360.))
+                .flex_none()
+                .h(px(400.))
+                .mt(px(64.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -4175,13 +4176,14 @@ impl Render for Home {
         spotify_view = spotify_view.child(
             div()
                 .w_full()
+                .mt(px(17.))
                 .p(px(20.))
                 .pt(px(31.))
                 .pb(px(29.))
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .bg(rgb(0x090a0d))
+                .bg(media_controls_overlay)
                 .when_some(
                     if use_spotify {
                         spotify_status.and_then(|status| status.progress_ms.zip(status.duration_ms))
@@ -7162,7 +7164,9 @@ mod tests {
     #[test]
     fn scene_backdrop_images_are_cached_by_style_and_palette() {
         let first = scene_backdrop_image("mesh-gradient", None).unwrap();
-        assert_eq!(first.as_bytes(0).unwrap().len(), 960 * 540 * 4);
+        let pixels = first.as_bytes(0).unwrap();
+        assert_eq!(pixels.len(), 960 * 540 * 4);
+        assert!(pixels[..3].iter().all(|channel| *channel < 255));
         let same = scene_backdrop_image("mesh-gradient", None).unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &same));
         let cover_palette =
