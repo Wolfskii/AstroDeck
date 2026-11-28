@@ -42,6 +42,13 @@ page includes Cloudflare, Fast.com, and Bredbandskollen speed tests with live
 progress. An optional Windows loopback audio visualizer adds audio reactive bars
 to Home and captures audio only while Home is open.
 
+Custom websites can be added, shown or hidden in the sidebar, and opened in a
+child WebView inside the GPUI window on Windows. The GPUI settings form currently
+supports names and addresses; the Tauri icon and accent color editor is not
+ported. Release checks use GitHub and can run at startup. Installing an update
+downloads the matching release installer and launches it through the platform
+installer flow.
+
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
 not coordinate simultaneous preference, guest-library, or Spotify data writes.
 Avoid using the same settings or music services in both at the same time. Most
@@ -66,8 +73,9 @@ sharing can be stopped from the GPUI page when Teams grants that permission. The
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
-repository root. It remains an experiment while embedded custom websites,
-updater screens, shader effects, and other interactions are missing.
+repository root. It remains an experiment while shader effects, settings
+controls, cross-platform webviews, and other visual and interaction details are
+missing.
 
 ## Windows resource comparison
 
