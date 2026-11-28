@@ -69,11 +69,10 @@ a platform-specific unsupported message because Wry's Linux child WebView needs
 GTK initialization and event-loop integration that the GPUI window does not yet
 provide. GPUI settings support names,
 addresses, accent colors, and a smaller set of sidebar icons. Release checks use
-GitHub and can run at startup. The updater ignores
-Tauri installer assets and only offers an installer whose release asset name
-includes GPUI. Release builds attach standalone GPUI preview binaries, but the
-updater does not treat those binaries as installers. Until a GPUI installer is
-published, release notes can be opened manually.
+GitHub and can run at startup. The updater ignores Tauri installer assets and
+only offers an installer whose release asset name includes GPUI. The release
+workflow packages an MSI, deb, and DMG for the native app in addition to its
+standalone binaries.
 
 Settings writes preserve unrelated JSON fields, including the per-scene switch
 preferences. Simultaneous preference, guest-library, and Spotify data writes
