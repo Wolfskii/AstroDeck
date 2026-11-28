@@ -3920,14 +3920,19 @@ impl Render for Home {
                 if let Some(volume) = status.current_volume_percent {
                     spotify_view = spotify_view.child(
                         div()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(format!("Volume {volume}%"))
-                            .child(interactive_slider(
+                            .w_full()
+                            .flex()
+                            .justify_end()
+                            .items_center()
+                            .gap(px(10.))
+                            .px(px(28.))
+                            .py(px(6.))
+                            .child("🔊")
+                            .child(div().w(px(180.)).child(interactive_slider(
                                 "spotify-volume",
                                 volume as f32 / 100.0,
                                 slider_preview(self.slider_value, "spotify-volume"),
-                                0x1db954,
+                                0xeeeeee,
                                 cx,
                                 |this, ratio, cx| {
                                     this.send_spotify(
@@ -3937,44 +3942,7 @@ impl Render for Home {
                                         cx,
                                     );
                                 },
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(12.))
-                                    .child(
-                                        div()
-                                            .id("spotify-volume-down")
-                                            .cursor_pointer()
-                                            .p(px(8.))
-                                            .bg(rgb(0x303a4a))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.send_spotify(
-                                                    spotify::Command::Volume(
-                                                        volume.saturating_sub(10),
-                                                    ),
-                                                    cx,
-                                                )
-                                            }))
-                                            .child("−"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("spotify-volume-up")
-                                            .cursor_pointer()
-                                            .p(px(8.))
-                                            .bg(rgb(0x303a4a))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.send_spotify(
-                                                    spotify::Command::Volume(
-                                                        volume.saturating_add(10).min(100),
-                                                    ),
-                                                    cx,
-                                                )
-                                            }))
-                                            .child("+"),
-                                    ),
-                            ),
+                            ))),
                     );
                 }
             }
