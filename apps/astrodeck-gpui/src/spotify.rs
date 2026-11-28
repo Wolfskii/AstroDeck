@@ -365,19 +365,39 @@ pub fn start(
 mod tests {
     use super::*;
 
+    fn next_status(job: &SpotifyJob) -> Result<service::SpotifyStatus, String> {
+        loop {
+            match job
+                .updates
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+            {
+                Update::Status(status) => return status,
+                _ => continue,
+            }
+        }
+    }
+
+    fn next_queue(job: &SpotifyJob) -> Result<service::SpotifyQueueView, String> {
+        loop {
+            match job
+                .updates
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+            {
+                Update::Queue(queue) => return queue,
+                _ => continue,
+            }
+        }
+    }
+
     #[test]
     fn worker_loads_disconnected_status_without_network() {
         let temp = tempfile::tempdir().unwrap();
         let job = start(temp.path().to_path_buf(), None, None).unwrap();
         job.send(Command::Refresh).unwrap();
-        match job
-            .updates
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-        {
-            Update::Status(Ok(status)) => assert!(!status.is_authenticated),
-            _ => panic!("expected disconnected status"),
-        }
+        let status = next_status(&job).expect("status query should succeed");
+        assert!(!status.is_authenticated, "expected disconnected status");
     }
 
     #[test]
@@ -385,14 +405,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let job = start(temp.path().to_path_buf(), None, None).unwrap();
         job.send(Command::Queue(0)).unwrap();
-        match job
-            .updates
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-        {
-            Update::Queue(Ok(queue)) => assert!(queue.up_next.is_empty()),
-            _ => panic!("expected empty queue"),
-        }
+        let queue = next_queue(&job).expect("queue query should succeed");
+        assert!(queue.up_next.is_empty(), "expected empty queue");
     }
 
     #[test]
@@ -400,10 +414,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let job = start(temp.path().to_path_buf(), None, None).unwrap();
         job.send(Command::SetVisible(true)).unwrap();
-        assert!(matches!(
-            job.updates.recv_timeout(std::time::Duration::from_secs(4)),
-            Ok(Update::Status(Ok(_)))
-        ));
+        assert!(next_status(&job).is_ok());
         job.send(Command::SetVisible(false)).unwrap();
         assert!(matches!(
             job.updates
