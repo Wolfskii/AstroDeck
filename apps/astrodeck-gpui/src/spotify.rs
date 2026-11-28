@@ -28,6 +28,7 @@ pub enum Command {
     Lyrics,
     Artwork(String),
     CreatePlaylist(String),
+    AddCurrentToPlaylist(String),
     StopLocal,
 }
 
@@ -149,6 +150,20 @@ pub fn start(
                             }
                         }
                     }
+                    Command::AddCurrentToPlaylist(playlist_id) => {
+                        let result = service::get_status(&state).and_then(|status| {
+                            let track_id = status.current_item_id.ok_or_else(|| {
+                                "Spotify has no current track to add.".to_string()
+                            })?;
+                            service::set_playlist_track(&state, &playlist_id, &track_id, true)
+                                .map(|_| ())
+                        });
+                        if result.is_ok() {
+                            let _ =
+                                tx.send(Update::Playlists(service::list_playlists(&state, 0, 50)));
+                        }
+                        let _ = tx.send(Update::Action(result));
+                    }
                     Command::QueuePlay(index, id, offset) => {
                         let result = service::play_queue_item(&state, index, &id);
                         let _ = tx.send(Update::Action(result));
@@ -240,6 +255,7 @@ pub fn start(
                             | Command::Lyrics
                             | Command::Artwork(_)
                             | Command::CreatePlaylist(_)
+                            | Command::AddCurrentToPlaylist(_)
                             | Command::SignIn => unreachable!(),
                         };
                         if result.is_ok() {

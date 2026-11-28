@@ -2384,6 +2384,7 @@ impl Render for Home {
             for (index, playlist) in playlists.items.iter().enumerate() {
                 let id = playlist.uri.clone();
                 let playlist_id = playlist.id.clone();
+                let add_playlist_id = playlist.id.clone();
                 let pinned = self
                     .preferences
                     .pinned_playlists
@@ -2432,6 +2433,32 @@ impl Render for Home {
                                     )
                                 }))
                                 .child(if pinned { "★" } else { "☆" }),
+                        )
+                        .when(
+                            self.spotify_status
+                                .as_ref()
+                                .is_some_and(|status| status.current_item_id.is_some()),
+                            |row| {
+                                row.child(
+                                    div()
+                                        .id(gpui::SharedString::from(format!(
+                                            "spotify-add-current-{index}"
+                                        )))
+                                        .cursor_pointer()
+                                        .p(px(8.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x303a4a))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_spotify(
+                                                spotify::Command::AddCurrentToPlaylist(
+                                                    add_playlist_id.clone(),
+                                                ),
+                                                cx,
+                                            )
+                                        }))
+                                        .child("Add current"),
+                                )
+                            },
                         ),
                 );
             }
