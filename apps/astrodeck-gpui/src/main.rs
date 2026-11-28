@@ -1224,37 +1224,65 @@ impl Render for Home {
                     .child(div().text_size(px(20.)).child(media.artist.clone()))
                     .child(media_controls(cx, "media", media.playing))
                     .when(media.progress_ms.is_some(), |view| {
+                        let ratio = if duration > 0 {
+                            (progress as f32 / duration as f32).clamp(0., 1.)
+                        } else {
+                            0.
+                        };
                         view.child(
                             div()
                                 .flex()
-                                .gap(px(12.))
-                                .items_center()
+                                .flex_col()
+                                .gap(px(6.))
                                 .child(
                                     div()
-                                        .id("seek-back")
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send_media(media::Command::Seek(before), cx)
-                                        }))
-                                        .child("−10s"),
+                                        .h(px(4.))
+                                        .w_full()
+                                        .rounded(px(2.))
+                                        .bg(rgb(0x343842))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui::relative(ratio))
+                                                .rounded(px(2.))
+                                                .bg(rgb(0x8ec5ff)),
+                                        ),
                                 )
-                                .child(format!(
-                                    "{} / {}",
-                                    media_time(progress),
-                                    if duration > 0 {
-                                        media_time(duration)
-                                    } else {
-                                        "—".into()
-                                    }
-                                ))
                                 .child(
                                     div()
-                                        .id("seek-forward")
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send_media(media::Command::Seek(after), cx)
-                                        }))
-                                        .child("+10s"),
+                                        .flex()
+                                        .gap(px(12.))
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .id("seek-back")
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.send_media(
+                                                        media::Command::Seek(before),
+                                                        cx,
+                                                    )
+                                                }))
+                                                .child("−10s"),
+                                        )
+                                        .child(format!(
+                                            "{} / {}",
+                                            media_time(progress),
+                                            if duration > 0 {
+                                                media_time(duration)
+                                            } else {
+                                                "—".into()
+                                            }
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("seek-forward")
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.send_media(media::Command::Seek(after), cx)
+                                                }))
+                                                .child("+10s"),
+                                        ),
                                 ),
                         )
                     });
@@ -2537,8 +2565,19 @@ impl Render for Home {
         for (row_index, buttons) in teams_plugin().layout.buttons.chunks(3).enumerate() {
             let mut row = div().flex().gap(px(12.));
             for (column_index, button) in buttons.iter().enumerate() {
-                let enabled = teams::enabled(&self.teams_status, &button.action);
-                let action = button.action.clone();
+                let action = if button.action == "teams.shareScreen" && self.teams_status.is_sharing
+                {
+                    "teams.stopSharing".to_string()
+                } else {
+                    button.action.clone()
+                };
+                let enabled = if action == "teams.stopSharing" {
+                    self.teams_status.is_connected
+                        && self.teams_status.is_in_meeting
+                        && self.teams_status.can_stop_sharing
+                } else {
+                    teams::enabled(&self.teams_status, &action)
+                };
                 let label = match button.action.as_str() {
                     "teams.toggleMute" if self.teams_status.is_muted => "Unmute",
                     "teams.toggleCamera" if !self.teams_status.is_video_on => "Turn camera on",
@@ -2573,9 +2612,11 @@ impl Render for Home {
                     })
                     .child(label.to_string());
                 if enabled {
-                    tile = tile.cursor_pointer().on_click(
-                        cx.listener(move |this, _, _, cx| this.run_teams_action(&action, cx)),
-                    );
+                    tile = tile
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_teams_action(action.trim_start_matches("teams.").as_ref(), cx)
+                        }));
                 }
                 row = row.child(tile);
             }

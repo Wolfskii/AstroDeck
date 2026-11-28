@@ -22,8 +22,8 @@ and volume controls. It can show Spotify's queue and edit AstroDeck's local queu
 The full player layout is not yet ported. Spotify sign-in and playback have not yet been
 verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo
-providers, but the browser geolocation fallback, weather icons, and animated
-backgrounds are not yet ported. Its appearance is not yet a
+providers and now shows basic condition icons, but the browser geolocation
+fallback and animated backgrounds are not yet ported. Its appearance is not yet a
 match for the Tauri app. Keep using the existing app for normal operation.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
@@ -43,7 +43,8 @@ camera, hand, sharing, recording, and unread chat state, and reflects active
 call controls. Enable the device API using the
 existing AstroDeck settings and approve the GPUI pairing request in Teams.
 Available meeting actions depend on Teams permissions; Calendar and Activity
-shortcuts and the existing setup controls are not yet ported. The new page has
+shortcuts and the existing setup controls are not yet ported. Screen sharing can
+be stopped from the GPUI page when Teams grants that permission. The new page has
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
