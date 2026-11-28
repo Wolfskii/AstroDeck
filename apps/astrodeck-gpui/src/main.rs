@@ -17,6 +17,7 @@ mod teams;
 mod text_input;
 #[cfg(windows)]
 mod tray;
+mod updater;
 mod weather;
 mod window_ops;
 mod youtube;
@@ -153,6 +154,11 @@ struct Home {
     webview: Option<wry::WebView>,
     webview_url: Option<String>,
     webview_error: String,
+    update_info: Option<updater::AppUpdateInfo>,
+    update_check_result: Option<Receiver<Result<updater::AppUpdateInfo, String>>>,
+    update_install_result: Option<Receiver<Result<(), String>>>,
+    update_status: String,
+    update_prompt: bool,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -724,6 +730,41 @@ impl Home {
         }
     }
 
+    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if self.update_check_result.is_some() || self.update_install_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(updater::check_for_app_update());
+        });
+        self.update_check_result = Some(rx);
+        self.update_status = "Checking GitHub releases…".into();
+        cx.notify();
+    }
+
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_install_result.is_some() {
+            return;
+        }
+        let Some(download_url) = self
+            .update_info
+            .as_ref()
+            .and_then(|info| info.download_url.clone())
+        else {
+            self.update_status = "No installer is available for this release.".into();
+            cx.notify();
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(updater::download_and_install_update(download_url));
+        });
+        self.update_install_result = Some(rx);
+        self.update_status = "Downloading update…".into();
+        cx.notify();
+    }
+
     fn refresh_ai_sessions(&mut self, cx: &mut Context<Self>) {
         if self.ai_sessions_result.is_some() {
             return;
@@ -1261,6 +1302,39 @@ impl Render for Home {
         if speed_finished {
             self.speed_stop = None;
             self.speed_updates = None;
+        }
+        if let Some(result) = self
+            .update_check_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.update_check_result = None;
+            match result {
+                Ok(info) => {
+                    self.update_prompt = info.available && self.preferences.show_update_popups;
+                    self.update_status = if info.available {
+                        "A new version is available.".into()
+                    } else {
+                        "AstroDeck is up to date.".into()
+                    };
+                    self.update_info = Some(info);
+                }
+                Err(error) => self.update_status = format!("Could not check for updates: {error}"),
+            }
+        }
+        if let Some(result) = self
+            .update_install_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.update_install_result = None;
+            match result {
+                Ok(()) => {
+                    self.update_status = "Installer launched. Closing AstroDeck…".into();
+                    cx.quit();
+                }
+                Err(error) => self.update_status = format!("Could not install update: {error}"),
+            }
         }
         if let Some(job) = &self.teams_job {
             while let Ok(status) = job.updates.try_recv() {
@@ -4253,6 +4327,97 @@ impl Render for Home {
                     .child(view.url.clone()),
             );
         }
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Software updates"))
+            .child(div().text_color(rgb(0xbec2ca)).child(format!(
+                "Current version {} · updates are checked against GitHub releases.",
+                updater::current_app_version()
+            )));
+        let update_checking = self.update_check_result.is_some();
+        let check_update = div()
+            .id("check-for-updates")
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(8.))
+            .bg(rgb(0x303a4a))
+            .when(
+                !update_checking && self.update_install_result.is_none(),
+                |button| {
+                    button
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.check_for_updates(cx);
+                        }))
+                },
+            )
+            .child(if update_checking {
+                "Checking…"
+            } else {
+                "Check for updates"
+            });
+        settings_view = settings_view.child(check_update);
+        if let Some(info) = &self.update_info {
+            if info.available {
+                settings_view = settings_view.child(format!(
+                    "Version {} is available{}",
+                    info.latest_version.as_deref().unwrap_or("unknown"),
+                    info.release_name
+                        .as_ref()
+                        .map(|name| format!(" · {name}"))
+                        .unwrap_or_default()
+                ));
+                if let Some(notes) = &info.release_notes {
+                    settings_view = settings_view.child(
+                        div()
+                            .id("release-notes")
+                            .max_h(px(150.))
+                            .overflow_y_scroll()
+                            .text_size(px(13.))
+                            .text_color(rgb(0xbec2ca))
+                            .child(notes.chars().take(3000).collect::<String>()),
+                    );
+                }
+                if info.download_url.is_some() {
+                    settings_view = settings_view.child(
+                        div()
+                            .id("install-update")
+                            .px(px(14.))
+                            .py(px(9.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x35574c))
+                            .when(self.update_install_result.is_none(), |button| {
+                                button
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx)))
+                            })
+                            .child(if self.update_install_result.is_some() {
+                                "Downloading / launching installer…"
+                            } else {
+                                "Update now"
+                            }),
+                    );
+                }
+            } else if !update_checking {
+                settings_view = settings_view.child("No update is currently available.");
+            }
+        }
+        settings_view = settings_view.child(setting_button(
+            cx,
+            "update-popups",
+            format!(
+                "Show update popups: {}",
+                if self.preferences.show_update_popups {
+                    "On"
+                } else {
+                    "Off"
+                }
+            ),
+            settings::Change::ShowUpdatePopups(!self.preferences.show_update_popups),
+            ready,
+        ));
+        if !self.update_status.is_empty() {
+            settings_view = settings_view.child(self.update_status.clone());
+        }
         if !self.settings_status.is_empty() {
             settings_view = settings_view.child(self.settings_status.clone());
         }
@@ -4552,6 +4717,46 @@ impl Render for Home {
                     .rounded(px(3.))
                     .bg(rgb(if audio_beat { 0xf3d37a } else { 0x76c9c1 }))
             }));
+        let update_version = self
+            .update_info
+            .as_ref()
+            .and_then(|info| info.latest_version.clone())
+            .unwrap_or_else(|| "new version".into());
+        let update_notice = div()
+            .id("update-notice")
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .p(px(14.))
+            .rounded(px(12.))
+            .bg(rgb(0x242a34))
+            .text_color(rgb(0xf5f5f7))
+            .child(format!("AstroDeck {update_version} is available"))
+            .child(
+                div()
+                    .id("install-update-notice")
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x35574c))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx)))
+                    .child("Update"),
+            )
+            .child(
+                div()
+                    .id("dismiss-update-notice")
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x303a4a))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.update_prompt = false;
+                        cx.notify();
+                    }))
+                    .child("Later"),
+            );
         div()
             .id("astrodeck-root")
             .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
@@ -4830,6 +5035,7 @@ impl Render for Home {
                                     self.preferences.audio_visualizer && audio_viz::supported(),
                                     |row| row.child(audio_bars),
                                 )
+                                .when(self.update_prompt, |row| row.child(update_notice))
                                 .when(weather_enabled, |row| row.child(weather)),
                         )
                     }),
@@ -5009,6 +5215,11 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         webview: None,
                         webview_url: None,
                         webview_error: String::new(),
+                        update_info: None,
+                        update_check_result: None,
+                        update_install_result: None,
+                        update_status: String::new(),
+                        update_prompt: false,
                         spotify_playlist_name: Some(
                             cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
                         ),
@@ -5016,6 +5227,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     };
                     home.resume_weather();
                     home.resume_media();
+                    if home.preferences.show_update_popups {
+                        home.check_for_updates(cx);
+                    }
                     home
                 });
                 if let Some(focus) = view.read(cx).focus.as_ref() {
@@ -5253,6 +5467,11 @@ mod tests {
             webview: None,
             webview_url: None,
             webview_error: String::new(),
+            update_info: None,
+            update_check_result: None,
+            update_install_result: None,
+            update_status: String::new(),
+            update_prompt: false,
             spotify_playlist_name: None,
             spotify_playlist_creating: false,
         };

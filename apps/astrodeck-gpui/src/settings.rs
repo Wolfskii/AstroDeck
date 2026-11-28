@@ -24,6 +24,7 @@ pub enum Change {
     SceneBackground(String),
     SpeedTestProvider(String),
     AudioVisualizer(bool),
+    ShowUpdatePopups(bool),
     CustomViews(Vec<astrodeck_core::preferences::CustomViewPref>),
     CopilotToken(String),
     PinPlaylist { id: String, pinned: bool },
@@ -109,6 +110,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::AudioVisualizer(value) => {
             object.insert("audio_visualizer".into(), value.into());
+        }
+        Change::ShowUpdatePopups(value) => {
+            object.insert("show_update_popups".into(), value.into());
         }
         Change::CustomViews(value) if value.len() <= 32 => {
             let mut views = Vec::with_capacity(value.len());
