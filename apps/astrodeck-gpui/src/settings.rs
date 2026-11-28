@@ -22,6 +22,7 @@ pub enum Change {
     ClockBackground(bool),
     ClockLocation(String),
     SceneBackground(String),
+    SpeedTestProvider(String),
     CopilotToken(String),
     PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: &'static str, enabled: bool },
@@ -98,6 +99,11 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::CopilotToken(value) if value.len() <= 2048 && !value.contains('\0') => {
             object.insert("copilot_token".into(), value.trim().into());
+        }
+        Change::SpeedTestProvider(value)
+            if matches!(value.as_str(), "cloudflare" | "fast" | "bredbandskollen") =>
+        {
+            object.insert("speed_test_provider".into(), value.into());
         }
         Change::PinPlaylist { id, pinned } if !id.is_empty() && id.len() <= 256 => {
             let mut items = object

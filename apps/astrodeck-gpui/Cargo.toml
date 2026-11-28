@@ -24,6 +24,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sysinfo = "0.36"
+url = "2"
 raw-window-handle = "0.6"
 astrodeck-core = { path = "../../crates/astrodeck-core" }
 astrodeck-youtube = { path = "../../crates/astrodeck-youtube" }

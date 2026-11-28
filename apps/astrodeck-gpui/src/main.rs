@@ -10,6 +10,7 @@ mod icons;
 mod media;
 mod plugins;
 mod settings;
+mod speed_test;
 mod spotify;
 mod teams;
 mod text_input;
@@ -137,6 +138,9 @@ struct Home {
     ai_usage_result: Option<Receiver<Result<ai_status::AiUsage, String>>>,
     ai_usage_error: String,
     ai_usage_busy: bool,
+    speed_updates: Option<Receiver<speed_test::SpeedProgress>>,
+    speed_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    speed_progress: Option<speed_test::SpeedProgress>,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_status: String,
@@ -658,6 +662,45 @@ impl Home {
         cx.notify();
     }
 
+    fn start_speed_test(&mut self, cx: &mut Context<Self>) {
+        if self.speed_stop.is_some() {
+            return;
+        }
+        let id = format!("gpui-{}", chrono::Utc::now().timestamp_millis());
+        let provider = self.preferences.speed_test_provider.clone();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let (tx, rx) = mpsc::channel();
+        self.speed_updates = Some(rx);
+        self.speed_stop = Some(stop);
+        self.speed_progress = Some(speed_test::SpeedProgress {
+            id: id.clone(),
+            phase: "ping".into(),
+            ping_ms: None,
+            jitter_ms: None,
+            loss_percent: None,
+            down_mbps: None,
+            up_mbps: None,
+            server: None,
+            location: None,
+            error: None,
+        });
+        std::thread::spawn(move || {
+            let _ = speed_test::run_speed_test(tx, id, provider, worker_stop);
+        });
+        cx.notify();
+    }
+
+    fn cancel_speed_test(&mut self, cx: &mut Context<Self>) {
+        if let Some(stop) = &self.speed_stop {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.speed_stop = None;
+        self.speed_updates = None;
+        self.speed_progress = None;
+        cx.notify();
+    }
+
     fn setup_teams(&mut self, cx: &mut Context<Self>) {
         if self.teams_setup_result.is_some() {
             return;
@@ -961,6 +1004,14 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_fullscreen(window);
+        if self.page != Page::Performance && self.speed_stop.is_some() {
+            if let Some(stop) = &self.speed_stop {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.speed_stop = None;
+            self.speed_updates = None;
+            self.speed_progress = None;
+        }
         let youtube_visible =
             self.youtube_job.is_some() && matches!(self.page, Page::YouTube | Page::Home);
         if self.youtube_visible != youtube_visible {
@@ -1022,6 +1073,17 @@ impl Render for Home {
                 }
                 Err(error) => self.ai_usage_error = error,
             }
+        }
+        let mut speed_finished = false;
+        if let Some(rx) = &self.speed_updates {
+            while let Ok(progress) = rx.try_recv() {
+                speed_finished = matches!(progress.phase.as_str(), "done" | "error");
+                self.speed_progress = Some(progress);
+            }
+        }
+        if speed_finished {
+            self.speed_stop = None;
+            self.speed_updates = None;
         }
         if let Some(job) = &self.teams_job {
             while let Ok(status) = job.updates.try_recv() {
@@ -1241,6 +1303,8 @@ impl Render for Home {
         {
             match result {
                 Ok(preferences) => {
+                    let copilot_token_changed =
+                        preferences.copilot_token != self.preferences.copilot_token;
                     let weather_changed = preferences.temperature_unit
                         != self.preferences.temperature_unit
                         || preferences.clock_location != self.preferences.clock_location;
@@ -1249,6 +1313,9 @@ impl Render for Home {
                     let pins_changed =
                         preferences.pinned_playlists != self.preferences.pinned_playlists;
                     self.preferences = preferences;
+                    if copilot_token_changed && self.page == Page::AiStatus {
+                        self.refresh_ai_usage(true, cx);
+                    }
                     if pins_changed {
                         if let (Some(job), Some(page)) =
                             (&self.spotify_job, &self.spotify_playlists)
@@ -1521,6 +1588,111 @@ impl Render for Home {
         } else {
             vec!["Collecting system statistics…".into()]
         };
+        let mut speed_section = div()
+            .p(px(18.))
+            .rounded(px(14.))
+            .bg(rgb(0x1b1d27))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().text_size(px(21.)).child("Internet speed"))
+            .child("Measures latency, download speed, and upload speed.");
+        speed_section = speed_section.child(
+            div().flex().gap(px(8.)).children(
+                [
+                    ("cloudflare", "Cloudflare"),
+                    ("fast", "Fast.com"),
+                    ("bredbandskollen", "Bredbandskollen"),
+                ]
+                .into_iter()
+                .map(|(provider, label)| {
+                    let selected = self.preferences.speed_test_provider == provider;
+                    let busy = self.settings_result.is_some() || self.speed_stop.is_some();
+                    let mut button = div()
+                        .id(gpui::SharedString::from(format!(
+                            "speed-provider-{provider}"
+                        )))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .rounded(px(8.))
+                        .bg(rgb(if selected { 0x35574c } else { 0x303a4a }))
+                        .child(label);
+                    if !selected && !busy {
+                        button =
+                            button
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.save_setting(
+                                        settings::Change::SpeedTestProvider(provider.to_string()),
+                                        cx,
+                                    );
+                                }));
+                    }
+                    button
+                }),
+            ),
+        );
+        if let Some(progress) = &self.speed_progress {
+            let phase = match progress.phase.as_str() {
+                "ping" => "Measuring latency…",
+                "download" => "Measuring download…",
+                "upload" => "Measuring upload…",
+                "done" => "Complete",
+                "error" => "Could not complete test",
+                _ => progress.phase.as_str(),
+            };
+            let result =
+                |value: Option<f64>| value.map_or("—".into(), |value| format!("{value:.1}"));
+            speed_section = speed_section
+                .child(phase.to_string())
+                .child(format!(
+                    "Ping  {} ms  ·  jitter  {} ms  ·  loss  {}%",
+                    result(progress.ping_ms),
+                    result(progress.jitter_ms),
+                    result(progress.loss_percent)
+                ))
+                .child(format!(
+                    "Download  {} Mbps  ·  upload  {} Mbps",
+                    result(progress.down_mbps),
+                    result(progress.up_mbps)
+                ))
+                .when_some(progress.server.clone(), |view, server| {
+                    view.child(format!(
+                        "{}{}",
+                        server,
+                        progress
+                            .location
+                            .as_ref()
+                            .map(|location| format!(" · {location}"))
+                            .unwrap_or_default()
+                    ))
+                })
+                .when_some(progress.error.clone(), |view, error| {
+                    view.child(div().text_color(rgb(0xe2a3a3)).child(error))
+                });
+        }
+        let speed_busy = self.speed_stop.is_some();
+        speed_section = speed_section.child(
+            div()
+                .id("speed-test-action")
+                .px(px(14.))
+                .py(px(9.))
+                .rounded(px(8.))
+                .bg(rgb(if speed_busy { 0x653b43 } else { 0x35574c }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if speed_busy {
+                        this.cancel_speed_test(cx);
+                    } else {
+                        this.start_speed_test(cx);
+                    }
+                }))
+                .child(if speed_busy {
+                    "Cancel test"
+                } else {
+                    "Run speed test"
+                }),
+        );
         let panel = div()
             .id("performance-panel")
             .flex()
@@ -1532,7 +1704,8 @@ impl Render for Home {
             .text_color(rgb(0xf5f5f7))
             .text_size(px(20.))
             .child(div().text_size(px(32.)).child("Performance"))
-            .children(details.into_iter().map(|line| div().child(line)));
+            .children(details.into_iter().map(|line| div().child(line)))
+            .child(speed_section);
         let weather_enabled = !self
             .preferences
             .disabled_apps
@@ -4436,6 +4609,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         ai_usage_result: None,
                         ai_usage_error: String::new(),
                         ai_usage_busy: false,
+                        speed_updates: None,
+                        speed_stop: None,
+                        speed_progress: None,
                         spotify_playlist_name: Some(
                             cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
                         ),
@@ -4667,6 +4843,9 @@ mod tests {
             ai_usage_result: None,
             ai_usage_error: String::new(),
             ai_usage_busy: false,
+            speed_updates: None,
+            speed_stop: None,
+            speed_progress: None,
             spotify_playlist_name: None,
             spotify_playlist_creating: false,
         };
