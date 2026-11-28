@@ -24,15 +24,17 @@ seeking, shuffle, like, lyrics, and volume controls. It can show Spotify's queue
 and edit AstroDeck's local queue.
 The full player layout is not yet ported. Spotify sign-in and playback have not yet been
 verified in a live account.
-Weather uses the existing GeoJS and Open-Meteo
-providers and now shows basic condition icons, but the browser geolocation
-fallback and animated backgrounds are not yet ported. Its appearance is not yet a
-match for the Tauri app. Keep using the existing app for normal operation.
+Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
+search for a place and choose a result, or return to device location. The browser
+geolocation fallback and animated backgrounds are not yet ported. Its appearance
+is not yet a match for the Tauri app. Keep using the existing app for normal
+operation.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
 not coordinate simultaneous preference, guest-library, or Spotify data writes.
-Avoid using the same settings or music services in both at the same time. Most settings, including location editing, are not yet
-available in GPUI. The GPUI Windows startup entry is separate from Tauri's;
+Avoid using the same settings or music services in both at the same time. Most
+appearance and integration settings are not yet available in GPUI. The GPUI
+Windows startup entry is separate from Tauri's;
 enabling or disabling it does not change the Tauri entry. Debug builds cannot
 be added to startup.
 

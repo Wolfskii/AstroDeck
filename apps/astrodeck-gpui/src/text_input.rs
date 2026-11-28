@@ -71,6 +71,13 @@ impl TextInput {
         self.marked_range = None;
         cx.notify();
     }
+    pub fn set_text(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.content = value.to_string().into();
+        self.selected_range = value.len()..value.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus_handle.is_focused(window)
     }

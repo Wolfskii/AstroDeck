@@ -117,6 +117,9 @@ struct Home {
     spotify_signing_in: bool,
     spotify_visible: bool,
     location_input: Option<gpui::Entity<text_input::TextInput>>,
+    location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
+    location_matches: Vec<weather::Place>,
+    location_status: String,
 }
 
 struct WeatherJob {
@@ -501,6 +504,41 @@ impl Home {
         self.settings_result = Some(rx);
         self.settings_status = "Saving…".into();
         cx.notify();
+    }
+    fn search_location(&mut self, cx: &mut Context<Self>) {
+        if self.location_lookup.is_some() || self.settings_result.is_some() {
+            return;
+        }
+        let query = self
+            .location_input
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if query.is_empty() {
+            self.location_matches.clear();
+            self.location_status = "Using device location".into();
+            self.save_setting(settings::Change::ClockLocation(String::new()), cx);
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(weather::search_places(&query));
+        });
+        self.location_lookup = Some(rx);
+        self.location_matches.clear();
+        self.location_status = "Looking up places…".into();
+        cx.notify();
+    }
+    fn choose_location(&mut self, place: weather::Place, cx: &mut Context<Self>) {
+        let value = place.display_name();
+        self.location_matches.clear();
+        self.location_status.clear();
+        self.save_setting(settings::Change::ClockLocation(value.clone()), cx);
+        if let Some(input) = &self.location_input {
+            input.update(cx, |input, cx| input.set_text(&value, cx));
+        }
     }
     fn resume_teams(&mut self) {
         if self.page != Page::Teams || self.teams_job.is_some() {
@@ -912,6 +950,27 @@ impl Render for Home {
                         self.spotify_message = error;
                     }
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
+                }
+            }
+        }
+        if let Some(result) = self
+            .location_lookup
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.location_lookup = None;
+            match result {
+                Ok(places) if places.is_empty() => {
+                    self.location_status = "No matching place. Try a city name.".into();
+                    self.location_matches.clear();
+                }
+                Ok(places) => {
+                    self.location_matches = places;
+                    self.location_status = "Choose a place to save it.".into();
+                }
+                Err(error) => {
+                    self.location_status = error;
+                    self.location_matches.clear();
                 }
             }
         }
@@ -2648,28 +2707,71 @@ impl Render for Home {
                     .child("Weather location (blank uses device location)"),
             );
         if let Some(input) = &self.location_input {
+            settings_view = settings_view
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-location")
+                                .cursor_pointer()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.search_location(cx);
+                                }))
+                                .child(if self.location_lookup.is_some() {
+                                    "Searching…"
+                                } else {
+                                    "Search places"
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("use-automatic-location")
+                        .cursor_pointer()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.location_matches.clear();
+                            this.location_status = "Using device location".into();
+                            if let Some(input) = &this.location_input {
+                                input.update(cx, |input, cx| input.clear(cx));
+                            }
+                            this.save_setting(settings::Change::ClockLocation(String::new()), cx);
+                        }))
+                        .child("Use device location"),
+                );
+        }
+        if !self.location_status.is_empty() {
             settings_view = settings_view.child(
                 div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-location")
-                            .cursor_pointer()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.location_input {
-                                    let value = input.read(cx).text();
-                                    this.save_setting(settings::Change::ClockLocation(value), cx);
-                                }
-                            }))
-                            .child("Save location"),
-                    ),
+                    .text_color(rgb(0xbec2ca))
+                    .child(self.location_status.clone()),
+            );
+        }
+        for (index, place) in self.location_matches.iter().cloned().enumerate() {
+            let label = place.display_name();
+            settings_view = settings_view.child(
+                div()
+                    .id(gpui::SharedString::from(format!("location-match-{index}")))
+                    .cursor_pointer()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x303a4a))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_location(place.clone(), cx);
+                    }))
+                    .child(label),
             );
         }
         settings_view = settings_view
@@ -3382,6 +3484,9 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_signing_in: false,
                         spotify_visible: false,
                         location_input: Some(location_input),
+                        location_lookup: None,
+                        location_matches: Vec::new(),
+                        location_status: String::new(),
                         spotify_playlist_name: Some(
                             cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
                         ),
@@ -3592,6 +3697,9 @@ mod tests {
             spotify_signing_in: false,
             spotify_visible: false,
             location_input: None,
+            location_lookup: None,
+            location_matches: Vec::new(),
+            location_status: String::new(),
             spotify_playlist_name: None,
             spotify_playlist_creating: false,
         };

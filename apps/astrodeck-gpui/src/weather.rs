@@ -22,6 +22,27 @@ pub struct WeatherDay {
     pub rain_chance: Option<f64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub name: String,
+    pub admin: String,
+    pub country: String,
+}
+
+impl Place {
+    pub fn display_name(&self) -> String {
+        [
+            self.name.as_str(),
+            self.admin.as_str(),
+            self.country.as_str(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+    }
+}
+
 fn label(code: i64) -> &'static str {
     match code {
         0 => "Clear",
@@ -82,6 +103,63 @@ fn parse_place(value: &Value, local: bool) -> Option<(String, f64, f64)> {
         return None;
     }
     Some((name.trim().to_string(), latitude, longitude))
+}
+
+pub fn search_places(query: &str) -> Result<Vec<Place>, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| "Location lookup failed.".to_string())?;
+    let data: Value = client
+        .get("https://geocoding-api.open-meteo.com/v1/search")
+        .query(&[
+            ("name", query),
+            ("count", "5"),
+            ("language", "en"),
+            ("format", "json"),
+        ])
+        .send()
+        .map_err(|_| "Location lookup failed.".to_string())?
+        .error_for_status()
+        .map_err(|_| "Location lookup failed.".to_string())?
+        .json()
+        .map_err(|_| "Location lookup failed.".to_string())?;
+    let Some(results) = data.get("results").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    Ok(results
+        .iter()
+        .filter_map(|item| {
+            let latitude = coordinate(item.get("latitude")?)?;
+            let longitude = coordinate(item.get("longitude")?)?;
+            if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+                return None;
+            }
+            let name = item.get("name")?.as_str()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some(Place {
+                name: name.to_string(),
+                admin: item
+                    .get("admin1")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                country: item
+                    .get("country")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            })
+        })
+        .collect())
 }
 
 fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
