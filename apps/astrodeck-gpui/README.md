@@ -8,7 +8,8 @@ fullscreen and taskbar options, temperature units, clock color presets and
 custom hex colors, and
 visibility of the available apps. F11 toggles fullscreen and Escape exits it.
 It supports clock digit outlines, custom clock colors and backgrounds, and a
-custom Home weather-card color. On Windows
+custom Home weather-card color. The outline color and width are adjustable in
+Settings. On Windows
 it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
 `~/AstroDeck/plugins` at startup and can execute their declarative open and

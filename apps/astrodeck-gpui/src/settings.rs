@@ -15,6 +15,8 @@ pub enum Change {
     ClockColor(String),
     ClockBackgroundColor(String),
     ClockBorder(bool),
+    ClockBorderColor(String),
+    ClockBorderWidth(u8),
     WeatherCard(bool),
     WeatherCardColor(String),
     ClockBackground(bool),
@@ -65,6 +67,12 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::ClockBorder(value) => {
             object.insert("clock_digit_border".into(), value.into());
+        }
+        Change::ClockBorderColor(value) if valid_hex_color(&value) => {
+            object.insert("clock_digit_border_color".into(), value.into());
+        }
+        Change::ClockBorderWidth(value) if (1..=8).contains(&value) => {
+            object.insert("clock_digit_border_width".into(), value.into());
         }
         Change::WeatherCard(value) => {
             object.insert("clock_weather_card".into(), value.into());

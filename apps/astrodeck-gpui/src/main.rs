@@ -122,6 +122,7 @@ struct Home {
     spotify_visible: bool,
     location_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    clock_border_color_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_background_input: Option<gpui::Entity<text_input::TextInput>>,
     weather_card_color_input: Option<gpui::Entity<text_input::TextInput>>,
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
@@ -3016,21 +3017,71 @@ impl Render for Home {
                     ),
             );
         }
+        settings_view = settings_view.child(setting_button(
+            cx,
+            "clock-border",
+            format!(
+                "Clock digit outline: {}",
+                if self.preferences.clock_digit_border {
+                    "On"
+                } else {
+                    "Off"
+                }
+            ),
+            settings::Change::ClockBorder(!self.preferences.clock_digit_border),
+            ready,
+        ));
+        settings_view =
+            settings_view.child(div().text_color(rgb(0xbec2ca)).child("Clock outline width"));
+        settings_view = settings_view.child(div().flex().gap(px(10.)).children(
+            [2u8, 4, 6, 8].into_iter().map(|width| {
+                setting_button(
+                    cx,
+                    match width {
+                        2 => "clock-outline-width-2",
+                        4 => "clock-outline-width-4",
+                        6 => "clock-outline-width-6",
+                        _ => "clock-outline-width-8",
+                    },
+                    format!("{width}px"),
+                    settings::Change::ClockBorderWidth(width),
+                    ready,
+                )
+            }),
+        ));
+        settings_view = settings_view.child(
+            div()
+                .text_color(rgb(0xbec2ca))
+                .child("Clock outline color (#RRGGBB)"),
+        );
+        if let Some(input) = &self.clock_border_color_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-clock-outline-color")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(input) = &this.clock_border_color_input {
+                                    this.save_setting(
+                                        settings::Change::ClockBorderColor(input.read(cx).text()),
+                                        cx,
+                                    );
+                                }
+                            }))
+                            .child("Save outline color"),
+                    ),
+            );
+        }
         settings_view = settings_view
-            .child(setting_button(
-                cx,
-                "clock-border",
-                format!(
-                    "Clock digit outline: {}",
-                    if self.preferences.clock_digit_border {
-                        "On"
-                    } else {
-                        "Off"
-                    }
-                ),
-                settings::Change::ClockBorder(!self.preferences.clock_digit_border),
-                ready,
-            ))
             .child(setting_button(
                 cx,
                 "weather-card",
@@ -3728,6 +3779,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let clock_color_input = cx.new(|cx| {
                         text_input::TextInput::with_text("#f3d37a", &clock_color_value, cx)
                     });
+                    let clock_border_color_value = preferences.clock_digit_border_color.clone();
+                    let clock_border_color_input = cx.new(|cx| {
+                        text_input::TextInput::with_text("#111111", &clock_border_color_value, cx)
+                    });
                     let clock_background_value = preferences.clock_bg_color.clone();
                     let clock_background_input = cx.new(|cx| {
                         text_input::TextInput::with_text("#3b82f6", &clock_background_value, cx)
@@ -3798,6 +3853,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_visible: false,
                         location_input: Some(location_input),
                         clock_color_input: Some(clock_color_input),
+                        clock_border_color_input: Some(clock_border_color_input),
                         clock_background_input: Some(clock_background_input),
                         weather_card_color_input: Some(weather_card_color_input),
                         location_lookup: None,
@@ -4018,6 +4074,7 @@ mod tests {
             spotify_visible: false,
             location_input: None,
             clock_color_input: None,
+            clock_border_color_input: None,
             clock_background_input: None,
             weather_card_color_input: None,
             location_lookup: None,
