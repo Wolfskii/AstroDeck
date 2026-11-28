@@ -25,8 +25,9 @@ account, browse and pin playlists, create playlists, add the current track to a
 playlist, and offer basic playback,
 seeking, shuffle, like, lyrics, and volume controls. It can show Spotify's queue
 and edit AstroDeck's local queue.
-The full player layout is not yet ported. Spotify sign-in and playback have not yet been
-verified in a live account.
+The full player layout is not yet ported. Spotify Settings can choose official or
+custom client authentication and save a developer Client ID. Sign-in and playback
+have not yet been verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
 search for a place and choose a result, or return to device location. The browser
 geolocation fallback and animated backgrounds are not yet ported. Its appearance

@@ -30,6 +30,8 @@ pub enum Command {
     CreatePlaylist(String),
     AddCurrentToPlaylist(String),
     StopLocal,
+    SaveClientId(String),
+    SetAuthMode(service::SpotifyAuthMode),
 }
 
 pub enum Update {
@@ -40,6 +42,7 @@ pub enum Update {
     Artwork(String, Option<Arc<gpui::RenderImage>>),
     Action(Result<(), String>),
     SigningIn(bool),
+    ClientConfig(service::SpotifyClientConfigResponse),
 }
 
 pub struct SpotifyJob {
@@ -83,6 +86,9 @@ pub fn start(
                 let _ = tx.send(Update::Status(Err(error)));
                 return;
             }
+            let _ = tx.send(Update::ClientConfig(service::get_client_config_for_ui(
+                &state,
+            )));
             let signing_in = Arc::new(AtomicBool::new(false));
             let mut visible = false;
             loop {
@@ -107,6 +113,26 @@ pub fn start(
                             let _ =
                                 tx.send(Update::Playlists(service::list_playlists(&state, 0, 50)));
                         }
+                    }
+                    Command::SaveClientId(client_id) => {
+                        let result = service::set_client_id_from_settings(&state, &client_id);
+                        if result.is_ok() {
+                            let _ = tx.send(Update::ClientConfig(
+                                service::get_client_config_for_ui(&state),
+                            ));
+                            let _ = tx.send(Update::Status(service::get_status(&state)));
+                        }
+                        let _ = tx.send(Update::Action(result));
+                    }
+                    Command::SetAuthMode(mode) => {
+                        let result = service::set_auth_mode_from_settings(&state, mode);
+                        if result.is_ok() {
+                            let _ = tx.send(Update::ClientConfig(
+                                service::get_client_config_for_ui(&state),
+                            ));
+                            let _ = tx.send(Update::Status(service::get_status(&state)));
+                        }
+                        let _ = tx.send(Update::Action(result));
                     }
                     Command::Playlists(offset) => {
                         let _ = tx.send(Update::Playlists(service::list_playlists(
@@ -256,6 +282,8 @@ pub fn start(
                             | Command::Artwork(_)
                             | Command::CreatePlaylist(_)
                             | Command::AddCurrentToPlaylist(_)
+                            | Command::SaveClientId(_)
+                            | Command::SetAuthMode(_)
                             | Command::SignIn => unreachable!(),
                         };
                         if result.is_ok() {

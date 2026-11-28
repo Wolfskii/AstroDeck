@@ -110,6 +110,7 @@ struct Home {
     youtube_art: Option<std::sync::Arc<gpui::RenderImage>>,
     spotify_job: Option<spotify::SpotifyJob>,
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
+    spotify_client_config: Option<astrodeck_spotify::spotify::SpotifyClientConfigResponse>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
     spotify_queue: Option<astrodeck_spotify::spotify::SpotifyQueueView>,
     spotify_lyrics: Option<astrodeck_spotify::spotify::SpotifyTrackLyrics>,
@@ -118,10 +119,12 @@ struct Home {
     spotify_playlist_name: Option<gpui::Entity<text_input::TextInput>>,
     spotify_playlist_creating: bool,
     spotify_message: String,
+    spotify_config_busy: bool,
     spotify_signing_in: bool,
     spotify_visible: bool,
     location_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_color_input: Option<gpui::Entity<text_input::TextInput>>,
+    spotify_client_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_border_color_input: Option<gpui::Entity<text_input::TextInput>>,
     clock_background_input: Option<gpui::Entity<text_input::TextInput>>,
     weather_card_color_input: Option<gpui::Entity<text_input::TextInput>>,
@@ -390,11 +393,7 @@ impl Home {
         };
         cx.notify();
     }
-    fn show_spotify(&mut self, cx: &mut Context<Self>) {
-        self.page = Page::Spotify;
-        self.pause_teams();
-        self.pause_sampling();
-        self.plugin_image_updates = None;
+    fn ensure_spotify(&mut self) {
         if self.spotify_job.is_none() {
             let preferences = settings::path();
             if let Some(base) = preferences.as_ref().and_then(|path| path.parent()) {
@@ -406,6 +405,13 @@ impl Home {
                 self.spotify_message = "Could not locate Spotify's data directory.".into();
             }
         }
+    }
+    fn show_spotify(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Spotify;
+        self.pause_teams();
+        self.pause_sampling();
+        self.plugin_image_updates = None;
+        self.ensure_spotify();
         if self.spotify_job.is_some() {
             self.send_spotify(spotify::Command::Refresh, cx);
         } else {
@@ -489,6 +495,7 @@ impl Home {
     }
     fn show_settings(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Settings;
+        self.ensure_spotify();
         self.teams_setup_status = astrodeck_core::teams::setup_status();
         self.pause_teams();
         self.pause_sampling();
@@ -990,6 +997,7 @@ impl Render for Home {
                         }
                     }
                     spotify::Update::Action(Ok(())) => {
+                        self.spotify_config_busy = false;
                         self.spotify_message.clear();
                         if self.spotify_playlist_creating {
                             self.spotify_playlist_creating = false;
@@ -999,10 +1007,19 @@ impl Render for Home {
                         }
                     }
                     spotify::Update::Action(Err(error)) => {
+                        self.spotify_config_busy = false;
                         self.spotify_playlist_creating = false;
                         self.spotify_message = error;
                     }
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
+                    spotify::Update::ClientConfig(config) => {
+                        if let Some(input) = &self.spotify_client_input {
+                            input.update(cx, |input, cx| {
+                                input.set_text(&config.client_id, cx);
+                            });
+                        }
+                        self.spotify_client_config = Some(config);
+                    }
                 }
             }
         }
@@ -3210,6 +3227,123 @@ impl Render for Home {
                     }),
             );
         }
+        let spotify_locked = self
+            .spotify_client_config
+            .as_ref()
+            .is_some_and(|config| config.locked_by_env);
+        let spotify_mode = self
+            .spotify_client_config
+            .as_ref()
+            .map(|config| match config.auth_mode {
+                astrodeck_spotify::spotify::SpotifyAuthMode::Official => "Official desktop sign-in",
+                astrodeck_spotify::spotify::SpotifyAuthMode::Custom => "Custom Web API client",
+            })
+            .unwrap_or("Loading Spotify sign-in settings…");
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Spotify sign-in"))
+            .child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child(format!("Current method: {spotify_mode}")),
+            );
+        if spotify_locked {
+            settings_view = settings_view.child(
+                div()
+                    .text_color(rgb(0xbec2ca))
+                    .child("SPOTIFY_CLIENT_ID is set in the environment."),
+            );
+        }
+        if let Some(input) = &self.spotify_client_input {
+            settings_view = settings_view.child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                    .child(
+                        div()
+                            .id("save-spotify-client-id")
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x303a4a))
+                            .when(
+                                self.spotify_client_config.is_some()
+                                    && !spotify_locked
+                                    && !self.spotify_config_busy,
+                                |button| {
+                                    button.cursor_pointer().on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            if let Some(input) = &this.spotify_client_input {
+                                                this.spotify_config_busy = true;
+                                                this.send_spotify(
+                                                    spotify::Command::SaveClientId(
+                                                        input.read(cx).text(),
+                                                    ),
+                                                    cx,
+                                                );
+                                            }
+                                        },
+                                    ))
+                                },
+                            )
+                            .child(if self.spotify_config_busy {
+                                "Saving…"
+                            } else {
+                                "Save Client ID"
+                            }),
+                    ),
+            );
+        }
+        settings_view = settings_view.child(
+            div().flex().gap(px(10.)).children(
+                [
+                    (
+                        "spotify-auth-official",
+                        "Official login",
+                        astrodeck_spotify::spotify::SpotifyAuthMode::Official,
+                    ),
+                    (
+                        "spotify-auth-custom",
+                        "Custom API",
+                        astrodeck_spotify::spotify::SpotifyAuthMode::Custom,
+                    ),
+                ]
+                .into_iter()
+                .map(|(id, label, mode)| {
+                    let enabled = !spotify_locked
+                        && !self.spotify_config_busy
+                        && self
+                            .spotify_client_config
+                            .as_ref()
+                            .is_some_and(|config| config.auth_mode != mode);
+                    let mut button = div()
+                        .id(id)
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .child(label);
+                    if enabled {
+                        button =
+                            button
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.spotify_config_busy = true;
+                                    this.send_spotify(spotify::Command::SetAuthMode(mode), cx);
+                                }));
+                    }
+                    button
+                }),
+            ),
+        );
+        if !self.spotify_message.is_empty() {
+            settings_view = settings_view.child(
+                div()
+                    .text_color(rgb(0xe4a5a5))
+                    .child(self.spotify_message.clone()),
+            );
+        }
         settings_view = settings_view.child(div().text_size(px(18.)).child("Apps"));
         for (id, label) in [
             ("spotify", "Spotify"),
@@ -3771,6 +3905,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
                     let youtube_playlist_name =
                         cx.new(|cx| text_input::TextInput::new("New playlist name", cx));
+                    let spotify_client_input =
+                        cx.new(|cx| text_input::TextInput::new("Spotify Web API Client ID", cx));
                     let location_value = preferences.clock_location.clone();
                     let location_input = cx.new(|cx| {
                         text_input::TextInput::with_text("City or region", &location_value, cx)
@@ -3843,15 +3979,18 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_art: None,
                         spotify_job: None,
                         spotify_status: None,
+                        spotify_client_config: None,
                         spotify_playlists: None,
                         spotify_queue: None,
                         spotify_lyrics: None,
                         spotify_art_url: None,
                         spotify_art: None,
                         spotify_message: String::new(),
+                        spotify_config_busy: false,
                         spotify_signing_in: false,
                         spotify_visible: false,
                         location_input: Some(location_input),
+                        spotify_client_input: Some(spotify_client_input),
                         clock_color_input: Some(clock_color_input),
                         clock_border_color_input: Some(clock_border_color_input),
                         clock_background_input: Some(clock_background_input),
@@ -4064,15 +4203,18 @@ mod tests {
             youtube_art: None,
             spotify_job: None,
             spotify_status: None,
+            spotify_client_config: None,
             spotify_playlists: None,
             spotify_queue: None,
             spotify_lyrics: None,
             spotify_art_url: None,
             spotify_art: None,
             spotify_message: String::new(),
+            spotify_config_busy: false,
             spotify_signing_in: false,
             spotify_visible: false,
             location_input: None,
+            spotify_client_input: None,
             clock_color_input: None,
             clock_border_color_input: None,
             clock_background_input: None,
