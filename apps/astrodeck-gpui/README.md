@@ -16,8 +16,8 @@ hide there when the window is closed. It loads external grid plugins from
 launch actions and display raster or SVG button images. External grid plugins
 reload every three seconds. Automatic scene switching evaluates the shared
 plugin process and window-title triggers every two seconds, selects the highest
-priority match, and can be enabled per scene in Settings. Teams, Spotify, VS Code,
-and external grid scenes are supported. System media currently
+priority match, and can be enabled per scene in Settings. Teams, Spotify, local
+system media, VS Code, and external grid scenes are supported. System media currently
 supports title, artist, artwork, previous/play/next, timed seeking, and system
 volume on Windows. Sliders and non-Windows media support are still missing.
 YouTube Music can search, save songs to the existing guest library, play songs

@@ -11,6 +11,7 @@ fn builtins() -> Vec<PluginConfig> {
     [
         include_str!("../../../plugins/teams/plugin.json"),
         include_str!("../../../plugins/spotify/plugin.json"),
+        include_str!("../../../plugins/media/plugin.json"),
         include_str!("../../../plugins/vscode/plugin.json"),
     ]
     .into_iter()
@@ -22,10 +23,17 @@ pub fn start(path: Option<PathBuf>, updates: SyncSender<Option<String>>) {
     std::thread::spawn(move || {
         let mut system = System::new();
         let mut plugins = builtins();
+        let media_job = crate::media::start();
+        let mut local_media: Option<crate::media::Snapshot> = None;
         let mut last_external_refresh = std::time::Instant::now();
         let mut last_scene: Option<String> = None;
         loop {
             system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            while let Ok(update) = media_job.updates.try_recv() {
+                if let Ok(snapshot) = update {
+                    local_media = snapshot;
+                }
+            }
             if last_external_refresh.elapsed() >= Duration::from_secs(3) {
                 plugins = builtins();
                 plugins.extend(crate::plugins::load_external());
@@ -37,6 +45,10 @@ pub fn start(path: Option<PathBuf>, updates: SyncSender<Option<String>>) {
                 .and_then(|path| load_preferences(path).ok())
                 .unwrap_or_else(AppPreferences::default);
             let context = collect_context(&system);
+            let spotify_detected = plugins
+                .iter()
+                .find(|plugin| plugin.id == "spotify")
+                .is_some_and(|plugin| should_match_plugin(plugin, false, &context));
             let scene = plugins
                 .iter()
                 .filter(|plugin| {
@@ -47,7 +59,15 @@ pub fn start(path: Option<PathBuf>, updates: SyncSender<Option<String>>) {
                             .copied()
                             .unwrap_or(true)
                 })
-                .filter(|plugin| should_match_plugin(plugin, false, &context))
+                .filter(|plugin| {
+                    if plugin.id == "media" {
+                        local_media
+                            .as_ref()
+                            .is_some_and(|snapshot| snapshot.playing || !spotify_detected)
+                    } else {
+                        should_match_plugin(plugin, false, &context)
+                    }
+                })
                 .max_by_key(|plugin| plugin.priority)
                 .map(|plugin| plugin.id.clone());
 

@@ -1773,6 +1773,7 @@ impl Render for Home {
                 match scene.as_deref() {
                     Some("teams") if self.page != Page::Teams => self.show_teams(cx),
                     Some("spotify") if self.page != Page::Spotify => self.show_spotify(cx),
+                    Some("media") if self.page != Page::Media => self.show_media(cx),
                     Some("vscode") if self.page != Page::Editor => self.show_editor(cx),
                     Some(id) => {
                         if let Some(index) = self.plugins.iter().position(|plugin| plugin.id == id)
@@ -4210,6 +4211,7 @@ impl Render for Home {
         let auto_switch_scenes = [
             ("teams", "Teams"),
             ("spotify", "Spotify"),
+            ("media", "System media"),
             ("vscode", "VS Code"),
         ];
         for (id, label) in auto_switch_scenes {
