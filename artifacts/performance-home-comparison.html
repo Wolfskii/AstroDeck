@@ -1,0 +1,8 @@
+<html><head><style>
+body{font:15px/1.5 Segoe UI,Arial,sans-serif;background:#101116;color:#f5f5f7;margin:32px}
+h1{font-size:24px}p{color:#b9c0cc;max-width:900px}
+table{border-collapse:collapse;min-width:760px;background:#181b23;border:1px solid #303746;border-radius:10px;overflow:hidden}
+th,td{text-align:right;padding:12px 16px;border-bottom:1px solid #303746}
+th{background:#252b38;color:#dce7f6}th:first-child,td:first-child{text-align:left}
+tr:last-child td{font-weight:600;color:#8dd9f3;border-bottom:0}
+</style></head><body><h1>AstroDeck desktop resource comparison</h1><p>Captured 2026-11-28 23:26 +01:00. Attached to existing process trees (Tauri PID 30256, GPUI PID 31532). Windows process tree; 30 one-second samples after 10 seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p> <table> <colgroup><col/><col/><col/><col/><col/><col/><col/></colgroup> <tr><th>Build</th><th>CPU avg</th><th>CPU peak</th><th>GPU avg</th><th>GPU peak</th><th>RAM avg</th><th>RAM peak</th></tr> <tr><td>Tauri</td><td>1.8%</td><td>2.0%</td><td>11.3%</td><td>19.0%</td><td>484.8 MiB</td><td>487.8 MiB</td></tr> <tr><td>GPUI</td><td>0.1%</td><td>1.0%</td><td>0.0%</td><td>1.0%</td><td>114.6 MiB</td><td>115.0 MiB</td></tr> <tr><td>GPUI minus Tauri</td><td>-1.7 pp</td><td>-1.0 pp</td><td>-11.3 pp</td><td>-18.0 pp</td><td>-370.2 MiB</td><td>-372.8 MiB</td></tr> </table></body></html>

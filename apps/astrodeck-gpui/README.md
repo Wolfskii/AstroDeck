@@ -109,20 +109,23 @@ installer, and other visual and interaction details are missing.
 
 ## Windows resource comparison
 
-The current Windows active Spotify process-tree sample is
-recorded in the [migration comparison](../../docs/gpui-migration-measurement.md).
-The active Spotify sample uses the same paused track in each player, but GPUI
-still lacks Tauri's WebGL scene effects, so the GPU result is not a like-for-like
-visual workload. The sampler can launch release binaries separately or attach
-to two already-running apps after placing them on the same page and workload:
+The current Windows Home process-tree sample is recorded in the
+[migration comparison](../../docs/gpui-migration-measurement.md). Both apps
+showed the same paused system-media track and Overcast conditions, although
+temperature rounded one degree differently. GPUI still lacks Tauri's WebGL
+scene effects, so the GPU result is not a like-for-like visual workload. The
+sampler can launch release binaries separately or attach to two already-running
+apps after placing them on the same page and workload:
 
 ```powershell
+$tauriPid = (Get-Process astrodeck | Select-Object -First 1).Id
+$gpuiPid = (Get-Process astrodeck-gpui | Select-Object -First 1).Id
 ./scripts/compare-desktop-performance.ps1 `
   -TauriExecutable ./src-tauri/target/release/astrodeck.exe `
   -GpuiExecutable ./apps/astrodeck-gpui/target/release/astrodeck-gpui.exe `
-  -TauriProcessId 30256 -GpuiProcessId 45656 `
+  -TauriProcessId $tauriPid -GpuiProcessId $gpuiPid `
   -WarmupSeconds 10 -Seconds 30 `
-  -OutputPath ./artifacts/performance-spotify-comparison.html
+  -OutputPath ./artifacts/performance-home-comparison.html
 ```
 
 It reports average and peak CPU, GPU, and resident memory for each process tree,
