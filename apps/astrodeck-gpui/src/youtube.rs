@@ -10,6 +10,7 @@ use std::{
 #[derive(Clone)]
 pub enum Command {
     RefreshLibrary,
+    SetVisible(bool),
     Search(String),
     Save(YouTubeSearchTrack),
     CreatePlaylist(String),
@@ -21,6 +22,9 @@ pub enum Command {
     Previous,
     Next,
     Volume(u8),
+    Seek(u64),
+    Shuffle,
+    SetSaved(bool),
 }
 
 pub enum Update {
@@ -61,8 +65,23 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                 None,
             );
             service::publish_status(&state);
-            while let Ok(command) = rx.recv() {
+            let mut visible = false;
+            loop {
+                let command = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+                    Ok(command) => command,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if visible {
+                            let status = service::status(&state);
+                            if status.is_playing {
+                                let _ = tx.send(Update::Status(status));
+                            }
+                        }
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
                 match command {
+                    Command::SetVisible(value) => visible = value,
                     Command::RefreshLibrary => {
                         let _ = tx.send(Update::Library(service::get_library(&state)));
                     }
@@ -124,6 +143,15 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             }
                         }
                     }
+                    Command::SetSaved(saved) => match service::set_saved(&state, saved) {
+                        Ok(_) => {
+                            let _ = tx.send(Update::Library(service::get_library(&state)));
+                            let _ = tx.send(Update::Action(Ok(())));
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Update::Action(Err(error)));
+                        }
+                    },
                     action => {
                         let result = match action {
                             Command::Play(track, playlist) => {
@@ -139,12 +167,16 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             Command::Volume(value) => {
                                 service::set_volume(&state, value).map(|_| ())
                             }
+                            Command::Seek(position) => service::seek(&state, position),
+                            Command::Shuffle => service::toggle_shuffle(&state).map(|_| ()),
                             Command::RefreshLibrary
+                            | Command::SetVisible(_)
                             | Command::Search(_)
                             | Command::Save(_)
                             | Command::CreatePlaylist(_)
                             | Command::AddToPlaylist(_, _)
-                            | Command::RemoveFromPlaylist(_, _) => {
+                            | Command::RemoveFromPlaylist(_, _)
+                            | Command::SetSaved(_) => {
                                 unreachable!()
                             }
                         };
@@ -160,6 +192,24 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shuffle_updates_status_without_starting_audio() {
+        let temp = tempfile::tempdir().unwrap();
+        let job = start(Some(temp.path().to_path_buf())).unwrap();
+        job.send(Command::Shuffle).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match job
+                .updates
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+            {
+                Update::Status(status) if status.is_shuffle => break,
+                Update::Action(Err(error)) => panic!("shuffle failed: {error}"),
+                _ => {}
+            }
+        }
+    }
     #[test]
     fn worker_reads_saved_guest_library_without_network_or_playback() {
         let temp = tempfile::tempdir().unwrap();

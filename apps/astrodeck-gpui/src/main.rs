@@ -103,6 +103,7 @@ struct Home {
     youtube_add_track: Option<astrodeck_youtube::YouTubeSearchTrack>,
     youtube_playlist_creating: bool,
     youtube_scroll: gpui::ScrollHandle,
+    youtube_visible: bool,
     spotify_job: Option<spotify::SpotifyJob>,
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
@@ -710,6 +711,16 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_fullscreen(window);
+        let youtube_visible =
+            self.youtube_job.is_some() && matches!(self.page, Page::YouTube | Page::Home);
+        if self.youtube_visible != youtube_visible {
+            self.youtube_visible = youtube_visible;
+            if let Some(job) = &self.youtube_job {
+                if let Err(error) = job.send(youtube::Command::SetVisible(youtube_visible)) {
+                    self.youtube_message = error;
+                }
+            }
+        }
         let spotify_visible = self.page == Page::Spotify;
         if self.spotify_visible != spotify_visible {
             self.spotify_visible = spotify_visible;
@@ -1290,6 +1301,85 @@ impl Render for Home {
                     )
                     .child(status.current_artist_name.clone().unwrap_or_default())
                     .child(youtube_controls(cx, "youtube", status.is_playing))
+                    .child({
+                        let saved = status.is_current_track_saved;
+                        let shuffle = status.is_shuffle;
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .id("youtube-like")
+                                    .cursor_pointer()
+                                    .p(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x38383d))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.send_youtube(youtube::Command::SetSaved(!saved), cx)
+                                    }))
+                                    .child(if saved { "Unlike" } else { "Like" }),
+                            )
+                            .child(
+                                div()
+                                    .id("youtube-shuffle")
+                                    .cursor_pointer()
+                                    .p(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x38383d))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.send_youtube(youtube::Command::Shuffle, cx)
+                                    }))
+                                    .child(if shuffle {
+                                        "Shuffle: on"
+                                    } else {
+                                        "Shuffle: off"
+                                    }),
+                            )
+                    })
+                    .when_some(status.progress_ms, |view, position| {
+                        let earlier = position.saturating_sub(15_000);
+                        let later = status
+                            .duration_ms
+                            .map_or(position.saturating_add(15_000), |duration| {
+                                position.saturating_add(15_000).min(duration)
+                            });
+                        let clock = |ms: u64| format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60);
+                        let time = status.duration_ms.map_or_else(
+                            || clock(position),
+                            |end| format!("{} / {}", clock(position), clock(end)),
+                        );
+                        view.child(
+                            div()
+                                .flex()
+                                .gap(px(12.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .id("youtube-seek-back")
+                                        .cursor_pointer()
+                                        .p(px(8.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x38383d))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_youtube(youtube::Command::Seek(earlier), cx)
+                                        }))
+                                        .child("−15s"),
+                                )
+                                .child(time)
+                                .child(
+                                    div()
+                                        .id("youtube-seek-forward")
+                                        .cursor_pointer()
+                                        .p(px(8.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x38383d))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_youtube(youtube::Command::Seek(later), cx)
+                                        }))
+                                        .child("+15s"),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -2700,6 +2790,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         youtube_add_track: None,
                         youtube_playlist_creating: false,
                         youtube_scroll: gpui::ScrollHandle::new(),
+                        youtube_visible: false,
                         spotify_job: None,
                         spotify_status: None,
                         spotify_playlists: None,
@@ -2901,6 +2992,7 @@ mod tests {
             youtube_add_track: None,
             youtube_playlist_creating: false,
             youtube_scroll: gpui::ScrollHandle::new(),
+            youtube_visible: false,
             spotify_job: None,
             spotify_status: None,
             spotify_playlists: None,

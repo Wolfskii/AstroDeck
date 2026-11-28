@@ -130,7 +130,10 @@ enum AudioCommand {
     Pause,
     Resume,
     Volume(u8),
-    Seek(Duration),
+    Seek {
+        position: Duration,
+        result: Sender<Result<(), String>>,
+    },
 }
 
 fn ensure_audio_worker(state: &YouTubeMusicState) -> Result<Sender<AudioCommand>, String> {
@@ -150,8 +153,11 @@ fn ensure_audio_worker(state: &YouTubeMusicState) -> Result<Sender<AudioCommand>
 fn audio_worker(receiver: mpsc::Receiver<AudioCommand>) {
     let Ok(output_stream) = OutputStreamBuilder::open_default_stream() else {
         while let Ok(command) = receiver.recv() {
-            if let AudioCommand::Play { result, .. } = command {
-                let _ = result.send(Err("Audio output could not be opened.".to_string()));
+            match command {
+                AudioCommand::Play { result, .. } | AudioCommand::Seek { result, .. } => {
+                    let _ = result.send(Err("Audio output could not be opened.".to_string()));
+                }
+                _ => {}
             }
         }
         return;
@@ -195,10 +201,16 @@ fn audio_worker(receiver: mpsc::Receiver<AudioCommand>) {
                     player.set_volume(f32::from(volume) / 100.0);
                 }
             }
-            AudioCommand::Seek(position) => {
-                if let Some(player) = sink.as_ref() {
-                    let _ = player.try_seek(position);
-                }
+            AudioCommand::Seek { position, result } => {
+                let outcome = sink
+                    .as_ref()
+                    .ok_or_else(|| "YouTube Music has no active audio.".to_string())
+                    .and_then(|player| {
+                        player
+                            .try_seek(position)
+                            .map_err(|error| format!("Could not seek YouTube Music audio: {error}"))
+                    });
+                let _ = result.send(outcome);
             }
         }
     }
@@ -785,9 +797,16 @@ fn playback_queue<'a>(
 }
 
 pub fn seek(state: &YouTubeMusicState, position_ms: u64) -> Result<(), String> {
+    let (result_tx, result_rx) = mpsc::channel();
     ensure_audio_worker(state)?
-        .send(AudioCommand::Seek(Duration::from_millis(position_ms)))
+        .send(AudioCommand::Seek {
+            position: Duration::from_millis(position_ms),
+            result: result_tx,
+        })
         .map_err(|error| error.to_string())?;
+    result_rx
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|error| format!("Audio worker timed out: {error}"))??;
     if let Ok(mut playback) = state.playback.lock() {
         playback.progress_ms = position_ms;
         playback.progress_at = playback.is_playing.then(Instant::now);
@@ -799,6 +818,24 @@ pub fn seek(state: &YouTubeMusicState, position_ms: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_seek_preserves_reported_position() {
+        let state = YouTubeMusicState::default();
+        state.playback.lock().unwrap().progress_ms = 2_000;
+        let (tx, rx) = mpsc::channel();
+        *state.audio_tx.lock().unwrap() = Some(tx);
+        let worker = std::thread::spawn(move || {
+            if let AudioCommand::Seek { result, .. } = rx.recv().unwrap() {
+                result.send(Err("cannot seek".into())).unwrap();
+            } else {
+                panic!("expected seek");
+            }
+        });
+        assert_eq!(seek(&state, 9_000).unwrap_err(), "cannot seek");
+        assert_eq!(state.playback.lock().unwrap().progress_ms, 2_000);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn guest_library_preserves_saved_tracks_and_playlists() {
