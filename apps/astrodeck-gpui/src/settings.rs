@@ -183,7 +183,12 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
                         .iter()
                         .any(|view| view.get("id").and_then(Value::as_str) == Some(id.as_str()))
                 });
-            if !builtin && !custom {
+            let valid_external_id = !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
+            if !builtin && !custom && !valid_external_id {
                 return Err("Unsupported app id".into());
             }
             let mut disabled = object

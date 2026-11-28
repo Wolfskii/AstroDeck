@@ -4201,6 +4201,23 @@ impl Render for Home {
                 ready,
             ));
         }
+        for plugin in &self.plugins {
+            let enabled = !self
+                .preferences
+                .disabled_apps
+                .iter()
+                .any(|disabled| disabled == &plugin.id);
+            settings_view = settings_view.child(setting_button(
+                cx,
+                format!("enable-plugin-{}", plugin.id),
+                format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
+                settings::Change::AppEnabled {
+                    id: plugin.id.clone(),
+                    enabled: !enabled,
+                },
+                ready,
+            ));
+        }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Automatic scene switching"))
             .child(
