@@ -7,15 +7,15 @@ GPU comes from Windows GPU engine counters.
 
 | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tauri | 0.0% | 0.0% | unavailable | unavailable | 51.5 MiB | 51.6 MiB |
-| GPUI | 1.2% | 2.0% | 0.6% | 1.0% | 90.7 MiB | 93.4 MiB |
-| GPUI minus Tauri | +1.2 pp | +2.0 pp | unavailable | unavailable | +39.2 MiB | +41.8 MiB |
+| Tauri | 0.0% | 0.0% | unavailable | unavailable | 50.8 MiB | 51.1 MiB |
+| GPUI | 0.2% | 1.0% | 0.2% | 1.0% | 86.4 MiB | 86.5 MiB |
+| GPUI minus Tauri | +0.2 pp | +1.0 pp | unavailable | unavailable | +35.6 MiB | +35.4 MiB |
 
 These values describe the apps' default startup state on this machine. The
 sample did not force a matching page or visibility state, and Tauri's GPU
 counter was unavailable. GPUI also still lacks screens and visuals from Tauri.
 The results therefore do not establish a like-for-like performance comparison;
-the recorded startup sample shows higher GPUI CPU and RAM use. Repeat the
+the refreshed startup sample shows higher GPUI CPU and RAM use. Repeat the
 comparison after parity using
 [`compare-desktop-performance.ps1`](../scripts/compare-desktop-performance.ps1)
 with the same visible page, display size, data, and playback state.
