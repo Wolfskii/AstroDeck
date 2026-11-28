@@ -526,6 +526,7 @@ fn emit_phase(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_place(
     updates: &Sender<SpeedProgress>,
     id: &str,
@@ -607,6 +608,7 @@ fn ping_once(http: &Client, url: &str) -> Result<f64, String> {
     Ok(started.elapsed().as_secs_f64() * 1000.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn transfer(
     updates: &Sender<SpeedProgress>,
     id: &str,

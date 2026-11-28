@@ -1,7 +1,7 @@
 //! Automatic scene selection shared with the Tauri detection rules.
 use astrodeck_core::{
     detection::{should_match_plugin, DetectionContext},
-    preferences::{load_preferences, AppPreferences},
+    preferences::load_preferences,
     PluginConfig,
 };
 use std::{
@@ -50,7 +50,7 @@ pub fn start(
             let preferences = path
                 .as_deref()
                 .and_then(|path| load_preferences(path).ok())
-                .unwrap_or_else(AppPreferences::default);
+                .unwrap_or_default();
             let context = collect_context(&system);
             let spotify_detected = plugins
                 .iter()

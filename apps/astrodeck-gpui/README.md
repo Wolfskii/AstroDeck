@@ -1,7 +1,7 @@
-# AstroDeck GPUI experiment
+# AstroDeck GPUI port
 
-This is an early standalone GPUI window, not a replacement for AstroDeck. It
-currently shows a clock, a basic weather forecast, system media controls on
+This is the in-progress native GPUI port of AstroDeck. It currently shows a
+clock, a basic weather forecast, system media controls on
 Windows, a VS Code / Cursor shortcut page, and a system statistics view. Its
 partial Settings page changes tray startup, Windows sign-in startup,
 fullscreen and taskbar options, temperature units, clock color presets and
@@ -80,9 +80,9 @@ sharing can be stopped from the GPUI page when Teams grants that permission. The
 not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
-repository root. It remains an experiment while shader effects, several
-appearance and integration settings, cross-platform webviews, a GPUI installer,
-and other visual and interaction details are missing.
+repository root. The Tauri app remains the published build while shader effects,
+several appearance and integration settings, cross-platform webviews, a GPUI
+installer, and other visual and interaction details are missing.
 
 ## Windows resource comparison
 

@@ -271,12 +271,12 @@ fn windows_loop(updates: &Sender<AudioVizFrame>, stop: &AtomicBool) -> Result<()
             let nyquist = sample_rate * 0.5;
             let bins = FFT_SIZE / 2;
 
-            for bin in 1..bins {
+            for (bin, spectrum) in fft_buf.iter().enumerate().take(bins).skip(1) {
                 let freq = bin as f32 * sample_rate / FFT_SIZE as f32;
                 if freq >= nyquist {
                     break;
                 }
-                let mag = fft_buf[bin].norm() / (bins as f32);
+                let mag = spectrum.norm() / (bins as f32);
                 let min_f = 40.0_f32;
                 let max_f = 16_000.0_f32;
                 let t = ((freq.max(min_f).ln() - min_f.ln()) / (max_f.ln() - min_f.ln()))

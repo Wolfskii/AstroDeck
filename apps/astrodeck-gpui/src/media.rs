@@ -132,7 +132,8 @@ pub(crate) fn decode_image(
         }
         _ => decoded.into_rgba8(),
     };
-    for pixel in image.chunks_exact_mut(4) {
+    let image_bytes: &mut [u8] = image.as_mut();
+    for pixel in image_bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(std::sync::Arc::new(gpui::RenderImage::new(vec![

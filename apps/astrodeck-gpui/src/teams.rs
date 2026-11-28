@@ -61,8 +61,10 @@ pub fn start() -> Result<TeamsJob, String> {
             {
                 Ok(runtime) => runtime,
                 Err(error) => {
-                    let mut status = TeamsStatus::default();
-                    status.message = format!("Teams runtime unavailable: {error}");
+                    let status = TeamsStatus {
+                        message: format!("Teams runtime unavailable: {error}"),
+                        ..TeamsStatus::default()
+                    };
                     let _ = updates_tx.send(status);
                     return;
                 }

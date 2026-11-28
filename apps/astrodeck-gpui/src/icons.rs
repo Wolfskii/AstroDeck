@@ -74,7 +74,7 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
         &mut pixmap.as_mut(),
     );
     let mut data = pixmap.take();
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         let alpha = u32::from(pixel[3]);
         if alpha > 0 && alpha < 255 {

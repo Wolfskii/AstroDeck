@@ -306,11 +306,9 @@ fn start_with(
                         return;
                     }
                 };
-                if show_icon {
-                    if !add_icon(hwnd, &tooltip) {
-                        let _ = ready_tx.send(Err("Windows did not accept the tray icon".into()));
-                        return;
-                    }
+                if show_icon && !add_icon(hwnd, &tooltip) {
+                    let _ = ready_tx.send(Err("Windows did not accept the tray icon".into()));
+                    return;
                 }
                 let _ = ready_tx.send(Ok(hwnd.0 as isize));
                 let mut msg = MSG::default();

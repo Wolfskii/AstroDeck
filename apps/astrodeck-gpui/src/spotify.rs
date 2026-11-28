@@ -34,6 +34,7 @@ pub enum Command {
     SetAuthMode(service::SpotifyAuthMode),
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum Update {
     Status(Result<service::SpotifyStatus, String>),
     Playlists(Result<service::SpotifyPlaylistPage, String>),
