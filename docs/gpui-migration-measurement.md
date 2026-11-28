@@ -1,40 +1,39 @@
-# GPUI migration measurements
+# GPUI migration resource comparison
 
-The GPUI port is implemented as a separate native application, but it has not
-reached feature or visual parity with the published Tauri build. This
-single-run Windows release sample is exploratory, not evidence of a general
-performance improvement. See the [sample notes](performance-provisional.md)
-for the machine, capture conditions, and interpretation limits.
+The GPUI port is a separate native application and is not yet at full feature
+or visual parity with Tauri. This Windows release-build sample measures both
+apps on their default Home/idle startup path using the same machine, display,
+account data, and 10-second warmup followed by 30 one-second samples. The Home
+surfaces are still not visually equivalent because GPUI does not reproduce
+Tauri's WebGL scene effects.
 
-| Scenario | Build revision | Mean CPU | Peak CPU | Mean GPU | Peak GPU | Mean RAM | Peak RAM |
+| Scenario | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Default startup | Tauri | 0.0% | 1.0% | unavailable | unavailable | 54.0 MiB | 54.1 MiB |
-| Default startup | GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 105.4 MiB | 105.4 MiB |
-| GPUI minus Tauri | — | 0.0 pp | -1.0 pp | unavailable | unavailable | +51.4 MiB | +51.3 MiB |
+| Home idle | Tauri | 0.0% | 0.0% | unavailable | unavailable | 53.3 MiB | 53.5 MiB |
+| Home idle | GPUI | 0.0% | 0.0% | 0.0% | 0.0% | 115.2 MiB | 115.3 MiB |
+| GPUI minus Tauri | — | 0.0 pp | 0.0 pp | unavailable | unavailable | +61.9 MiB | +61.8 MiB |
 
-The GPU engine counter was unavailable for Tauri; GPUI's zero is a reported
-counter value and should not be interpreted as equivalent coverage. CPU values
-are rounded to one decimal place. The runs used separate 10-second warmups and
-30-second samples. They did not match page, visibility, or active integration
-state, so compare neither visual workload nor GPU performance from this table.
-GPUI used more memory in this sample. The already running installed AstroDeck
-process was not included in either launched process tree.
+The sample was captured on 2026-11-28 at 20:39 +01:00. CPU and resident
+memory include each launched process tree. GPU uses Windows GPU-engine counters;
+the driver did not expose Tauri engine values, so the GPU columns cannot be
+compared. CPU readings are rounded to one decimal place; the 0.0% readings do
+not establish zero work. This run shows no measurable idle CPU difference and
+higher GPUI memory use. It does not show a general performance gain.
 
-For a useful before/after comparison, build both apps in release mode and sample
-matching Home idle, active music, and Performance scenarios with the same
-display, window size, visibility, data, and playback state. Repeat each run and
-record both commit revisions. Use the process-tree sampler:
+The [captured HTML report](../artifacts/performance-home-comparison.html)
+contains the generated table. Reproduce with:
 
 ```powershell
 ./scripts/compare-desktop-performance.ps1 `
   -TauriExecutable ./src-tauri/target/release/astrodeck.exe `
   -GpuiExecutable ./apps/astrodeck-gpui/target/release/astrodeck-gpui.exe `
-  -WarmupSeconds 10 -Seconds 60 `
-  -OutputPath ./artifacts/performance-comparison.html
+  -WarmupSeconds 10 -Seconds 30 `
+  -OutputPath ./artifacts/performance-home-comparison.html
 ```
 
-The sampler reports average and peak CPU, GPU engine utilization, and resident
-memory for each process tree. GPU counters may be unavailable depending on the
-driver. Process-tree snapshots can miss short-lived children and CPU consumed
-before a child is observed. Memory sums working sets, so shared pages can be
-counted more than once.
+The sampler launches each build separately and counts only that launched
+process tree; it excludes the already running installed Tauri and Spotify
+processes. Summed working sets can count shared pages more than once, GPU
+counters are driver-dependent, and one-second samples can miss short spikes.
+Measure the same active page and playback state after full visual and feature
+parity before drawing conclusions about active-workload performance.
