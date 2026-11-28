@@ -53,3 +53,33 @@ jobs:
 
       - name: Lint GPUI port
         run: cargo clippy --locked --manifest-path apps/astrodeck-gpui/Cargo.toml -- -D warnings
+
+      - name: Build GPUI release binary
+        run: cargo build --release --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+      - name: Upload Windows preview binary
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-windows-preview
+          path: apps/astrodeck-gpui/target/release/astrodeck-gpui.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload macOS preview binary
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-macos-preview
+          path: apps/astrodeck-gpui/target/release/astrodeck-gpui
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Linux preview binary
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-linux-preview
+          path: apps/astrodeck-gpui/target/release/astrodeck-gpui
+          if-no-files-found: error
+          retention-days: 7
