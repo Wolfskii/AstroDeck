@@ -8,6 +8,7 @@ pub struct Weather {
     pub city: String,
     pub temperature: f64,
     pub label: &'static str,
+    pub icon: &'static str,
     pub humidity: Option<f64>,
     pub rain_chance: Option<f64>,
     pub days: Vec<WeatherDay>,
@@ -17,6 +18,7 @@ pub struct Weather {
 pub struct WeatherDay {
     pub date: String,
     pub label: &'static str,
+    pub icon: &'static str,
     pub high: f64,
     pub low: f64,
     pub rain_chance: Option<f64>,
@@ -60,15 +62,58 @@ fn label(code: i64) -> &'static str {
     }
 }
 
-pub fn icon(label: &str) -> &'static str {
-    match label {
-        "Clear" => "☀",
-        "Mainly Clear" | "Partly Cloudy" => "🌤",
-        "Overcast" | "Fog" => "☁",
-        "Drizzle" | "Rain" | "Showers" => "🌧",
-        "Snow" | "Snow Showers" => "❄",
-        "Thunderstorm" => "⛈",
-        _ => "◌",
+pub fn icon_name(code: i64, is_day: bool) -> &'static str {
+    match code {
+        0 => {
+            if is_day {
+                "clear-day"
+            } else {
+                "clear-night"
+            }
+        }
+        1 => {
+            if is_day {
+                "mostly-clear-day"
+            } else {
+                "mostly-clear-night"
+            }
+        }
+        2 => {
+            if is_day {
+                "partly-cloudy-day"
+            } else {
+                "partly-cloudy-night"
+            }
+        }
+        3 => "overcast",
+        45 | 48 => "fog",
+        51..=57 => "drizzle",
+        61..=67 => "rain",
+        71..=77 => "snow",
+        80..=82 => "overcast-rain",
+        85 | 86 => "overcast-snow",
+        95.. => "thunderstorms",
+        _ => "cloudy",
+    }
+}
+
+pub fn icon_svg(name: &str) -> &'static str {
+    match name {
+        "clear-day" => include_str!("../assets/weather-icons/clear-day.svg"),
+        "clear-night" => include_str!("../assets/weather-icons/clear-night.svg"),
+        "mostly-clear-day" => include_str!("../assets/weather-icons/mostly-clear-day.svg"),
+        "mostly-clear-night" => include_str!("../assets/weather-icons/mostly-clear-night.svg"),
+        "partly-cloudy-day" => include_str!("../assets/weather-icons/partly-cloudy-day.svg"),
+        "partly-cloudy-night" => include_str!("../assets/weather-icons/partly-cloudy-night.svg"),
+        "overcast" => include_str!("../assets/weather-icons/overcast.svg"),
+        "fog" => include_str!("../assets/weather-icons/fog.svg"),
+        "drizzle" => include_str!("../assets/weather-icons/drizzle.svg"),
+        "rain" => include_str!("../assets/weather-icons/rain.svg"),
+        "snow" => include_str!("../assets/weather-icons/snow.svg"),
+        "thunderstorms" => include_str!("../assets/weather-icons/thunderstorms.svg"),
+        "overcast-rain" => include_str!("../assets/weather-icons/overcast-rain.svg"),
+        "overcast-snow" => include_str!("../assets/weather-icons/overcast-snow.svg"),
+        _ => include_str!("../assets/weather-icons/cloudy.svg"),
     }
 }
 
@@ -174,6 +219,7 @@ fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
         .get("weather_code")
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    let is_day = current.get("is_day").and_then(Value::as_i64).unwrap_or(1) == 1;
     let humidity = current.get("relative_humidity_2m").and_then(coordinate);
     let hourly = value.get("hourly");
     let current_hour = current
@@ -225,6 +271,7 @@ fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
                 days.push(WeatherDay {
                     date: date.into(),
                     label: label(code),
+                    icon: icon_name(code, true),
                     high,
                     low,
                     rain_chance,
@@ -236,6 +283,7 @@ fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
         city,
         temperature,
         label: label(code),
+        icon: icon_name(code, is_day),
         humidity,
         rain_chance,
         days,
@@ -339,6 +387,37 @@ mod tests {
         assert_eq!(weather.temperature, -2.4);
         assert_eq!(weather.label, "Snow");
         assert!(parse_weather("x".into(), &json!({"current":{}})).is_err());
+    }
+
+    #[test]
+    fn weather_icons_match_condition_and_daylight() {
+        assert_eq!(icon_name(0, true), "clear-day");
+        assert_eq!(icon_name(0, false), "clear-night");
+        assert_eq!(icon_name(2, false), "partly-cloudy-night");
+        assert_eq!(icon_name(82, true), "overcast-rain");
+        assert_eq!(icon_name(86, true), "overcast-snow");
+        for name in [
+            "clear-day",
+            "clear-night",
+            "mostly-clear-day",
+            "mostly-clear-night",
+            "partly-cloudy-day",
+            "partly-cloudy-night",
+            "overcast",
+            "fog",
+            "drizzle",
+            "rain",
+            "snow",
+            "thunderstorms",
+            "overcast-rain",
+            "overcast-snow",
+            "cloudy",
+        ] {
+            assert!(
+                crate::icons::load_svg(&icon_svg(name).replace("currentColor", "#fff")).is_some(),
+                "weather icon {name} should render"
+            );
+        }
     }
 
     #[test]

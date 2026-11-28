@@ -45,8 +45,8 @@ Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
 search for a place and choose a result, or return to device location. The browser
 geolocation fallback is not yet ported. Home now uses Tauri's responsive clock
 scale and date placement, plus the condition, large temperature, and location
-hierarchy in its dark translucent weather card. Weather spacing and glyphs still
-differ. The forecast
+hierarchy in its dark translucent weather card. Home and forecast reuse Tauri's
+Meteocons weather glyphs; weather spacing still differs. The forecast
 view separates current conditions and each forecast day into cards. Scene backgrounds can be selected from Settings; GPUI animates native
 gradients for the supported presets and adds a lightweight native starfield to
 Cosmos and Aurora. Spotify and YouTube Music backgrounds use a cached native

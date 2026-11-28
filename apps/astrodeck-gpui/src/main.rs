@@ -293,6 +293,36 @@ fn home_shader_palette(preferences: &AppPreferences, random_hue: u16) -> [u32; 4
     tones.map(|(value, shift, saturation)| hsv_color(hue + shift, saturation, value))
 }
 
+fn weather_icon_image(name: &'static str) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<&'static str, Arc<gpui::RenderImage>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock() {
+        if let Some(image) = cache.get(name) {
+            return Some(image.clone());
+        }
+    }
+    let svg = weather::icon_svg(name).replace("currentColor", "#f5f5f7");
+    let image = icons::load_svg(&svg)?;
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(name, image.clone());
+    }
+    Some(image)
+}
+
+fn weather_glyph(name: &'static str, size: f32) -> impl IntoElement {
+    div()
+        .size(px(size))
+        .when_some(weather_icon_image(name), |view, image| {
+            view.child(
+                gpui::img(image)
+                    .size(px(size))
+                    .object_fit(gpui::ObjectFit::Contain),
+            )
+        })
+}
+
 fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
     let channel = |shift: u32| {
         let a = ((from >> shift) & 0xffu32) as f32;
@@ -2955,7 +2985,7 @@ impl Render for Home {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().text_size(px(78.)).child(weather::icon(weather.label)))
+                        .child(weather_glyph(weather.icon, 68.))
                         .child(
                             div()
                                 .text_size(px(40.))
@@ -3017,7 +3047,7 @@ impl Render for Home {
                                     .text_color(rgb(0xc6ccd6))
                                     .child(weather.city.clone()),
                             )
-                            .child(div().text_size(px(58.)).child(weather::icon(weather.label)))
+                            .child(weather_glyph(weather.icon, 58.))
                             .child(
                                 div()
                                     .text_size(px(74.))
@@ -3064,7 +3094,7 @@ impl Render for Home {
                             .items_center()
                             .gap(px(9.))
                             .child(div().text_size(px(17.)).child(date))
-                            .child(div().text_size(px(40.)).child(weather::icon(day.label)))
+                            .child(weather_glyph(day.icon, 40.))
                             .child(div().text_size(px(15.)).child(day.label))
                             .child(
                                 div()
