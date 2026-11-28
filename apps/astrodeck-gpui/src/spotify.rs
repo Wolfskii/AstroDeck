@@ -25,6 +25,7 @@ pub enum Command {
     Seek(u64),
     Shuffle,
     Like,
+    Lyrics,
     StopLocal,
 }
 
@@ -32,6 +33,7 @@ pub enum Update {
     Status(Result<service::SpotifyStatus, String>),
     Playlists(Result<service::SpotifyPlaylistPage, String>),
     Queue(Result<service::SpotifyQueueView, String>),
+    Lyrics(Result<service::SpotifyTrackLyrics, String>),
     Action(Result<(), String>),
     SigningIn(bool),
 }
@@ -109,6 +111,15 @@ pub fn start(
                     }
                     Command::Queue(offset) => {
                         let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                    }
+                    Command::Lyrics => {
+                        let result = service::get_status(&state).and_then(|status| {
+                            let id = status.current_item_id.ok_or_else(|| {
+                                "Spotify has no current track for lyrics".to_string()
+                            })?;
+                            service::get_track_lyrics(&state, &id)
+                        });
+                        let _ = tx.send(Update::Lyrics(result));
                     }
                     Command::QueuePlay(index, id, offset) => {
                         let result = service::play_queue_item(&state, index, &id);
@@ -198,6 +209,7 @@ pub fn start(
                             | Command::QueuePlay(_, _, _)
                             | Command::QueueRemove(_, _, _)
                             | Command::QueueMove(_, _, _, _)
+                            | Command::Lyrics
                             | Command::SignIn => unreachable!(),
                         };
                         if result.is_ok() {

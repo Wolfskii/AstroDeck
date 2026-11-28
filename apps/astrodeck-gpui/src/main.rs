@@ -108,6 +108,7 @@ struct Home {
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
     spotify_queue: Option<astrodeck_spotify::spotify::SpotifyQueueView>,
+    spotify_lyrics: Option<astrodeck_spotify::spotify::SpotifyTrackLyrics>,
     spotify_message: String,
     spotify_signing_in: bool,
     spotify_visible: bool,
@@ -811,6 +812,14 @@ impl Render for Home {
             while let Ok(update) = job.updates.try_recv() {
                 match update {
                     spotify::Update::Status(Ok(status)) => {
+                        if self
+                            .spotify_status
+                            .as_ref()
+                            .and_then(|current| current.current_item_id.as_deref())
+                            != status.current_item_id.as_deref()
+                        {
+                            self.spotify_lyrics = None;
+                        }
                         if !status.is_authenticated {
                             self.spotify_playlists = None;
                             self.spotify_queue = None;
@@ -833,6 +842,8 @@ impl Render for Home {
                         }
                     }
                     spotify::Update::Queue(Err(error)) => self.spotify_message = error,
+                    spotify::Update::Lyrics(Ok(lyrics)) => self.spotify_lyrics = Some(lyrics),
+                    spotify::Update::Lyrics(Err(error)) => self.spotify_message = error,
                     spotify::Update::Action(Ok(())) => self.spotify_message.clear(),
                     spotify::Update::Action(Err(error)) => self.spotify_message = error,
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
@@ -1860,6 +1871,18 @@ impl Render for Home {
                             .child(label)
                     }),
                 ));
+                spotify_view = spotify_view.child(
+                    div()
+                        .id("spotify-load-lyrics")
+                        .cursor_pointer()
+                        .p(px(8.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x303a4a))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_spotify(spotify::Command::Lyrics, cx)
+                        }))
+                        .child("Load lyrics"),
+                );
                 if let Some(position) = status.progress_ms {
                     let duration = status.duration_ms;
                     let earlier = position.saturating_sub(15_000);
@@ -2199,6 +2222,20 @@ impl Render for Home {
                 );
             }
             spotify_view = spotify_view.child(pages);
+        }
+        if let Some(lyrics) = &self.spotify_lyrics {
+            spotify_view = spotify_view.child(div().text_size(px(20.)).child("Lyrics"));
+            if !lyrics.available {
+                spotify_view = spotify_view.child("Lyrics are unavailable for this track.");
+            }
+            for line in &lyrics.lines {
+                spotify_view = spotify_view.child(
+                    div()
+                        .p(px(4.))
+                        .text_color(rgb(0xd7d9df))
+                        .child(line.words.clone()),
+                );
+            }
         }
         if let Some(playlists) = &self.spotify_playlists {
             spotify_view = spotify_view.child(div().text_size(px(20.)).child("Playlists"));
@@ -3069,6 +3106,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_status: None,
                         spotify_playlists: None,
                         spotify_queue: None,
+                        spotify_lyrics: None,
                         spotify_message: String::new(),
                         spotify_signing_in: false,
                         spotify_visible: false,
@@ -3272,6 +3310,7 @@ mod tests {
             spotify_status: None,
             spotify_playlists: None,
             spotify_queue: None,
+            spotify_lyrics: None,
             spotify_message: String::new(),
             spotify_signing_in: false,
             spotify_visible: false,
