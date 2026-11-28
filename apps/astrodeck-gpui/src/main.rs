@@ -109,6 +109,8 @@ struct Home {
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
     spotify_queue: Option<astrodeck_spotify::spotify::SpotifyQueueView>,
     spotify_lyrics: Option<astrodeck_spotify::spotify::SpotifyTrackLyrics>,
+    spotify_art_url: Option<String>,
+    spotify_art: Option<std::sync::Arc<gpui::RenderImage>>,
     spotify_message: String,
     spotify_signing_in: bool,
     spotify_visible: bool,
@@ -819,12 +821,28 @@ impl Render for Home {
                             != status.current_item_id.as_deref()
                         {
                             self.spotify_lyrics = None;
+                            self.spotify_art_url = None;
+                            self.spotify_art = None;
                         }
                         if !status.is_authenticated {
                             self.spotify_playlists = None;
                             self.spotify_queue = None;
                         }
-                        self.spotify_status = Some(status);
+                        self.spotify_status = Some(status.clone());
+                        if let Some(url) = status
+                            .current_cover_art_url
+                            .as_ref()
+                            .filter(|url| self.spotify_art_url.as_deref() != Some(url.as_str()))
+                        {
+                            self.spotify_art_url = Some(url.clone());
+                            self.spotify_art = None;
+                            if let Some(job) = &self.spotify_job {
+                                if let Err(error) = job.send(spotify::Command::Artwork(url.clone()))
+                                {
+                                    self.spotify_message = error;
+                                }
+                            }
+                        }
                         if self.spotify_message == "Working…" {
                             self.spotify_message.clear();
                         }
@@ -844,6 +862,11 @@ impl Render for Home {
                     spotify::Update::Queue(Err(error)) => self.spotify_message = error,
                     spotify::Update::Lyrics(Ok(lyrics)) => self.spotify_lyrics = Some(lyrics),
                     spotify::Update::Lyrics(Err(error)) => self.spotify_message = error,
+                    spotify::Update::Artwork(url, image) => {
+                        if self.spotify_art_url.as_deref() == Some(url.as_str()) {
+                            self.spotify_art = image;
+                        }
+                    }
                     spotify::Update::Action(Ok(())) => self.spotify_message.clear(),
                     spotify::Update::Action(Err(error)) => self.spotify_message = error,
                     spotify::Update::SigningIn(value) => self.spotify_signing_in = value,
@@ -1844,6 +1867,14 @@ impl Render for Home {
         if let Some(status) = &self.spotify_status {
             spotify_view = spotify_view.child(status.message.clone());
             if status.is_authenticated {
+                if let Some(art) = self.spotify_art.clone() {
+                    spotify_view = spotify_view.child(
+                        gpui::img(art)
+                            .size(px(220.))
+                            .rounded(px(18.))
+                            .object_fit(gpui::ObjectFit::Cover),
+                    );
+                }
                 if let Some(track) = &status.current_track_name {
                     spotify_view =
                         spotify_view.child(div().text_size(px(20.)).child(track.clone()));
@@ -1885,6 +1916,9 @@ impl Render for Home {
                 );
                 if let Some(position) = status.progress_ms {
                     let duration = status.duration_ms;
+                    let progress_ratio = duration.map_or(0., |duration| {
+                        (position as f32 / duration.max(1) as f32).clamp(0., 1.)
+                    });
                     let earlier = position.saturating_sub(15_000);
                     let later = duration.map_or(position.saturating_add(15_000), |end| {
                         position.saturating_add(15_000).min(end)
@@ -1897,32 +1931,55 @@ impl Render for Home {
                     spotify_view = spotify_view.child(
                         div()
                             .flex()
-                            .gap(px(12.))
-                            .items_center()
+                            .flex_col()
+                            .gap(px(8.))
                             .child(
                                 div()
-                                    .id("spotify-seek-back")
-                                    .cursor_pointer()
-                                    .p(px(8.))
-                                    .rounded(px(8.))
-                                    .bg(rgb(0x303a4a))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_spotify(spotify::Command::Seek(earlier), cx)
-                                    }))
-                                    .child("−15s"),
+                                    .h(px(5.))
+                                    .w_full()
+                                    .rounded(px(3.))
+                                    .bg(rgb(0x343842))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui::relative(progress_ratio))
+                                            .rounded(px(3.))
+                                            .bg(rgb(0x1db954)),
+                                    ),
                             )
-                            .child(time)
                             .child(
                                 div()
-                                    .id("spotify-seek-forward")
-                                    .cursor_pointer()
-                                    .p(px(8.))
-                                    .rounded(px(8.))
-                                    .bg(rgb(0x303a4a))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_spotify(spotify::Command::Seek(later), cx)
-                                    }))
-                                    .child("+15s"),
+                                    .flex()
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .id("spotify-seek-back")
+                                            .cursor_pointer()
+                                            .p(px(8.))
+                                            .rounded(px(8.))
+                                            .bg(rgb(0x303a4a))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_spotify(
+                                                    spotify::Command::Seek(earlier),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("−15s"),
+                                    )
+                                    .child(time)
+                                    .child(
+                                        div()
+                                            .id("spotify-seek-forward")
+                                            .cursor_pointer()
+                                            .p(px(8.))
+                                            .rounded(px(8.))
+                                            .bg(rgb(0x303a4a))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.send_spotify(spotify::Command::Seek(later), cx)
+                                            }))
+                                            .child("+15s"),
+                                    ),
                             ),
                     );
                 }
@@ -2228,11 +2285,24 @@ impl Render for Home {
             if !lyrics.available {
                 spotify_view = spotify_view.child("Lyrics are unavailable for this track.");
             }
-            for line in &lyrics.lines {
+            for (index, line) in lyrics.lines.iter().enumerate() {
+                let next_start = lyrics
+                    .lines
+                    .get(index + 1)
+                    .map(|next| next.start_time_ms)
+                    .unwrap_or(u64::MAX);
+                let active = self
+                    .spotify_status
+                    .as_ref()
+                    .and_then(|status| status.progress_ms)
+                    .is_some_and(|position| {
+                        position >= line.start_time_ms && position < next_start
+                    });
                 spotify_view = spotify_view.child(
                     div()
-                        .p(px(4.))
-                        .text_color(rgb(0xd7d9df))
+                        .p(px(6.))
+                        .text_size(px(if active { 18. } else { 15. }))
+                        .text_color(rgb(if active { 0xffffff } else { 0x9da2ab }))
                         .child(line.words.clone()),
                 );
             }
@@ -3107,6 +3177,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_playlists: None,
                         spotify_queue: None,
                         spotify_lyrics: None,
+                        spotify_art_url: None,
+                        spotify_art: None,
                         spotify_message: String::new(),
                         spotify_signing_in: false,
                         spotify_visible: false,
@@ -3311,6 +3383,8 @@ mod tests {
             spotify_playlists: None,
             spotify_queue: None,
             spotify_lyrics: None,
+            spotify_art_url: None,
+            spotify_art: None,
             spotify_message: String::new(),
             spotify_signing_in: false,
             spotify_visible: false,

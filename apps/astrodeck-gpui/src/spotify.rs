@@ -26,6 +26,7 @@ pub enum Command {
     Shuffle,
     Like,
     Lyrics,
+    Artwork(String),
     StopLocal,
 }
 
@@ -34,6 +35,7 @@ pub enum Update {
     Playlists(Result<service::SpotifyPlaylistPage, String>),
     Queue(Result<service::SpotifyQueueView, String>),
     Lyrics(Result<service::SpotifyTrackLyrics, String>),
+    Artwork(String, Option<Arc<gpui::RenderImage>>),
     Action(Result<(), String>),
     SigningIn(bool),
 }
@@ -120,6 +122,18 @@ pub fn start(
                             service::get_track_lyrics(&state, &id)
                         });
                         let _ = tx.send(Update::Lyrics(result));
+                    }
+                    Command::Artwork(url) => {
+                        let image = reqwest::blocking::Client::builder()
+                            .timeout(std::time::Duration::from_secs(8))
+                            .build()
+                            .ok()
+                            .and_then(|client| client.get(&url).send().ok())
+                            .filter(|response| response.status().is_success())
+                            .and_then(|response| response.bytes().ok())
+                            .filter(|bytes| bytes.len() <= 4_000_000)
+                            .and_then(|bytes| crate::media::decode_image(&bytes, Some(512)));
+                        let _ = tx.send(Update::Artwork(url, image));
                     }
                     Command::QueuePlay(index, id, offset) => {
                         let result = service::play_queue_item(&state, index, &id);
@@ -210,6 +224,7 @@ pub fn start(
                             | Command::QueueRemove(_, _, _)
                             | Command::QueueMove(_, _, _, _)
                             | Command::Lyrics
+                            | Command::Artwork(_)
                             | Command::SignIn => unreachable!(),
                         };
                         if result.is_ok() {
