@@ -124,6 +124,7 @@ struct Home {
     spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
     spotify_client_config: Option<astrodeck_spotify::spotify::SpotifyClientConfigResponse>,
     spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
+    spotify_playlists_visible: bool,
     spotify_artwork_loader: Option<spotify::ArtworkLoader>,
     spotify_playlist_art: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     spotify_playlist_art_requested: std::collections::HashSet<String>,
@@ -1949,6 +1950,7 @@ impl Render for Home {
                         }
                         if !status.is_authenticated {
                             self.spotify_playlists = None;
+                            self.spotify_playlists_visible = false;
                             self.spotify_queue = None;
                         }
                         self.spotify_status = Some(status.clone());
@@ -3709,11 +3711,15 @@ impl Render for Home {
             .id("spotify-view")
             .w_full()
             .h_full()
+            .relative()
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .text_color(rgb(0xf5f5f7));
         let top_actions = div()
+            .absolute()
+            .top(px(0.))
+            .right(px(0.))
             .w_full()
             .flex()
             .justify_end()
@@ -3741,22 +3747,14 @@ impl Render for Home {
                     .rounded(px(24.))
                     .bg(rgb(0x171719))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.send_spotify(spotify::Command::Playlists(0), cx)
+                        this.spotify_playlists_visible = !this.spotify_playlists_visible;
+                        if this.spotify_playlists_visible {
+                            this.send_spotify(spotify::Command::Playlists(0), cx)
+                        } else {
+                            cx.notify();
+                        }
                     }))
                     .child("♫  Playlists"),
-            )
-            .child(
-                div()
-                    .id("spotify-refresh")
-                    .cursor_pointer()
-                    .px(px(18.))
-                    .py(px(10.))
-                    .rounded(px(24.))
-                    .bg(rgb(0x171719))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send_spotify(spotify::Command::Refresh, cx)
-                    }))
-                    .child("Refresh"),
             )
             .when(!use_spotify && !self.spotify_signing_in, |bar| {
                 bar.child(
@@ -3771,34 +3769,6 @@ impl Render for Home {
                             this.send_spotify(spotify::Command::SignIn, cx)
                         }))
                         .child("Connect Spotify"),
-                )
-            })
-            .when(use_spotify, |bar| {
-                bar.child(
-                    div()
-                        .id("spotify-load-lyrics")
-                        .cursor_pointer()
-                        .px(px(18.))
-                        .py(px(10.))
-                        .rounded(px(24.))
-                        .bg(rgb(0x171719))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send_spotify(spotify::Command::Lyrics, cx)
-                        }))
-                        .child("Lyrics"),
-                )
-                .child(
-                    div()
-                        .id("spotify-disconnect")
-                        .cursor_pointer()
-                        .px(px(18.))
-                        .py(px(10.))
-                        .rounded(px(24.))
-                        .bg(rgb(0x171719))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send_spotify(spotify::Command::Disconnect, cx)
-                        }))
-                        .child("Disconnect"),
                 )
             });
         spotify_view = spotify_view.child(top_actions);
@@ -3889,106 +3859,64 @@ impl Render for Home {
                 .items_center()
                 .justify_center()
                 .gap(px(72.))
-                .px(px(56.))
+                .pl(px(100.))
+                .pr(px(56.))
                 .child(album_art)
                 .child(track_info),
         );
+        let mut transport = Vec::new();
+        let is_shuffle = spotify_status.is_some_and(|status| status.is_shuffle);
+        let is_saved =
+            spotify_status.is_some_and(|status| status.is_current_track_saved == Some(true));
         if use_spotify {
-            if let Some(status) = spotify_status {
-                let shuffle_label = if status.is_shuffle {
-                    "Shuffle: on"
-                } else {
-                    "Shuffle: off"
-                };
-                spotify_view = spotify_view.child(
-                    div()
-                        .flex()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .id("spotify-shuffle")
-                                .cursor_pointer()
-                                .p(px(8.))
-                                .rounded(px(8.))
-                                .bg(rgb(0x303a4a))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.send_spotify(spotify::Command::Shuffle, cx)
-                                }))
-                                .child(shuffle_label),
-                        )
-                        .when(status.current_item_id.is_some(), |row| {
-                            row.child(
-                                div()
-                                    .id("spotify-like")
-                                    .cursor_pointer()
-                                    .p(px(8.))
-                                    .rounded(px(8.))
-                                    .bg(rgb(0x303a4a))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.send_spotify(spotify::Command::Like, cx)
-                                    }))
-                                    .child(if status.is_current_track_saved == Some(true) {
-                                        "Unlike"
-                                    } else {
-                                        "Like"
-                                    }),
-                            )
-                        }),
-                );
-                if let Some(volume) = status.current_volume_percent {
-                    spotify_view = spotify_view.child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap(px(10.))
-                            .px(px(28.))
-                            .py(px(6.))
-                            .child("🔊")
-                            .child(div().w(px(180.)).child(interactive_slider(
-                                "spotify-volume",
-                                volume as f32 / 100.0,
-                                slider_preview(self.slider_value, "spotify-volume"),
-                                0xeeeeee,
-                                cx,
-                                |this, ratio, cx| {
-                                    this.send_spotify(
-                                        spotify::Command::Volume(
-                                            (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
-                                        ),
-                                        cx,
-                                    );
-                                },
-                            ))),
-                    );
-                }
-            }
+            let like_label = if is_saved { "♥" } else { "♡" };
+            transport.push(("add", "⊕", "add"));
+            transport.push(("shuffle", "⤨", "shuffle"));
+            transport.push(("previous", "◀|", "prevTrack"));
+            transport.push(("toggle", if playing { "Ⅱ" } else { "▶" }, "togglePlay"));
+            transport.push(("next", "|▶", "nextTrack"));
+            transport.push(("like", like_label, "like"));
+            transport.push(("lyrics", "♫", "lyrics"));
+        } else {
+            transport.push(("previous", "◀|", "prevTrack"));
+            transport.push(("toggle", if playing { "Ⅱ" } else { "▶" }, "togglePlay"));
+            transport.push(("next", "|▶", "nextTrack"));
         }
-        let transport = [
-            ("previous", "◀|", "prevTrack"),
-            ("toggle", if playing { "Ⅱ" } else { "▶" }, "togglePlay"),
-            ("next", "|▶", "nextTrack"),
-        ];
         let transport_controls = div()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(56.))
+            .gap(px(if use_spotify { 90. } else { 56. }))
             .py(px(12.))
-            .children(transport.into_iter().map(|(id, label, command)| {
+            .children(transport.into_iter().map(|(id, label, action)| {
                 let is_play = id == "toggle";
                 div()
                     .id(gpui::SharedString::from(format!("spotify-player-{id}")))
                     .cursor_pointer()
                     .text_size(px(if is_play { 34. } else { 26. }))
-                    .text_color(rgb(if is_play { 0xffffff } else { 0xeeeeee }))
+                    .text_color(rgb(if is_play {
+                        0xffffff
+                    } else if (action == "shuffle" && is_shuffle) || (action == "like" && is_saved)
+                    {
+                        0x1db954
+                    } else {
+                        0xeeeeee
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if use_spotify {
-                            this.send_spotify(spotify::Command::Transport(command), cx)
+                            match action {
+                                "shuffle" => this.send_spotify(spotify::Command::Shuffle, cx),
+                                "like" => this.send_spotify(spotify::Command::Like, cx),
+                                "lyrics" => this.send_spotify(spotify::Command::Lyrics, cx),
+                                "add" => {
+                                    this.spotify_playlists_visible = true;
+                                    this.send_spotify(spotify::Command::Playlists(0), cx)
+                                }
+                                _ => this.send_spotify(spotify::Command::Transport(action), cx),
+                            }
                         } else {
                             this.send_media(
-                                match command {
+                                match action {
                                     "prevTrack" => media::Command::Previous,
                                     "nextTrack" => media::Command::Next,
                                     _ => media::Command::Toggle,
@@ -3999,15 +3927,63 @@ impl Render for Home {
                     }))
                     .child(label)
             }));
+        let volume = if use_spotify {
+            spotify_status.and_then(|status| status.current_volume_percent)
+        } else {
+            system_track.and_then(|media| media.volume)
+        };
+        let volume_control = div()
+            .w(px(180.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .when_some(volume, |control, volume| {
+                control
+                    .child("🔊")
+                    .child(div().w(px(140.)).child(interactive_slider(
+                        "spotify-volume",
+                        volume as f32 / 100.0,
+                        slider_preview(self.slider_value, "spotify-volume"),
+                        0xeeeeee,
+                        cx,
+                        move |this, ratio, cx| {
+                            if use_spotify {
+                                this.send_spotify(
+                                    spotify::Command::Volume(
+                                        (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
+                                    ),
+                                    cx,
+                                )
+                            } else {
+                                this.send_media(
+                                    media::Command::Volume(
+                                        (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
+                                    ),
+                                    cx,
+                                )
+                            }
+                        },
+                    )))
+            });
+        let player_controls = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(42.))
+            .child(div().w(px(180.)))
+            .child(transport_controls)
+            .child(volume_control);
         spotify_view = spotify_view.child(
             div()
                 .w_full()
                 .p(px(20.))
+                .pt(px(31.))
+                .pb(px(29.))
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .bg(rgb(0x090a0d))
-                .child(transport_controls)
                 .when_some(
                     if use_spotify {
                         spotify_status.and_then(|status| status.progress_ms.zip(status.duration_ms))
@@ -4062,7 +4038,8 @@ impl Render for Home {
                                 ),
                         )
                     },
-                ),
+                )
+                .child(player_controls),
         );
         if self.spotify_signing_in {
             spotify_view = spotify_view.child("Finish signing in in your browser…");
@@ -4259,7 +4236,11 @@ impl Render for Home {
                 );
             }
         }
-        if let Some(playlists) = &self.spotify_playlists {
+        if let Some(playlists) = self
+            .spotify_playlists
+            .as_ref()
+            .filter(|_| self.spotify_playlists_visible)
+        {
             spotify_view = spotify_view.child(div().text_size(px(20.)).child("Playlists"));
             if let Some(input) = &self.spotify_playlist_name {
                 spotify_view = spotify_view.child(
@@ -5221,6 +5202,27 @@ impl Render for Home {
                     .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child(format!("Current method: {spotify_mode}")),
             );
+        if self
+            .spotify_status
+            .as_ref()
+            .is_some_and(|status| status.is_authenticated)
+        {
+            settings_view = settings_view.child(
+                div()
+                    .id("spotify-disconnect")
+                    .cursor_pointer()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.ensure_spotify();
+                        this.send_spotify(spotify::Command::Disconnect, cx);
+                    }))
+                    .child("Disconnect Spotify"),
+            );
+        }
         if spotify_locked {
             settings_view = settings_view.child(
                 div()
@@ -6510,6 +6512,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         spotify_status: None,
                         spotify_client_config: None,
                         spotify_playlists: None,
+                        spotify_playlists_visible: false,
                         spotify_artwork_loader: None,
                         spotify_playlist_art: std::collections::HashMap::new(),
                         spotify_playlist_art_requested: std::collections::HashSet::new(),
@@ -6790,6 +6793,7 @@ mod tests {
             spotify_status: None,
             spotify_client_config: None,
             spotify_playlists: None,
+            spotify_playlists_visible: false,
             spotify_artwork_loader: None,
             spotify_playlist_art: std::collections::HashMap::new(),
             spotify_playlist_art_requested: std::collections::HashSet::new(),
