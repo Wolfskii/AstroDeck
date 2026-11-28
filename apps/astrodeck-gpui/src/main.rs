@@ -3013,7 +3013,14 @@ impl Render for Home {
                         div()
                             .flex_col()
                             .gap(px(4.))
-                            .child(format!("System volume {volume}%"))
+                            .child(format!(
+                                "{} {volume}%",
+                                if cfg!(target_os = "linux") {
+                                    "Player volume"
+                                } else {
+                                    "System volume"
+                                }
+                            ))
                             .child(interactive_slider(
                                 "media-volume",
                                 volume as f32 / 100.0,

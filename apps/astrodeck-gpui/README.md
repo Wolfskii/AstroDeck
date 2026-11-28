@@ -2,7 +2,7 @@
 
 This is the in-progress native GPUI port of AstroDeck. It currently shows a
 clock, a basic weather forecast, system media controls on
-Windows, a VS Code / Cursor shortcut page, and a system statistics view. Its
+Windows and Linux, a VS Code / Cursor shortcut page, and a system statistics view. Its
 partial Settings page changes tray startup, Windows sign-in startup,
 fullscreen and taskbar options, temperature units, clock color presets and
 custom hex colors, settings themes, and visibility of the available apps. F11
@@ -20,7 +20,9 @@ plugin process and window-title triggers every two seconds, selects the highest
 priority match, and can be enabled per scene in Settings. Teams, Spotify, local
 system media, VS Code, and external grid scenes are supported. System media currently
 supports title, artist, artwork, previous/play/next, seek and volume sliders, and
-timed seek controls on Windows. Non-Windows media support is still missing.
+timed seek controls on Windows. Linux uses MPRIS for metadata, artwork, transport,
+seeking and per-player volume where the player exposes it. macOS system media
+support is still missing.
 YouTube Music can search, save songs to the existing guest library, play songs
 with cover art, basic transport, seek and volume sliders, shuffle, like controls, and create,
 rename, and delete guest playlists.

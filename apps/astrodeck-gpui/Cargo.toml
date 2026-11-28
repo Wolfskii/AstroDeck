@@ -40,3 +40,6 @@ rustfft = "6.4"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 wry = { version = "0.55.1", default-features = false, features = ["os-webview"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mpris = "2.1.0"

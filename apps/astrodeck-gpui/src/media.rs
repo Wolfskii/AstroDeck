@@ -359,11 +359,184 @@ fn output_volume() -> Result<u8, String> {
     Ok((level * 100.0).round().clamp(0.0, 100.0) as u8)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn mpris_player() -> Result<Option<mpris::Player>, String> {
+    let mut finder = mpris::PlayerFinder::new().map_err(|error| error.to_string())?;
+    finder.set_player_timeout_ms(500);
+    let players = finder.find_all().map_err(|error| error.to_string())?;
+    let mut fallback = None;
+    for player in players {
+        let source = player.identity().unwrap_or_default();
+        if ignored_source(&source) || ignored_source(player.bus_name()) {
+            continue;
+        }
+        if player.get_playback_status().ok() == Some(mpris::PlaybackStatus::Playing) {
+            return Ok(Some(player));
+        }
+        if fallback.is_none()
+            && player
+                .get_metadata()
+                .is_ok_and(|metadata| !metadata.is_empty())
+        {
+            fallback = Some(player);
+        }
+    }
+    Ok(fallback)
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    static MPRIS_ARTWORK: std::cell::RefCell<Option<(String, Option<std::sync::Arc<gpui::RenderImage>>, Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "linux")]
+fn mpris_artwork(url: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    const MAX_BYTES: u64 = 4_000_000;
+    MPRIS_ARTWORK.with(|cache| {
+        if let Some((cached_url, image, checked_at)) = cache.borrow().as_ref() {
+            if cached_url == url && checked_at.elapsed() < Duration::from_secs(60) {
+                return image.clone();
+            }
+        }
+        let image = (|| {
+            let parsed = url::Url::parse(url).ok();
+            let bytes = if let Some(parsed) = parsed.as_ref().filter(|url| url.scheme() == "file") {
+                let path = parsed.to_file_path().ok()?;
+                if std::fs::metadata(&path).ok()?.len() > MAX_BYTES {
+                    return None;
+                }
+                std::fs::read(path).ok()?
+            } else if let Some(parsed) = parsed
+                .as_ref()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+            {
+                use std::io::Read;
+                let response = reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(4))
+                    .build()
+                    .ok()?
+                    .get(parsed.clone())
+                    .send()
+                    .ok()?
+                    .error_for_status()
+                    .ok()?;
+                if response
+                    .content_length()
+                    .is_some_and(|length| length > MAX_BYTES)
+                {
+                    return None;
+                }
+                let mut bytes = Vec::new();
+                response
+                    .take(MAX_BYTES.saturating_add(1))
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                if bytes.len() as u64 > MAX_BYTES {
+                    return None;
+                }
+                bytes
+            } else if std::path::Path::new(url).is_absolute() {
+                let path = std::path::Path::new(url);
+                if std::fs::metadata(path).ok()?.len() > MAX_BYTES {
+                    return None;
+                }
+                std::fs::read(path).ok()?
+            } else {
+                return None;
+            };
+            decode_artwork(&bytes)
+        })();
+        *cache.borrow_mut() = Some((url.to_string(), image.clone(), Instant::now()));
+        image
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn read() -> Result<Option<Snapshot>, String> {
+    let Some(player) = mpris_player()? else {
+        return Ok(None);
+    };
+    let metadata = player.get_metadata().map_err(|error| error.to_string())?;
+    let title = metadata.title().unwrap_or_default().to_string();
+    let artist = metadata
+        .artists()
+        .map(|artists| artists.join(", "))
+        .unwrap_or_default();
+    let playing = player
+        .get_playback_status()
+        .map_err(|error| error.to_string())?
+        == mpris::PlaybackStatus::Playing;
+    if title.is_empty() && !playing {
+        return Ok(None);
+    }
+    let progress_ms = player
+        .checked_get_position()
+        .ok()
+        .flatten()
+        .map(|position| position.as_millis().min(i64::MAX as u128) as i64);
+    let duration_ms = metadata
+        .length()
+        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+        .filter(|duration| *duration > 0);
+    let volume = player
+        .checked_get_volume()
+        .ok()
+        .flatten()
+        .map(|volume| (volume * 100.0).round().clamp(0.0, 100.0) as u8);
+    let artwork = metadata.art_url().and_then(mpris_artwork);
+    Ok(Some(Snapshot {
+        title,
+        artist,
+        playing,
+        progress_ms,
+        duration_ms,
+        volume,
+        artwork,
+    }))
+}
+
+#[cfg(target_os = "linux")]
+fn control(command: Command) -> Result<(), String> {
+    let player = mpris_player()?.ok_or("No MPRIS media player is available")?;
+    let result = match command {
+        Command::Toggle => player.play_pause().map_err(|error| error.to_string()),
+        Command::Previous => player.previous().map_err(|error| error.to_string()),
+        Command::Next => player.next().map_err(|error| error.to_string()),
+        Command::Seek(target_ms) => {
+            let current = player
+                .get_position_in_microseconds()
+                .map_err(|error| error.to_string())?;
+            let target = target_ms.max(0).saturating_mul(1_000) as u64;
+            let offset = target as i128 - current as i128;
+            let offset = offset.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+            if player
+                .checked_seek(offset)
+                .map_err(|error| error.to_string())?
+            {
+                Ok(())
+            } else {
+                Err("The current media player does not support seeking".into())
+            }
+        }
+        Command::Volume(volume) => {
+            if player
+                .checked_set_volume(f64::from(volume.min(100)) / 100.0)
+                .map_err(|error| error.to_string())?
+            {
+                Ok(())
+            } else {
+                Err("The current media player does not expose volume control".into())
+            }
+        }
+    };
+    result
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn read() -> Result<Option<Snapshot>, String> {
     Err("System media is not available on this platform yet".into())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn control(_: Command) -> Result<(), String> {
     Err("System media is not available on this platform yet".into())
 }
