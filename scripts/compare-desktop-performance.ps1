@@ -7,7 +7,9 @@ param(
     [int]$Seconds = 60,
     [ValidateRange(0, 120)]
     [int]$WarmupSeconds = 10,
-    [string]$OutputPath = ""
+    [string]$OutputPath = "",
+    [int]$TauriProcessId = 0,
+    [int]$GpuiProcessId = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -99,8 +101,91 @@ function Measure-App([string]$Label, [string]$Executable) {
     }
 }
 
-$tauri = Measure-App -Label "Tauri" -Executable $TauriExecutable
-$gpui = Measure-App -Label "GPUI" -Executable $GpuiExecutable
+function Measure-ExistingApps([int]$TauriRootPid, [int]$GpuiRootPid) {
+    $apps = @(
+        @{ Label = "Tauri"; RootPid = $TauriRootPid },
+        @{ Label = "GPUI"; RootPid = $GpuiRootPid }
+    )
+    foreach ($app in $apps) {
+        if (-not (Get-Process -Id $app.RootPid -ErrorAction SilentlyContinue)) {
+            throw "$($app.Label) process $($app.RootPid) is not running."
+        }
+    }
+
+    $cpuSamples = @{}
+    $gpuSamples = @{}
+    $ramSamples = @{}
+    $lastCpu = @{}
+    foreach ($app in $apps) {
+        $cpuSamples[$app.Label] = [System.Collections.Generic.List[double]]::new()
+        $gpuSamples[$app.Label] = [System.Collections.Generic.List[double]]::new()
+        $ramSamples[$app.Label] = [System.Collections.Generic.List[double]]::new()
+    }
+
+    Start-Sleep -Seconds $WarmupSeconds
+    $lastTime = [DateTime]::UtcNow
+    foreach ($app in $apps) {
+        $ids = Get-ProcessFamilyIds -RootPid $app.RootPid
+        $processes = foreach ($processId in $ids) {
+            Get-Process -Id $processId -ErrorAction SilentlyContinue
+        }
+        $lastCpu[$app.Label] = [double](($processes | Measure-Object -Property CPU -Sum).Sum)
+    }
+
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        Start-Sleep -Seconds 1
+        $now = [DateTime]::UtcNow
+        $elapsed = ($now - $lastTime).TotalSeconds
+        foreach ($app in $apps) {
+            $ids = Get-ProcessFamilyIds -RootPid $app.RootPid
+            $processes = foreach ($processId in $ids) {
+                Get-Process -Id $processId -ErrorAction SilentlyContinue
+            }
+            if (-not $processes) { throw "$($app.Label) exited during the sample window." }
+
+            $cpu = [double](($processes | Measure-Object -Property CPU -Sum).Sum)
+            if ($elapsed -gt 0) {
+                $cores = [Math]::Max(1, [Environment]::ProcessorCount)
+                $cpuSamples[$app.Label].Add([Math]::Min(100, [Math]::Max(0, (($cpu - $lastCpu[$app.Label]) / $elapsed / $cores) * 100)))
+            }
+            $lastCpu[$app.Label] = $cpu
+
+            $ram = [double](($processes | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1MB
+            $ramSamples[$app.Label].Add($ram)
+            $gpu = Get-GpuUsage -ProcessIds $ids
+            if ($null -ne $gpu) { $gpuSamples[$app.Label].Add([double]$gpu) }
+        }
+        $lastTime = $now
+    }
+
+    foreach ($app in $apps) {
+        $label = $app.Label
+        $gpuAvailable = $gpuSamples[$label].Count -gt 0
+        [pscustomobject]@{
+            Build = $label
+            CPU_Avg_pct = [Math]::Round(($cpuSamples[$label] | Measure-Object -Average).Average, 1)
+            CPU_Peak_pct = [Math]::Round(($cpuSamples[$label] | Measure-Object -Maximum).Maximum, 1)
+            GPU_Avg_pct = if ($gpuAvailable) { [Math]::Round(($gpuSamples[$label] | Measure-Object -Average).Average, 1) } else { "Unavailable" }
+            GPU_Peak_pct = if ($gpuAvailable) { [Math]::Round(($gpuSamples[$label] | Measure-Object -Maximum).Maximum, 1) } else { "Unavailable" }
+            RAM_Avg_MiB = [Math]::Round(($ramSamples[$label] | Measure-Object -Average).Average, 1)
+            RAM_Peak_MiB = [Math]::Round(($ramSamples[$label] | Measure-Object -Maximum).Maximum, 1)
+        }
+    }
+}
+
+$hasTauriProcess = $TauriProcessId -gt 0
+$hasGpuiProcess = $GpuiProcessId -gt 0
+if ($hasTauriProcess -ne $hasGpuiProcess) {
+    throw "Provide both -TauriProcessId and -GpuiProcessId to sample existing apps."
+}
+if ($hasTauriProcess) {
+    $measurements = @(Measure-ExistingApps -TauriRootPid $TauriProcessId -GpuiRootPid $GpuiProcessId)
+    $tauri = $measurements | Where-Object Build -eq "Tauri"
+    $gpui = $measurements | Where-Object Build -eq "GPUI"
+} else {
+    $tauri = Measure-App -Label "Tauri" -Executable $TauriExecutable
+    $gpui = Measure-App -Label "GPUI" -Executable $GpuiExecutable
+}
 $rows = @(
     $tauri,
     $gpui,
@@ -138,7 +223,8 @@ if ($OutputPath) {
         }
     }
     $captured = Get-Date -Format "yyyy-MM-dd HH:mm zzz"
-    $table = $displayRows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Captured $captured. Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
+    $sampleMode = if ($hasTauriProcess) { "Attached to existing process trees (Tauri PID $TauriProcessId, GPUI PID $GpuiProcessId)" } else { "Launched each executable separately" }
+    $table = $displayRows | ConvertTo-Html -Fragment -PreContent "<h1>AstroDeck desktop resource comparison</h1><p>Captured $captured. $sampleMode. Windows process tree; $Seconds one-second samples after $WarmupSeconds seconds warmup. GPU is summed GPU-engine utilization capped at 100% and may be unavailable on this driver.</p>"
     $style = @'
 <style>
 body{font:15px/1.5 Segoe UI,Arial,sans-serif;background:#101116;color:#f5f5f7;margin:32px}

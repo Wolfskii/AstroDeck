@@ -97,8 +97,12 @@ installer, and other visual and interaction details are missing.
 
 ## Windows resource comparison
 
-Once both builds cover the same screens and interactions, run the repeatable
-process-tree sampler from an interactive Windows session:
+The current Windows Home idle and active Spotify process-tree samples are
+recorded in the [migration comparison](../../docs/gpui-migration-measurement.md).
+The active Spotify sample uses the same paused track in each player, but GPUI
+still lacks Tauri's WebGL scene effects, so the GPU result is not a like-for-like
+visual workload. The sampler can launch release binaries separately or attach
+to two already-running apps after placing them on the same page and workload:
 
 ```powershell
 ./scripts/compare-desktop-performance.ps1 `
@@ -110,7 +114,5 @@ process-tree sampler from an interactive Windows session:
 
 It reports average and peak CPU, GPU, and resident memory for each process tree,
 plus GPUI minus Tauri deltas. GPU values come from Windows GPU engine counters
-and show as unavailable when the driver does not expose them. A provisional
-default startup sample is recorded in `../../docs/performance-provisional.md`.
-Capture both apps with the same display, window size, page, data, and
-idle/playback state before treating numbers as an apples-to-apples comparison.
+and show as unavailable when the driver does not expose them. See
+`../../docs/performance-provisional.md` for current measured values and limits.
