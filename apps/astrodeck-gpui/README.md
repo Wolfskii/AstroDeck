@@ -12,8 +12,9 @@ custom Home weather-card color. The outline color and width are adjustable in
 Settings. On Windows
 it can start in the tray, reopen on left-click, and
 hide there when the window is closed. It loads external grid plugins from
-`~/AstroDeck/plugins` at startup and can execute their declarative open and
-launch actions and display raster or SVG button images. External grid plugins
+`~/AstroDeck/plugins` at startup and can execute declarative open and launch
+actions, plus Teams, Spotify, YouTube Music, system media, core, and VS Code
+namespace actions. It also displays raster or SVG button images. External grid plugins
 reload every three seconds. Automatic scene switching evaluates the shared
 plugin process and window-title triggers every two seconds, selects the highest
 priority match, and can be enabled per scene in Settings. Teams, Spotify, local
