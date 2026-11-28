@@ -63,9 +63,9 @@ preferences. Simultaneous preference, guest-library, and Spotify data writes
 from GPUI and Tauri are not coordinated.
 Avoid using the same settings or music services in both at the same time. Most
 appearance and integration settings are not yet available in GPUI. The GPUI
-Windows startup entry is separate from Tauri's;
-enabling or disabling it does not change the Tauri entry. Debug builds cannot
-be added to startup.
+startup entry is separate from Tauri's on Windows, macOS, and Linux; enabling or
+disabling it does not change the Tauri entry. Debug builds cannot be added to
+startup.
 
 The editor page sends Windows default VS Code shortcuts to a verified VS Code
 or Cursor window. Custom keybindings or keyboard layouts can change their effect;

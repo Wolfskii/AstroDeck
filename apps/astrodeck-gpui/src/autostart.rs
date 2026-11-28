@@ -1,4 +1,4 @@
-//! Windows sign-in entry for the experimental GPUI app. It never changes Tauri's entry.
+//! Per-user sign-in entry for the GPUI app. It never changes Tauri's entry.
 #[cfg(windows)]
 const ENTRY: &str = "AstroDeckGpui";
 #[cfg(windows)]
@@ -12,8 +12,21 @@ fn command_for(exe: &str) -> Result<String, String> {
 }
 
 fn is_startable(exe: &str) -> bool {
-    let path = exe.to_lowercase().replace('/', "\\");
-    !(path.contains("\\target\\debug\\") || path.contains("\\target\\release\\deps\\"))
+    let components = exe.to_ascii_lowercase().replace('\\', "/");
+    let components = components.split('/').collect::<Vec<_>>();
+    !components.contains(&"debug")
+        && !components
+            .windows(2)
+            .any(|parts| parts == ["release", "deps"])
+}
+
+fn executable_path() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let exe = exe.to_str().ok_or("Executable path is not valid text")?;
+    if !is_startable(exe) {
+        return Err("Install a release build before enabling startup".into());
+    }
+    Ok(exe.to_string())
 }
 
 #[cfg(windows)]
@@ -53,13 +66,8 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
         HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
     let data = if enabled {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let exe = exe.to_str().ok_or("Executable path is not valid text")?;
-        if !is_startable(exe) {
-            return Err("Install a release build before enabling startup".into());
-        }
         Some(
-            command_for(exe)?
+            command_for(&executable_path()?)?
                 .encode_utf16()
                 .chain(Some(0))
                 .collect::<Vec<_>>(),
@@ -120,11 +128,87 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub fn is_enabled() -> Result<bool, String> {
-    Err("Start at sign-in is not available on this platform yet".into())
+    startup_path().map(|path| path.is_file())
 }
 #[cfg(not(windows))]
-pub fn set_enabled(_: bool) -> Result<(), String> {
-    Err("Start at sign-in is not available on this platform yet".into())
+pub fn set_enabled(enabled: bool) -> Result<(), String> {
+    use std::io::Write;
+
+    let path = startup_path()?;
+    if !enabled {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("Could not remove startup entry: {error}")),
+        }
+    }
+    let exe = executable_path()?;
+    let entry = startup_entry(&exe);
+    let directory = path
+        .parent()
+        .ok_or("Could not determine startup directory")?;
+    std::fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create startup directory: {error}"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|error| format!("Could not create startup entry: {error}"))?;
+    temporary
+        .write_all(entry.as_bytes())
+        .and_then(|_| temporary.as_file().sync_all())
+        .map_err(|error| format!("Could not write startup entry: {error}"))?;
+    temporary
+        .persist(path)
+        .map_err(|error| format!("Could not save startup entry: {}", error.error))?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn startup_path() -> Result<std::path::PathBuf, String> {
+    dirs::config_dir()
+        .map(|path| path.join("autostart").join("astrodeck-gpui.desktop"))
+        .ok_or_else(|| "Could not locate the user configuration directory".into())
+}
+
+#[cfg(target_os = "macos")]
+fn startup_path() -> Result<std::path::PathBuf, String> {
+    dirs::home_dir()
+        .map(|path| path.join("Library/LaunchAgents/com.astrodeck.gpui.plist"))
+        .ok_or_else(|| "Could not locate the home directory".into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn startup_path() -> Result<std::path::PathBuf, String> {
+    Err("Start at sign-in is not available on this platform".into())
+}
+
+#[cfg(target_os = "linux")]
+fn startup_entry(exe: &str) -> String {
+    let escaped = exe
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
+        .replace('%', "%%");
+    format!(
+        "[Desktop Entry]\nType=Application\nName=AstroDeck\nComment=AstroDeck desktop dashboard\nExec=\"{escaped}\" --autostart\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn startup_entry(exe: &str) -> String {
+    let escaped = exe
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.astrodeck.gpui</string><key>ProgramArguments</key><array><string>{escaped}</string><string>--autostart</string></array><key>RunAtLoad</key><true/></dict></plist>\n"
+    )
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn startup_entry(_: &str) -> String {
+    String::new()
 }
 
 #[cfg(test)]

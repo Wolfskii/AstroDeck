@@ -4310,47 +4310,47 @@ impl Render for Home {
                 settings::Change::StartMinimized(!enabled),
                 ready,
             ));
-            let mut button = div()
-                .id("start-with-windows")
-                .px(px(14.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .bg(rgb(if settings_light {
-                    if ready && self.autostart_enabled.is_some() {
-                        0xdce4ee
-                    } else {
-                        0xe5e9ef
-                    }
-                } else if ready && self.autostart_enabled.is_some() {
-                    0x303a4a
+        }
+        let mut button = div()
+            .id("start-with-sign-in")
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(8.))
+            .bg(rgb(if settings_light {
+                if ready && self.autostart_enabled.is_some() {
+                    0xdce4ee
                 } else {
-                    0x222936
-                }))
-                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                .child(format!(
-                    "Start GPUI with Windows: {}",
-                    self.autostart_enabled
-                        .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
-                ));
-            if ready {
-                if let Some(enabled) = self.autostart_enabled {
-                    button = button.cursor_pointer().on_click(
-                        cx.listener(move |this, _, _, cx| this.set_autostart(!enabled, cx)),
-                    );
+                    0xe5e9ef
                 }
+            } else if ready && self.autostart_enabled.is_some() {
+                0x303a4a
+            } else {
+                0x222936
+            }))
+            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+            .child(format!(
+                "Start AstroDeck GPUI at sign-in: {}",
+                self.autostart_enabled
+                    .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
+            ));
+        if ready {
+            if let Some(enabled) = self.autostart_enabled {
+                button = button
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!enabled, cx)));
             }
-            settings_view = settings_view.child(button);
-            if self.tray_available {
-                let hidden = self.preferences.hide_taskbar_icon;
-                settings_view = settings_view.child(setting_button(
-                    cx,
-                    settings_light,
-                    "hide-taskbar",
-                    format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
-                    settings::Change::HideTaskbar(!hidden),
-                    ready,
-                ));
-            }
+        }
+        settings_view = settings_view.child(button);
+        if cfg!(windows) && self.tray_available {
+            let hidden = self.preferences.hide_taskbar_icon;
+            settings_view = settings_view.child(setting_button(
+                cx,
+                settings_light,
+                "hide-taskbar",
+                format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
+                settings::Change::HideTaskbar(!hidden),
+                ready,
+            ));
         }
         let fullscreen = self.preferences.start_fullscreen;
         settings_view = settings_view
