@@ -181,16 +181,28 @@ fn parse_color(value: &str, fallback: u32) -> u32 {
     u32::from_str_radix(&value[1..], 16).unwrap_or(fallback)
 }
 
-fn scene_backdrop(value: &str) -> gpui::Background {
-    let (start, end) = match value {
-        "aurora" => (0x07141f, 0x15545b),
-        "cosmos" => (0x0b1023, 0x37204f),
-        "horizon" => (0x111826, 0x783e36),
-        "off" => (0x101116, 0x101116),
-        _ => (0x101116, 0x27233c),
+fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let a = ((from >> shift) & 0xffu32) as f32;
+        let b = ((to >> shift) & 0xffu32) as f32;
+        (a + (b - a) * amount.clamp(0.0, 1.0)).round() as u32
     };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+fn scene_backdrop(value: &str, phase: f32) -> gpui::Background {
+    let (start, end, glow) = match value {
+        "aurora" => (0x07141f, 0x15545b, 0x54a88c),
+        "cosmos" => (0x0b1023, 0x37204f, 0x7353bd),
+        "horizon" => (0x111826, 0x783e36, 0xd28a58),
+        "off" => (0x101116, 0x101116, 0x101116),
+        _ => (0x101116, 0x27233c, 0x536a9a),
+    };
+    let wave = (phase.sin() + 1.0) * 0.5;
+    let start = lerp_color(start, glow, wave * 0.12);
+    let end = lerp_color(end, glow, (1.0 - wave) * 0.22);
     linear_gradient(
-        135.,
+        135. + phase.sin() * 12.0,
         linear_color_stop(rgb(start), 0.),
         linear_color_stop(rgb(end), 1.),
     )
@@ -4287,7 +4299,10 @@ impl Render for Home {
         let page_background = if self.page == Page::Home {
             rgb(background).into()
         } else if scene_page {
-            scene_backdrop(&self.preferences.scene_background)
+            scene_backdrop(
+                &self.preferences.scene_background,
+                Local::now().timestamp_millis() as f32 / 7_000.0,
+            )
         } else {
             rgb(0x101116).into()
         };
@@ -4644,6 +4659,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                                 cx.notify();
                                 if view.audio_capture_active {
                                     Duration::from_millis(33)
+                                } else if view.page != Page::Home
+                                    && view.preferences.scene_background != "off"
+                                {
+                                    Duration::from_millis(120)
                                 } else {
                                     Duration::from_secs(1)
                                 }
