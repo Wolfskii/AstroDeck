@@ -1335,38 +1335,93 @@ impl Render for Home {
             .p(px(32.))
             .overflow_y_scroll()
             .flex()
-            .flex_col()
-            .gap(px(16.))
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap(px(18.))
             .text_color(rgb(0xf5f5f7))
             .when_some(self.weather.as_ref(), |view, weather| {
                 let view = view
-                    .child(div().text_size(px(22.)).child(weather.city.clone()))
-                    .child(div().text_size(px(42.)).child(weather::icon(weather.label)))
                     .child(
                         div()
-                            .text_size(px(64.))
-                            .child(format!("{:.0}°", weather.temperature)),
+                            .flex_1()
+                            .min_w(px(240.))
+                            .p(px(26.))
+                            .rounded(px(20.))
+                            .bg(rgb(0x1a202b))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(20.))
+                                    .text_color(rgb(0xc6ccd6))
+                                    .child(weather.city.clone()),
+                            )
+                            .child(div().text_size(px(58.)).child(weather::icon(weather.label)))
+                            .child(
+                                div()
+                                    .text_size(px(74.))
+                                    .font_weight(gpui::FontWeight::LIGHT)
+                                    .child(format!("{:.0}°", weather.temperature)),
+                            )
+                            .child(div().text_size(px(23.)).child(weather.label))
+                            .when_some(weather.rain_chance, |card, rain| {
+                                card.child(
+                                    div()
+                                        .text_color(rgb(0xc6ccd6))
+                                        .child(format!("Chance of rain {rain:.0}%")),
+                                )
+                            })
+                            .when_some(weather.humidity, |card, humidity| {
+                                card.child(
+                                    div()
+                                        .text_color(rgb(0xc6ccd6))
+                                        .child(format!("Humidity {humidity:.0}%")),
+                                )
+                            }),
                     )
-                    .child(div().text_size(px(24.)).child(weather.label))
-                    .when_some(weather.rain_chance, |view, rain| {
-                        view.child(format!("Chance of rain {rain:.0}%"))
-                    })
-                    .when_some(weather.humidity, |view, humidity| {
-                        view.child(format!("Humidity {humidity:.0}%"))
-                    });
-                view.children(weather.days.iter().map(|day| {
-                    let date = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
-                        .map(|date| date.format("%a %d %b").to_string())
-                        .unwrap_or_else(|_| day.date.clone());
-                    let rain = day
-                        .rain_chance
-                        .map(|rain| format!(" · Rain {rain:.0}%"))
-                        .unwrap_or_default();
-                    div().text_size(px(18.)).child(format!(
-                        "{date}  ·  {}  ·  {:.0}° / {:.0}°{rain}",
-                        day.label, day.low, day.high
-                    ))
-                }))
+                    .children(weather.days.iter().map(|day| {
+                        let date = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
+                            .map(|date| {
+                                format!(
+                                    "{}\n{}",
+                                    date.format("%d"),
+                                    date.format("%a").to_string().to_uppercase()
+                                )
+                            })
+                            .unwrap_or_else(|_| day.date.clone());
+                        let rain = day
+                            .rain_chance
+                            .map(|rain| format!("Rain {rain:.0}%"))
+                            .unwrap_or_else(|| "—".into());
+                        div()
+                            .w(px(154.))
+                            .p(px(18.))
+                            .rounded(px(18.))
+                            .bg(rgb(0x1a202b))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(9.))
+                            .child(div().text_size(px(17.)).child(date))
+                            .child(div().text_size(px(40.)).child(weather::icon(day.label)))
+                            .child(div().text_size(px(15.)).child(day.label))
+                            .child(
+                                div()
+                                    .text_size(px(18.))
+                                    .child(format!("{:.0}° / {:.0}°", day.low, day.high)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(0xc6ccd6))
+                                    .child(rain),
+                            )
+                    }));
+                view
             })
             .when(self.weather.is_none(), |view| {
                 view.child(self.weather_status.clone())

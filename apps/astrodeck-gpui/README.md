@@ -27,8 +27,9 @@ verified in a live account.
 Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
 search for a place and choose a result, or return to device location. The browser
 geolocation fallback and animated backgrounds are not yet ported. Its appearance
-is not yet a match for the Tauri app. Keep using the existing app for normal
-operation.
+is not yet a match for the Tauri app. The forecast view separates current
+conditions and each forecast day into cards. Keep using the existing app for
+normal operation.
 
 Settings writes preserve unrelated JSON fields, but the GPUI and Tauri apps do
 not coordinate simultaneous preference, guest-library, or Spotify data writes.
