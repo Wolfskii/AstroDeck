@@ -51,7 +51,8 @@ const IDENTITY: Identity = Identity {
 use chrono::{Datelike, Local};
 use gpui::{
     div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, App, AppContext,
-    Application, Bounds, Context, MouseButton, Pixels, Window, WindowBounds, WindowOptions,
+    Application, Bounds, Context, MouseButton, Pixels, Window, WindowAppearance, WindowBounds,
+    WindowOptions,
 };
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -431,6 +432,7 @@ fn youtube_controls(
 
 fn setting_button(
     cx: &mut Context<Home>,
+    light_theme: bool,
     id: impl Into<gpui::SharedString>,
     label: String,
     change: settings::Change,
@@ -442,7 +444,18 @@ fn setting_button(
         .px(px(14.))
         .py(px(10.))
         .rounded(px(8.))
-        .bg(rgb(if ready { 0x303a4a } else { 0x222936 }))
+        .bg(rgb(if light_theme {
+            if ready {
+                0xdce4ee
+            } else {
+                0xe5e9ef
+            }
+        } else if ready {
+            0x303a4a
+        } else {
+            0x222936
+        }))
+        .text_color(rgb(if light_theme { 0x19212b } else { 0xf5f5f7 }))
         .child(label);
     if ready {
         button
@@ -4152,6 +4165,14 @@ impl Render for Home {
             spotify_view = spotify_view.child(self.spotify_message.clone());
         }
 
+        let settings_light = match self.preferences.settings_theme.as_str() {
+            "light" => true,
+            "dark" => false,
+            _ => matches!(
+                window.appearance(),
+                WindowAppearance::Light | WindowAppearance::VibrantLight
+            ),
+        };
         let mut settings_view = div()
             .id("settings-view")
             .w_full()
@@ -4161,13 +4182,15 @@ impl Render for Home {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .text_color(rgb(0xf5f5f7))
+            .bg(rgb(if settings_light { 0xf3f5f8 } else { 0x101116 }))
+            .text_color(rgb(if settings_light { 0x202731 } else { 0xf5f5f7 }))
             .child(div().text_size(px(28.)).child("Settings"))
             .child(div().text_size(px(18.)).child("General"));
         if cfg!(windows) {
             let enabled = self.preferences.start_minimized;
             settings_view = settings_view.child(setting_button(
                 cx,
+                settings_light,
                 "start-minimized",
                 format!("Start in tray: {}", if enabled { "On" } else { "Off" }),
                 settings::Change::StartMinimized(!enabled),
@@ -4178,11 +4201,18 @@ impl Render for Home {
                 .px(px(14.))
                 .py(px(10.))
                 .rounded(px(8.))
-                .bg(rgb(if ready && self.autostart_enabled.is_some() {
+                .bg(rgb(if settings_light {
+                    if ready && self.autostart_enabled.is_some() {
+                        0xdce4ee
+                    } else {
+                        0xe5e9ef
+                    }
+                } else if ready && self.autostart_enabled.is_some() {
                     0x303a4a
                 } else {
                     0x222936
                 }))
+                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                 .child(format!(
                     "Start GPUI with Windows: {}",
                     self.autostart_enabled
@@ -4200,6 +4230,7 @@ impl Render for Home {
                 let hidden = self.preferences.hide_taskbar_icon;
                 settings_view = settings_view.child(setting_button(
                     cx,
+                    settings_light,
                     "hide-taskbar",
                     format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
                     settings::Change::HideTaskbar(!hidden),
@@ -4211,6 +4242,7 @@ impl Render for Home {
         settings_view = settings_view
             .child(setting_button(
                 cx,
+                settings_light,
                 "start-fullscreen",
                 format!(
                     "Start fullscreen: {}",
@@ -4226,16 +4258,38 @@ impl Render for Home {
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(8.))
-                    .bg(rgb(0x303a4a))
+                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                     .on_click(|_, window, _| window.toggle_fullscreen())
                     .child("Toggle fullscreen (F11)"),
             );
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Appearance"))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child("Choose System, Light, or Dark for the Settings page."),
+            );
+        let mut theme_choices = div().flex().gap(px(8.));
+        for (id, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
+            let selected = self.preferences.settings_theme == id;
+            theme_choices = theme_choices.child(setting_button(
+                cx,
+                settings_light,
+                format!("settings-theme-{id}"),
+                format!("{label}{}", if selected { " ✓" } else { "" }),
+                settings::Change::SettingsTheme(id.to_string()),
+                ready,
+            ));
+        }
+        settings_view = settings_view.child(theme_choices);
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Home"))
             .child(
                 div()
                     .text_size(px(14.))
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child("Weather location (blank uses device location)"),
             );
         if let Some(input) = &self.location_input {
@@ -4253,7 +4307,8 @@ impl Render for Home {
                                 .px(px(14.))
                                 .py(px(10.))
                                 .rounded(px(8.))
-                                .bg(rgb(0x303a4a))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.search_location(cx);
                                 }))
@@ -4271,7 +4326,8 @@ impl Render for Home {
                         .px(px(14.))
                         .py(px(10.))
                         .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.location_matches.clear();
                             this.location_status = "Using device location".into();
@@ -4286,7 +4342,7 @@ impl Render for Home {
         if !self.location_status.is_empty() {
             settings_view = settings_view.child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child(self.location_status.clone()),
             );
         }
@@ -4299,7 +4355,8 @@ impl Render for Home {
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(8.))
-                    .bg(rgb(0x303a4a))
+                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.choose_location(place.clone(), cx);
                     }))
@@ -4309,6 +4366,7 @@ impl Render for Home {
         settings_view = settings_view
             .child(setting_button(
                 cx,
+                settings_light,
                 "temperature-unit",
                 format!(
                     "Temperature: {}",
@@ -4332,6 +4390,7 @@ impl Render for Home {
                     .gap(px(10.))
                     .child(setting_button(
                         cx,
+                        settings_light,
                         "color-gold",
                         "Gold".into(),
                         settings::Change::ClockColor("#f3d37a".into()),
@@ -4339,6 +4398,7 @@ impl Render for Home {
                     ))
                     .child(setting_button(
                         cx,
+                        settings_light,
                         "color-white",
                         "White".into(),
                         settings::Change::ClockColor("#ffffff".into()),
@@ -4346,6 +4406,7 @@ impl Render for Home {
                     ))
                     .child(setting_button(
                         cx,
+                        settings_light,
                         "color-blue",
                         "Blue".into(),
                         settings::Change::ClockColor("#8ec5ff".into()),
@@ -4354,7 +4415,7 @@ impl Render for Home {
             )
             .child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child("Custom clock color (#RRGGBB)"),
             );
         if let Some(input) = &self.clock_color_input {
@@ -4371,7 +4432,8 @@ impl Render for Home {
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(input) = &this.clock_color_input {
                                     this.save_setting(
@@ -4386,6 +4448,7 @@ impl Render for Home {
         }
         settings_view = settings_view.child(setting_button(
             cx,
+            settings_light,
             "clock-border",
             format!(
                 "Clock digit outline: {}",
@@ -4398,12 +4461,16 @@ impl Render for Home {
             settings::Change::ClockBorder(!self.preferences.clock_digit_border),
             ready,
         ));
-        settings_view =
-            settings_view.child(div().text_color(rgb(0xbec2ca)).child("Clock outline width"));
+        settings_view = settings_view.child(
+            div()
+                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                .child("Clock outline width"),
+        );
         settings_view = settings_view.child(div().flex().gap(px(10.)).children(
             [2u8, 4, 6, 8].into_iter().map(|width| {
                 setting_button(
                     cx,
+                    settings_light,
                     match width {
                         2 => "clock-outline-width-2",
                         4 => "clock-outline-width-4",
@@ -4418,7 +4485,7 @@ impl Render for Home {
         ));
         settings_view = settings_view.child(
             div()
-                .text_color(rgb(0xbec2ca))
+                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                 .child("Clock outline color (#RRGGBB)"),
         );
         if let Some(input) = &self.clock_border_color_input {
@@ -4435,7 +4502,8 @@ impl Render for Home {
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(input) = &this.clock_border_color_input {
                                     this.save_setting(
@@ -4451,6 +4519,7 @@ impl Render for Home {
         settings_view = settings_view
             .child(setting_button(
                 cx,
+                settings_light,
                 "weather-card",
                 format!(
                     "Weather card: {}",
@@ -4465,6 +4534,7 @@ impl Render for Home {
             ))
             .child(setting_button(
                 cx,
+                settings_light,
                 "custom-clock-background",
                 format!(
                     "Custom clock background: {}",
@@ -4491,7 +4561,8 @@ impl Render for Home {
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(input) = &this.clock_background_input {
                                     this.save_setting(
@@ -4508,7 +4579,7 @@ impl Render for Home {
         }
         settings_view = settings_view.child(
             div()
-                .text_color(rgb(0xbec2ca))
+                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                 .child("Home weather card color (#RRGGBB)"),
         );
         if let Some(input) = &self.weather_card_color_input {
@@ -4525,7 +4596,8 @@ impl Render for Home {
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(input) = &this.weather_card_color_input {
                                     this.save_setting(
@@ -4540,7 +4612,7 @@ impl Render for Home {
         }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("System audio visualizer"))
-            .child(div().text_color(rgb(0xbec2ca)).child(
+            .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 if audio_viz::supported() {
                     "When enabled, speaker audio drives the Home scene bars. Capture runs only on Home."
                 } else {
@@ -4560,12 +4632,13 @@ impl Render for Home {
             });
             settings_view = settings_view.child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child(format!("Status: {status_text}")),
             );
         }
         settings_view = settings_view.child(setting_button(
             cx,
+            settings_light,
             "audio-visualizer-toggle",
             format!(
                 "React to system audio: {}",
@@ -4580,11 +4653,11 @@ impl Render for Home {
         ));
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Performance appearance"))
-            .child(div().text_color(rgb(0xbec2ca)).child(
+            .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 "Choose a transparent panel over the scene background or a solid dark surface.",
             ))
             .child(setting_button(
-                cx,
+                cx, settings_light,
                 "performance-frosted",
                 format!(
                     "Frosted performance panel: {}",
@@ -4599,7 +4672,7 @@ impl Render for Home {
             ));
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Scene background"))
-            .child(div().text_color(rgb(0xbec2ca)).child(
+            .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 "GPUI approximates selected animated Tauri backgrounds with still gradients.",
             ));
         for (id, label) in [
@@ -4612,6 +4685,7 @@ impl Render for Home {
             let selected = self.preferences.scene_background == id;
             settings_view = settings_view.child(setting_button(
                 cx,
+                settings_light,
                 match id {
                     "off" => "background-off",
                     "mesh-gradient" => "background-mesh",
@@ -4636,6 +4710,7 @@ impl Render for Home {
                 .any(|disabled| disabled == &plugin.id);
             settings_view = settings_view.child(setting_button(
                 cx,
+                settings_light,
                 format!("enable-plugin-{}", plugin.id),
                 format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
                 settings::Change::AppEnabled {
@@ -4649,7 +4724,7 @@ impl Render for Home {
             .child(div().text_size(px(18.)).child("Automatic scene switching"))
             .child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child("Choose which detected apps can switch AstroDeck scenes."),
             );
         let auto_switch_scenes = [
@@ -4667,6 +4742,7 @@ impl Render for Home {
                 .unwrap_or(true);
             settings_view = settings_view.child(setting_button(
                 cx,
+                settings_light,
                 &format!("auto-switch-{id}"),
                 format!("{label}: {}", if enabled { "On" } else { "Off" }),
                 settings::Change::AutoSwitchScene {
@@ -4689,6 +4765,7 @@ impl Render for Home {
                 .unwrap_or(true);
             settings_view = settings_view.child(setting_button(
                 cx,
+                settings_light,
                 &format!("auto-switch-{}", plugin.id),
                 format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
                 settings::Change::AutoSwitchScene {
@@ -4702,14 +4779,14 @@ impl Render for Home {
             .child(div().text_size(px(18.)).child("Microsoft Teams"))
             .child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child(self.teams_setup_status.message.clone()),
             );
         if let Some(path) = &self.teams_setup_status.path {
             settings_view = settings_view.child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(0x9298a4))
+                    .text_color(rgb(if settings_light { 0x657080 } else { 0x9298a4 }))
                     .child(path.clone()),
             );
         }
@@ -4720,7 +4797,8 @@ impl Render for Home {
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(8.))
-                    .bg(rgb(0x303a4a))
+                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                     .when(self.teams_setup_result.is_none(), |button| {
                         button
                             .cursor_pointer()
@@ -4753,13 +4831,13 @@ impl Render for Home {
             .child(div().text_size(px(18.)).child("Spotify sign-in"))
             .child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child(format!("Current method: {spotify_mode}")),
             );
         if spotify_locked {
             settings_view = settings_view.child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child("SPOTIFY_CLIENT_ID is set in the environment."),
             );
         }
@@ -4776,7 +4854,8 @@ impl Render for Home {
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .when(
                                 self.spotify_client_config.is_some()
                                     && !spotify_locked
@@ -4832,7 +4911,8 @@ impl Render for Home {
                         .px(px(14.))
                         .py(px(10.))
                         .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                         .child(label);
                     if enabled {
                         button =
@@ -4850,7 +4930,7 @@ impl Render for Home {
         if !self.spotify_message.is_empty() {
             settings_view = settings_view.child(
                 div()
-                    .text_color(rgb(0xe4a5a5))
+                    .text_color(rgb(if settings_light { 0xa12d3a } else { 0xe4a5a5 }))
                     .child(self.spotify_message.clone()),
             );
         }
@@ -4858,7 +4938,7 @@ impl Render for Home {
             .child(div().text_size(px(18.)).child("AI status"))
             .child(
                 div()
-                    .text_color(rgb(0xbec2ca))
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                     .child("Optional GitHub token for Copilot usage. It is sent only to GitHub."),
             );
         if let Some(input) = &self.copilot_token_input {
@@ -4874,7 +4954,8 @@ impl Render for Home {
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(input) = &this.copilot_token_input {
@@ -4909,6 +4990,7 @@ impl Render for Home {
                 .any(|disabled| disabled == id);
             settings_view = settings_view.child(setting_button(
                 cx,
+                settings_light,
                 id,
                 format!("{label}: {}", if enabled { "On" } else { "Off" }),
                 settings::Change::AppEnabled {
@@ -4920,7 +5002,7 @@ impl Render for Home {
         }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Custom websites"))
-            .child(div().text_color(rgb(0xbec2ca)).child(
+            .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 "Add a website as an AstroDeck app. Only http and https addresses are allowed.",
             ));
         if let (Some(name), Some(url), Some(color), Some(icon)) = (
@@ -4954,7 +5036,8 @@ impl Render for Home {
                                 .px(px(8.))
                                 .py(px(6.))
                                 .rounded(px(7.))
-                                .bg(rgb(0x303a4a))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(input) = &this.custom_view_icon_input {
@@ -4972,7 +5055,8 @@ impl Render for Home {
                         .px(px(14.))
                         .py(px(9.))
                         .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                         .when(ready, |button| {
                             button
                                 .cursor_pointer()
@@ -5002,7 +5086,8 @@ impl Render for Home {
                         .px(px(10.))
                         .py(px(7.))
                         .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.show_custom_view(index, cx);
@@ -5017,7 +5102,8 @@ impl Render for Home {
                         .px(px(10.))
                         .py(px(7.))
                         .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.edit_custom_view(index, cx);
@@ -5032,7 +5118,8 @@ impl Render for Home {
                         .px(px(10.))
                         .py(px(7.))
                         .rounded(px(8.))
-                        .bg(rgb(0x303a4a))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                         .when(ready, |button| {
                             let id = view.id.clone();
                             button
@@ -5057,6 +5144,7 @@ impl Render for Home {
                 .py(px(7.))
                 .rounded(px(8.))
                 .bg(rgb(0x45333a))
+                .text_color(rgb(0xf5f5f7))
                 .child("Remove");
             if ready {
                 row = row.child(remove.cursor_pointer().on_click(
@@ -5068,23 +5156,28 @@ impl Render for Home {
             settings_view = settings_view.child(row).child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(0x9298a4))
+                    .text_color(rgb(if settings_light { 0x657080 } else { 0x9298a4 }))
                     .child(view.url.clone()),
             );
         }
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Software updates"))
-            .child(div().text_color(rgb(0xbec2ca)).child(format!(
-                "Current version {} · updates are checked against GitHub releases.",
-                updater::current_app_version()
-            )));
+            .child(
+                div()
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child(format!(
+                        "Current version {} · updates are checked against GitHub releases.",
+                        updater::current_app_version()
+                    )),
+            );
         let update_checking = self.update_check_result.is_some();
         let check_update = div()
             .id("check-for-updates")
             .px(px(14.))
             .py(px(9.))
             .rounded(px(8.))
-            .bg(rgb(0x303a4a))
+            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
             .when(
                 !update_checking && self.update_install_result.is_none(),
                 |button| {
@@ -5118,7 +5211,7 @@ impl Render for Home {
                             .max_h(px(150.))
                             .overflow_y_scroll()
                             .text_size(px(13.))
-                            .text_color(rgb(0xbec2ca))
+                            .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
                             .child(notes.chars().take(3000).collect::<String>()),
                     );
                 }
@@ -5130,6 +5223,7 @@ impl Render for Home {
                             .py(px(9.))
                             .rounded(px(8.))
                             .bg(rgb(0x35574c))
+                            .text_color(rgb(0xf5f5f7))
                             .when(self.update_install_result.is_none(), |button| {
                                 button
                                     .cursor_pointer()
@@ -5153,7 +5247,8 @@ impl Render for Home {
                             .px(px(12.))
                             .py(px(8.))
                             .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_plugin_action(
@@ -5170,6 +5265,7 @@ impl Render for Home {
         }
         settings_view = settings_view.child(setting_button(
             cx,
+            settings_light,
             "update-popups",
             format!(
                 "Show update popups: {}",

@@ -22,6 +22,7 @@ pub enum Change {
     ClockBackground(bool),
     ClockLocation(String),
     SceneBackground(String),
+    SettingsTheme(String),
     SpeedTestProvider(String),
     PerformanceFrosted(bool),
     AudioVisualizer(bool),
@@ -101,6 +102,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             ) =>
         {
             object.insert("scene_background".into(), value.into());
+        }
+        Change::SettingsTheme(value) if matches!(value.as_str(), "system" | "light" | "dark") => {
+            object.insert("settings_theme".into(), value.into());
         }
         Change::CopilotToken(value) if value.len() <= 2048 && !value.contains('\0') => {
             object.insert("copilot_token".into(), value.trim().into());
