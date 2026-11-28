@@ -249,8 +249,22 @@ fn scene_particles(style: &str, phase: f32) -> impl IntoElement {
                         let value = (seed * salt).sin() * 43_758.547;
                         value - value.floor()
                     };
-                    let x = bounds.origin.x + bounds.size.width * hash(12.9898);
-                    let y = bounds.origin.y + bounds.size.height * hash(78.233);
+                    let (x, y) = if style == "cosmos" && index < 72 {
+                        let radius = hash(12.9898).sqrt();
+                        let arm = (index % 3) as f32 * std::f32::consts::TAU / 3.0;
+                        let angle = radius * 11.0 + arm + phase * 0.035;
+                        (
+                            bounds.origin.x
+                                + bounds.size.width * (0.5 + angle.cos() * radius * 0.46),
+                            bounds.origin.y
+                                + bounds.size.height * (0.5 + angle.sin() * radius * 0.28),
+                        )
+                    } else {
+                        (
+                            bounds.origin.x + bounds.size.width * hash(12.9898),
+                            bounds.origin.y + bounds.size.height * hash(78.233),
+                        )
+                    };
                     let radius = if hash(39.425) > 0.9 { 2.0 } else { 1.0 };
                     let twinkle = ((phase * (0.5 + hash(8.317) * 1.5) + seed).sin() + 1.0) * 0.5;
                     let alpha = 0.16 + twinkle * if style == "aurora" { 0.36 } else { 0.54 };
