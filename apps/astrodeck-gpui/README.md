@@ -56,3 +56,23 @@ not yet been verified in a live meeting.
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
 repository root. Do not use it for performance comparisons until it implements
 equivalent functionality and visuals.
+
+## Windows resource comparison
+
+Once both builds cover the same screens and interactions, run the repeatable
+process-tree sampler from an interactive Windows session:
+
+```powershell
+./scripts/compare-desktop-performance.ps1 `
+  -TauriExecutable ./src-tauri/target/release/astrodeck.exe `
+  -GpuiExecutable ./apps/astrodeck-gpui/target/release/astrodeck-gpui.exe `
+  -WarmupSeconds 10 -Seconds 60 `
+  -OutputPath ./artifacts/performance-comparison.html
+```
+
+It reports average and peak CPU, GPU, and resident memory for each process tree,
+plus GPUI minus Tauri deltas. GPU values come from Windows GPU engine counters
+and show as unavailable when the driver does not expose them. Capture both apps
+with the same display, window size, page, data, and idle/playback state before
+using the numbers as a migration comparison. No comparable baseline is recorded
+yet because GPUI still lacks several Tauri screens and visuals.
