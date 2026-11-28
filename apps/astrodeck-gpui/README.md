@@ -74,9 +74,9 @@ Settings writes preserve unrelated JSON fields, including the per-scene switch
 preferences. Simultaneous preference, guest-library, and Spotify data writes
 from GPUI and Tauri are not coordinated.
 Avoid using the same settings or music services in both at the same time. The
-native Settings page still puts its controls in one long scroll instead of
-Tauri's categorized navigation. It also lacks the show-terminal preference and
-the configurable lyrics-provider order. The GPUI startup entry is separate from
+native Settings page now uses a section sidebar and includes YouTube guest
+profile status, but it still lacks Tauri's show-terminal preference and
+configurable lyrics-provider order. The GPUI startup entry is separate from
 Tauri's on Windows, macOS, and Linux; enabling or disabling it does not change
 the Tauri entry. Debug builds cannot be added to startup.
 

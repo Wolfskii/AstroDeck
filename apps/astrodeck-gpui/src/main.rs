@@ -76,6 +76,7 @@ enum Page {
 struct Home {
     preferences: AppPreferences,
     page: Page,
+    settings_section: String,
     performance: Option<Receiver<SystemSnapshot>>,
     snapshot: Option<SystemSnapshot>,
     weather_job: Option<WeatherJob>,
@@ -4522,8 +4523,9 @@ impl Render for Home {
             ),
         };
         let mut settings_view = div()
-            .id("settings-view")
-            .w_full()
+            .id("settings-content")
+            .flex_1()
+            .min_w(px(0.))
             .h_full()
             .p(px(28.))
             .overflow_y_scroll()
@@ -4531,109 +4533,170 @@ impl Render for Home {
             .flex_col()
             .gap(px(14.))
             .bg(rgb(if settings_light { 0xf3f5f8 } else { 0x101116 }))
-            .text_color(rgb(if settings_light { 0x202731 } else { 0xf5f5f7 }))
-            .child(div().text_size(px(28.)).child("Settings"))
-            .child(div().text_size(px(18.)).child("General"));
-        if cfg!(windows) {
-            let enabled = self.preferences.start_minimized;
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                "start-minimized",
-                format!("Start in tray: {}", if enabled { "On" } else { "Off" }),
-                settings::Change::StartMinimized(!enabled),
-                ready,
-            ));
-        }
-        let mut button = div()
-            .id("start-with-sign-in")
-            .px(px(14.))
-            .py(px(10.))
-            .rounded(px(8.))
-            .bg(rgb(if settings_light {
-                if ready && self.autostart_enabled.is_some() {
-                    0xdce4ee
-                } else {
+            .text_color(rgb(if settings_light { 0x202731 } else { 0xf5f5f7 }));
+        let mut settings_nav = div().flex().flex_col().gap(px(8.));
+        for (id, label) in [
+            ("general", "General"),
+            ("appearance", "Appearance"),
+            ("performance", "Performance"),
+            ("home", "Home"),
+            ("scenes", "Scenes"),
+            ("teams", "Microsoft Teams"),
+            ("youtube-music", "YouTube Music"),
+            ("spotify", "Spotify"),
+            ("ai-status", "AI status"),
+            ("apps", "Apps"),
+            ("updates", "Updates"),
+        ] {
+            let selected = self.settings_section == id;
+            let mut tab = div()
+                .id(gpui::SharedString::from(format!("settings-section-{id}")))
+                .w_full()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .bg(rgb(if selected {
+                    if settings_light {
+                        0xb9c9dc
+                    } else {
+                        0x44536a
+                    }
+                } else if settings_light {
                     0xe5e9ef
-                }
-            } else if ready && self.autostart_enabled.is_some() {
-                0x303a4a
-            } else {
-                0x222936
-            }))
-            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-            .child(format!(
-                "Start AstroDeck GPUI at sign-in: {}",
-                self.autostart_enabled
-                    .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
-            ));
-        if ready {
-            if let Some(enabled) = self.autostart_enabled {
-                button = button
+                } else {
+                    0x222936
+                }))
+                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                .child(label);
+            if !selected {
+                let section = id.to_string();
+                tab = tab
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_autostart(!enabled, cx)));
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_section = section.clone();
+                        cx.notify();
+                    }));
             }
+            settings_nav = settings_nav.child(tab);
         }
-        settings_view = settings_view.child(button);
-        if cfg!(windows) && self.tray_available {
-            let hidden = self.preferences.hide_taskbar_icon;
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                "hide-taskbar",
-                format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
-                settings::Change::HideTaskbar(!hidden),
-                ready,
-            ));
+        settings_view = settings_view.child(div().text_size(px(20.)).child(
+            match self.settings_section.as_str() {
+                "appearance" => "Appearance",
+                "performance" => "Performance",
+                "home" => "Home",
+                "scenes" => "Scenes",
+                "teams" => "Microsoft Teams",
+                "youtube-music" => "YouTube Music",
+                "spotify" => "Spotify",
+                "ai-status" => "AI status",
+                "apps" => "Apps",
+                "updates" => "Updates",
+                _ => "General",
+            },
+        ));
+        if self.settings_section == "general" {
+            if cfg!(windows) {
+                let enabled = self.preferences.start_minimized;
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    "start-minimized",
+                    format!("Start in tray: {}", if enabled { "On" } else { "Off" }),
+                    settings::Change::StartMinimized(!enabled),
+                    ready,
+                ));
+            }
+            let mut button = div()
+                .id("start-with-sign-in")
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(rgb(if settings_light {
+                    if ready && self.autostart_enabled.is_some() {
+                        0xdce4ee
+                    } else {
+                        0xe5e9ef
+                    }
+                } else if ready && self.autostart_enabled.is_some() {
+                    0x303a4a
+                } else {
+                    0x222936
+                }))
+                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                .child(format!(
+                    "Start AstroDeck GPUI at sign-in: {}",
+                    self.autostart_enabled
+                        .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
+                ));
+            if ready {
+                if let Some(enabled) = self.autostart_enabled {
+                    button = button.cursor_pointer().on_click(
+                        cx.listener(move |this, _, _, cx| this.set_autostart(!enabled, cx)),
+                    );
+                }
+            }
+            settings_view = settings_view.child(button);
+            if cfg!(windows) && self.tray_available {
+                let hidden = self.preferences.hide_taskbar_icon;
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    "hide-taskbar",
+                    format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
+                    settings::Change::HideTaskbar(!hidden),
+                    ready,
+                ));
+            }
+            let fullscreen = self.preferences.start_fullscreen;
+            settings_view = settings_view
+                .child(setting_button(
+                    cx,
+                    settings_light,
+                    "start-fullscreen",
+                    format!(
+                        "Start fullscreen: {}",
+                        if fullscreen { "On" } else { "Off" }
+                    ),
+                    settings::Change::StartFullscreen(!fullscreen),
+                    ready,
+                ))
+                .child(
+                    div()
+                        .id("toggle-fullscreen")
+                        .cursor_pointer()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                        .on_click(|_, window, _| window.toggle_fullscreen())
+                        .child("Toggle fullscreen (F11)"),
+                );
         }
-        let fullscreen = self.preferences.start_fullscreen;
-        settings_view = settings_view
-            .child(setting_button(
-                cx,
-                settings_light,
-                "start-fullscreen",
-                format!(
-                    "Start fullscreen: {}",
-                    if fullscreen { "On" } else { "Off" }
-                ),
-                settings::Change::StartFullscreen(!fullscreen),
-                ready,
-            ))
-            .child(
-                div()
-                    .id("toggle-fullscreen")
-                    .cursor_pointer()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                    .on_click(|_, window, _| window.toggle_fullscreen())
-                    .child("Toggle fullscreen (F11)"),
-            );
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("Appearance"))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child("Choose System, Light, or Dark for the Settings page."),
-            );
-        let mut theme_choices = div().flex().gap(px(8.));
-        for (id, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
-            let selected = self.preferences.settings_theme == id;
-            theme_choices = theme_choices.child(setting_button(
-                cx,
-                settings_light,
-                format!("settings-theme-{id}"),
-                format!("{label}{}", if selected { " ✓" } else { "" }),
-                settings::Change::SettingsTheme(id.to_string()),
-                ready,
-            ));
-        }
-        settings_view = settings_view.child(theme_choices);
-        let backdrop_enabled = self.preferences.controls_backdrop;
-        settings_view = settings_view
+        if self.settings_section == "appearance" {
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("Appearance"))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child("Choose System, Light, or Dark for the Settings page."),
+                );
+            let mut theme_choices = div().flex().gap(px(8.));
+            for (id, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
+                let selected = self.preferences.settings_theme == id;
+                theme_choices = theme_choices.child(setting_button(
+                    cx,
+                    settings_light,
+                    format!("settings-theme-{id}"),
+                    format!("{label}{}", if selected { " ✓" } else { "" }),
+                    settings::Change::SettingsTheme(id.to_string()),
+                    ready,
+                ));
+            }
+            settings_view = settings_view.child(theme_choices);
+            let backdrop_enabled = self.preferences.controls_backdrop;
+            settings_view = settings_view
             .child(div().text_size(px(18.)).child("Media controls appearance"))
             .child(
                 div()
@@ -4676,72 +4739,33 @@ impl Render for Home {
                     );
                 },
             ));
-        let mut overlay_colors = div().flex().flex_wrap().gap(px(8.));
-        for (id, label, color) in [
-            ("black", "Black", "#000000"),
-            ("navy", "Navy", "#162333"),
-            ("plum", "Plum", "#321c3d"),
-        ] {
-            let selected = self
-                .preferences
-                .controls_overlay_color
-                .eq_ignore_ascii_case(color);
-            overlay_colors = overlay_colors.child(setting_button(
-                cx,
-                settings_light,
-                format!("controls-overlay-{id}"),
-                format!("{label}{}", if selected { " ✓" } else { "" }),
-                settings::Change::ControlsOverlayColor(color.into()),
-                ready,
-            ));
-        }
-        settings_view = settings_view.child(overlay_colors);
-        settings_view = settings_view.child(
-            div()
-                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                .child("Custom control tint (#RRGGBB)"),
-        );
-        if let Some(input) = &self.controls_overlay_color_input {
+            let mut overlay_colors = div().flex().flex_wrap().gap(px(8.));
+            for (id, label, color) in [
+                ("black", "Black", "#000000"),
+                ("navy", "Navy", "#162333"),
+                ("plum", "Plum", "#321c3d"),
+            ] {
+                let selected = self
+                    .preferences
+                    .controls_overlay_color
+                    .eq_ignore_ascii_case(color);
+                overlay_colors = overlay_colors.child(setting_button(
+                    cx,
+                    settings_light,
+                    format!("controls-overlay-{id}"),
+                    format!("{label}{}", if selected { " ✓" } else { "" }),
+                    settings::Change::ControlsOverlayColor(color.into()),
+                    ready,
+                ));
+            }
+            settings_view = settings_view.child(overlay_colors);
             settings_view = settings_view.child(
                 div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-controls-overlay-color")
-                            .cursor_pointer()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.controls_overlay_color_input {
-                                    this.save_setting(
-                                        settings::Change::ControlsOverlayColor(
-                                            input.read(cx).text(),
-                                        ),
-                                        cx,
-                                    );
-                                }
-                            }))
-                            .child("Save tint"),
-                    ),
-            );
-        }
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("Home"))
-            .child(
-                div()
-                    .text_size(px(14.))
                     .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child("Weather location (blank uses device location)"),
+                    .child("Custom control tint (#RRGGBB)"),
             );
-        if let Some(input) = &self.location_input {
-            settings_view = settings_view
-                .child(
+            if let Some(input) = &self.controls_overlay_color_input {
+                settings_view = settings_view.child(
                     div()
                         .flex()
                         .gap(px(10.))
@@ -4749,7 +4773,7 @@ impl Render for Home {
                         .child(div().flex_1().min_w(px(0.)).child(input.clone()))
                         .child(
                             div()
-                                .id("save-location")
+                                .id("save-controls-overlay-color")
                                 .cursor_pointer()
                                 .px(px(14.))
                                 .py(px(10.))
@@ -4757,307 +4781,361 @@ impl Render for Home {
                                 .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
                                 .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.search_location(cx);
+                                    if let Some(input) = &this.controls_overlay_color_input {
+                                        this.save_setting(
+                                            settings::Change::ControlsOverlayColor(
+                                                input.read(cx).text(),
+                                            ),
+                                            cx,
+                                        );
+                                    }
                                 }))
-                                .child(if self.location_lookup.is_some() {
-                                    "Searching…"
-                                } else {
-                                    "Search places"
-                                }),
+                                .child("Save tint"),
                         ),
-                )
+                );
+            }
+        }
+        if self.settings_section == "home" {
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("Home"))
                 .child(
                     div()
-                        .id("use-automatic-location")
+                        .text_size(px(14.))
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child("Weather location (blank uses device location)"),
+                );
+            if let Some(input) = &self.location_input {
+                settings_view = settings_view
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(10.))
+                            .items_center()
+                            .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                            .child(
+                                div()
+                                    .id("save-location")
+                                    .cursor_pointer()
+                                    .px(px(14.))
+                                    .py(px(10.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                    .text_color(rgb(if settings_light {
+                                        0x19212b
+                                    } else {
+                                        0xf5f5f7
+                                    }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.search_location(cx);
+                                    }))
+                                    .child(if self.location_lookup.is_some() {
+                                        "Searching…"
+                                    } else {
+                                        "Search places"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("use-automatic-location")
+                            .cursor_pointer()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.location_matches.clear();
+                                this.location_status = "Using device location".into();
+                                if let Some(input) = &this.location_input {
+                                    input.update(cx, |input, cx| input.clear(cx));
+                                }
+                                this.save_setting(
+                                    settings::Change::ClockLocation(String::new()),
+                                    cx,
+                                );
+                            }))
+                            .child("Use device location"),
+                    );
+            }
+            if !self.location_status.is_empty() {
+                settings_view = settings_view.child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child(self.location_status.clone()),
+                );
+            }
+            for (index, place) in self.location_matches.iter().cloned().enumerate() {
+                let label = place.display_name();
+                settings_view = settings_view.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("location-match-{index}")))
                         .cursor_pointer()
                         .px(px(14.))
                         .py(px(10.))
                         .rounded(px(8.))
                         .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
                         .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.location_matches.clear();
-                            this.location_status = "Using device location".into();
-                            if let Some(input) = &this.location_input {
-                                input.update(cx, |input, cx| input.clear(cx));
-                            }
-                            this.save_setting(settings::Change::ClockLocation(String::new()), cx);
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_location(place.clone(), cx);
                         }))
-                        .child("Use device location"),
+                        .child(label),
                 );
-        }
-        if !self.location_status.is_empty() {
-            settings_view = settings_view.child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child(self.location_status.clone()),
-            );
-        }
-        for (index, place) in self.location_matches.iter().cloned().enumerate() {
-            let label = place.display_name();
-            settings_view = settings_view.child(
-                div()
-                    .id(gpui::SharedString::from(format!("location-match-{index}")))
-                    .cursor_pointer()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.choose_location(place.clone(), cx);
-                    }))
-                    .child(label),
-            );
-        }
-        settings_view = settings_view
-            .child(setting_button(
-                cx,
-                settings_light,
-                "temperature-unit",
-                format!(
-                    "Temperature: {}",
-                    if temp_unit == "fahrenheit" {
-                        "°F"
-                    } else {
-                        "°C"
-                    }
-                ),
-                settings::Change::TemperatureUnit(if temp_unit == "fahrenheit" {
-                    "celsius"
-                } else {
-                    "fahrenheit"
-                }),
-                ready,
-            ))
-            .child(div().child("Clock color"))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(setting_button(
-                        cx,
-                        settings_light,
-                        "color-gold",
-                        "Gold".into(),
-                        settings::Change::ClockColor("#f3d37a".into()),
-                        ready,
-                    ))
-                    .child(setting_button(
-                        cx,
-                        settings_light,
-                        "color-white",
-                        "White".into(),
-                        settings::Change::ClockColor("#ffffff".into()),
-                        ready,
-                    ))
-                    .child(setting_button(
-                        cx,
-                        settings_light,
-                        "color-blue",
-                        "Blue".into(),
-                        settings::Change::ClockColor("#8ec5ff".into()),
-                        ready,
-                    )),
-            )
-            .child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child("Custom clock color (#RRGGBB)"),
-            );
-        if let Some(input) = &self.clock_color_input {
-            settings_view = settings_view.child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-clock-color")
-                            .cursor_pointer()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.clock_color_input {
-                                    this.save_setting(
-                                        settings::Change::ClockColor(input.read(cx).text()),
-                                        cx,
-                                    );
-                                }
-                            }))
-                            .child("Save clock color"),
-                    ),
-            );
-        }
-        settings_view = settings_view.child(setting_button(
-            cx,
-            settings_light,
-            "clock-border",
-            format!(
-                "Clock digit outline: {}",
-                if self.preferences.clock_digit_border {
-                    "On"
-                } else {
-                    "Off"
-                }
-            ),
-            settings::Change::ClockBorder(!self.preferences.clock_digit_border),
-            ready,
-        ));
-        settings_view = settings_view.child(
-            div()
-                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                .child("Clock outline width"),
-        );
-        settings_view = settings_view.child(div().flex().gap(px(10.)).children(
-            [2u8, 4, 6, 8].into_iter().map(|width| {
-                setting_button(
+            }
+            settings_view = settings_view
+                .child(setting_button(
                     cx,
                     settings_light,
-                    match width {
-                        2 => "clock-outline-width-2",
-                        4 => "clock-outline-width-4",
-                        6 => "clock-outline-width-6",
-                        _ => "clock-outline-width-8",
-                    },
-                    format!("{width}px"),
-                    settings::Change::ClockBorderWidth(width),
-                    ready,
-                )
-            }),
-        ));
-        settings_view = settings_view.child(
-            div()
-                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                .child("Clock outline color (#RRGGBB)"),
-        );
-        if let Some(input) = &self.clock_border_color_input {
-            settings_view = settings_view.child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-clock-outline-color")
-                            .cursor_pointer()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.clock_border_color_input {
-                                    this.save_setting(
-                                        settings::Change::ClockBorderColor(input.read(cx).text()),
-                                        cx,
-                                    );
-                                }
-                            }))
-                            .child("Save outline color"),
+                    "temperature-unit",
+                    format!(
+                        "Temperature: {}",
+                        if temp_unit == "fahrenheit" {
+                            "°F"
+                        } else {
+                            "°C"
+                        }
                     ),
-            );
-        }
-        settings_view = settings_view
-            .child(setting_button(
+                    settings::Change::TemperatureUnit(if temp_unit == "fahrenheit" {
+                        "celsius"
+                    } else {
+                        "fahrenheit"
+                    }),
+                    ready,
+                ))
+                .child(div().child("Clock color"))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(setting_button(
+                            cx,
+                            settings_light,
+                            "color-gold",
+                            "Gold".into(),
+                            settings::Change::ClockColor("#f3d37a".into()),
+                            ready,
+                        ))
+                        .child(setting_button(
+                            cx,
+                            settings_light,
+                            "color-white",
+                            "White".into(),
+                            settings::Change::ClockColor("#ffffff".into()),
+                            ready,
+                        ))
+                        .child(setting_button(
+                            cx,
+                            settings_light,
+                            "color-blue",
+                            "Blue".into(),
+                            settings::Change::ClockColor("#8ec5ff".into()),
+                            ready,
+                        )),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child("Custom clock color (#RRGGBB)"),
+                );
+            if let Some(input) = &self.clock_color_input {
+                settings_view = settings_view.child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-clock-color")
+                                .cursor_pointer()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(input) = &this.clock_color_input {
+                                        this.save_setting(
+                                            settings::Change::ClockColor(input.read(cx).text()),
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child("Save clock color"),
+                        ),
+                );
+            }
+            settings_view = settings_view.child(setting_button(
                 cx,
                 settings_light,
-                "weather-card",
+                "clock-border",
                 format!(
-                    "Weather card: {}",
-                    if self.preferences.clock_weather_card {
+                    "Clock digit outline: {}",
+                    if self.preferences.clock_digit_border {
                         "On"
                     } else {
                         "Off"
                     }
                 ),
-                settings::Change::WeatherCard(!self.preferences.clock_weather_card),
-                ready,
-            ))
-            .child(setting_button(
-                cx,
-                settings_light,
-                "custom-clock-background",
-                format!(
-                    "Custom clock background: {}",
-                    if self.preferences.clock_bg_color_custom {
-                        "On"
-                    } else {
-                        "Off"
-                    }
-                ),
-                settings::Change::ClockBackground(!self.preferences.clock_bg_color_custom),
+                settings::Change::ClockBorder(!self.preferences.clock_digit_border),
                 ready,
             ));
-        if let Some(input) = &self.clock_background_input {
             settings_view = settings_view.child(
                 div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-clock-background-color")
-                            .cursor_pointer()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.clock_background_input {
-                                    this.save_setting(
-                                        settings::Change::ClockBackgroundColor(
-                                            input.read(cx).text(),
-                                        ),
-                                        cx,
-                                    );
-                                }
-                            }))
-                            .child("Save clock background color"),
-                    ),
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child("Clock outline width"),
             );
-        }
-        settings_view = settings_view.child(
-            div()
-                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                .child("Home weather card color (#RRGGBB)"),
-        );
-        if let Some(input) = &self.weather_card_color_input {
+            settings_view = settings_view.child(div().flex().gap(px(10.)).children(
+                [2u8, 4, 6, 8].into_iter().map(|width| {
+                    setting_button(
+                        cx,
+                        settings_light,
+                        match width {
+                            2 => "clock-outline-width-2",
+                            4 => "clock-outline-width-4",
+                            6 => "clock-outline-width-6",
+                            _ => "clock-outline-width-8",
+                        },
+                        format!("{width}px"),
+                        settings::Change::ClockBorderWidth(width),
+                        ready,
+                    )
+                }),
+            ));
             settings_view = settings_view.child(
                 div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-weather-card-color")
-                            .cursor_pointer()
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.weather_card_color_input {
-                                    this.save_setting(
-                                        settings::Change::WeatherCardColor(input.read(cx).text()),
-                                        cx,
-                                    );
-                                }
-                            }))
-                            .child("Save weather card color"),
-                    ),
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child("Clock outline color (#RRGGBB)"),
             );
+            if let Some(input) = &self.clock_border_color_input {
+                settings_view = settings_view.child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-clock-outline-color")
+                                .cursor_pointer()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(input) = &this.clock_border_color_input {
+                                        this.save_setting(
+                                            settings::Change::ClockBorderColor(
+                                                input.read(cx).text(),
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child("Save outline color"),
+                        ),
+                );
+            }
+            settings_view = settings_view
+                .child(setting_button(
+                    cx,
+                    settings_light,
+                    "weather-card",
+                    format!(
+                        "Weather card: {}",
+                        if self.preferences.clock_weather_card {
+                            "On"
+                        } else {
+                            "Off"
+                        }
+                    ),
+                    settings::Change::WeatherCard(!self.preferences.clock_weather_card),
+                    ready,
+                ))
+                .child(setting_button(
+                    cx,
+                    settings_light,
+                    "custom-clock-background",
+                    format!(
+                        "Custom clock background: {}",
+                        if self.preferences.clock_bg_color_custom {
+                            "On"
+                        } else {
+                            "Off"
+                        }
+                    ),
+                    settings::Change::ClockBackground(!self.preferences.clock_bg_color_custom),
+                    ready,
+                ));
+            if let Some(input) = &self.clock_background_input {
+                settings_view = settings_view.child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-clock-background-color")
+                                .cursor_pointer()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(input) = &this.clock_background_input {
+                                        this.save_setting(
+                                            settings::Change::ClockBackgroundColor(
+                                                input.read(cx).text(),
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child("Save clock background color"),
+                        ),
+                );
+            }
+            settings_view = settings_view.child(
+                div()
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child("Home weather card color (#RRGGBB)"),
+            );
+            if let Some(input) = &self.weather_card_color_input {
+                settings_view = settings_view.child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-weather-card-color")
+                                .cursor_pointer()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(input) = &this.weather_card_color_input {
+                                        this.save_setting(
+                                            settings::Change::WeatherCardColor(
+                                                input.read(cx).text(),
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child("Save weather card color"),
+                        ),
+                );
+            }
         }
-        settings_view = settings_view
+        if self.settings_section == "performance" {
+            settings_view = settings_view
             .child(div().text_size(px(18.)).child("System audio visualizer"))
             .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 if audio_viz::supported() {
@@ -5066,39 +5144,39 @@ impl Render for Home {
                     "System audio capture is currently available on Windows."
                 },
             ));
-        if self.preferences.audio_visualizer {
-            let status = audio_viz::status(true);
-            let status_text = status.error.unwrap_or_else(|| {
-                if status.running {
-                    "Audio capture is running".into()
-                } else if self.page == Page::Home {
-                    "Waiting for system audio…".into()
-                } else {
-                    "Capture starts when Home is open".into()
-                }
-            });
-            settings_view = settings_view.child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child(format!("Status: {status_text}")),
-            );
-        }
-        settings_view = settings_view.child(setting_button(
-            cx,
-            settings_light,
-            "audio-visualizer-toggle",
-            format!(
-                "React to system audio: {}",
-                if self.preferences.audio_visualizer {
-                    "On"
-                } else {
-                    "Off"
-                }
-            ),
-            settings::Change::AudioVisualizer(!self.preferences.audio_visualizer),
-            ready && audio_viz::supported(),
-        ));
-        settings_view = settings_view
+            if self.preferences.audio_visualizer {
+                let status = audio_viz::status(true);
+                let status_text = status.error.unwrap_or_else(|| {
+                    if status.running {
+                        "Audio capture is running".into()
+                    } else if self.page == Page::Home {
+                        "Waiting for system audio…".into()
+                    } else {
+                        "Capture starts when Home is open".into()
+                    }
+                });
+                settings_view = settings_view.child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child(format!("Status: {status_text}")),
+                );
+            }
+            settings_view = settings_view.child(setting_button(
+                cx,
+                settings_light,
+                "audio-visualizer-toggle",
+                format!(
+                    "React to system audio: {}",
+                    if self.preferences.audio_visualizer {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::AudioVisualizer(!self.preferences.audio_visualizer),
+                ready && audio_viz::supported(),
+            ));
+            settings_view = settings_view
             .child(div().text_size(px(18.)).child("Performance appearance"))
             .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 "Choose a transparent panel over the scene background or a solid dark surface.",
@@ -5117,641 +5195,738 @@ impl Render for Home {
                 settings::Change::PerformanceFrosted(!self.preferences.performance_frosted),
                 ready,
             ));
-        settings_view = settings_view
+        }
+        if self.settings_section == "appearance" {
+            settings_view = settings_view
             .child(div().text_size(px(18.)).child("Scene background"))
             .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 "GPUI approximates selected animated Tauri backgrounds with still gradients.",
             ));
-        for (id, label) in [
-            ("off", "Off"),
-            ("mesh-gradient", "Mesh gradient"),
-            ("aurora", "Aurora"),
-            ("cosmos", "Cosmos"),
-            ("horizon", "Horizon"),
-        ] {
-            let selected = self.preferences.scene_background == id;
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                match id {
-                    "off" => "background-off",
-                    "mesh-gradient" => "background-mesh",
-                    "aurora" => "background-aurora",
-                    "cosmos" => "background-cosmos",
-                    _ => "background-horizon",
-                },
-                if selected {
-                    format!("{label} ✓")
-                } else {
-                    label.into()
-                },
-                settings::Change::SceneBackground(id.into()),
-                ready,
-            ));
-        }
-        for plugin in &self.plugins {
-            let enabled = !self
-                .preferences
-                .disabled_apps
-                .iter()
-                .any(|disabled| disabled == &plugin.id);
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                format!("enable-plugin-{}", plugin.id),
-                format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
-                settings::Change::AppEnabled {
-                    id: plugin.id.clone(),
-                    enabled: !enabled,
-                },
-                ready,
-            ));
-        }
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("Automatic scene switching"))
-            .child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child("Choose which detected apps can switch AstroDeck scenes."),
-            );
-        let auto_switch_scenes = [
-            ("teams", "Teams"),
-            ("spotify", "Spotify"),
-            ("media", "System media"),
-            ("vscode", "VS Code"),
-        ];
-        for (id, label) in auto_switch_scenes {
-            let enabled = self
-                .preferences
-                .auto_switch_scenes
-                .get(id)
-                .copied()
-                .unwrap_or(true);
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                &format!("auto-switch-{id}"),
-                format!("{label}: {}", if enabled { "On" } else { "Off" }),
-                settings::Change::AutoSwitchScene {
-                    id: id.to_string(),
-                    enabled: !enabled,
-                },
-                ready,
-            ));
-        }
-        for plugin in self
-            .plugins
-            .iter()
-            .filter(|plugin| plugin.triggers.has_rules())
-        {
-            let enabled = self
-                .preferences
-                .auto_switch_scenes
-                .get(&plugin.id)
-                .copied()
-                .unwrap_or(true);
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                &format!("auto-switch-{}", plugin.id),
-                format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
-                settings::Change::AutoSwitchScene {
-                    id: plugin.id.clone(),
-                    enabled: !enabled,
-                },
-                ready,
-            ));
-        }
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("Microsoft Teams"))
-            .child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child(self.teams_setup_status.message.clone()),
-            );
-        if let Some(path) = &self.teams_setup_status.path {
-            settings_view = settings_view.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(if settings_light { 0x657080 } else { 0x9298a4 }))
-                    .child(path.clone()),
-            );
-        }
-        if self.teams_setup_status.supported {
-            settings_view = settings_view.child(
-                div()
-                    .id("enable-teams-integration")
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                    .when(self.teams_setup_result.is_none(), |button| {
-                        button
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.setup_teams(cx);
-                            }))
-                    })
-                    .child(if self.teams_setup_status.configured {
-                        "Teams integration enabled"
-                    } else if self.teams_setup_result.is_some() {
-                        "Enabling Teams integration…"
+            for (id, label) in [
+                ("off", "Off"),
+                ("mesh-gradient", "Mesh gradient"),
+                ("aurora", "Aurora"),
+                ("cosmos", "Cosmos"),
+                ("horizon", "Horizon"),
+            ] {
+                let selected = self.preferences.scene_background == id;
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    match id {
+                        "off" => "background-off",
+                        "mesh-gradient" => "background-mesh",
+                        "aurora" => "background-aurora",
+                        "cosmos" => "background-cosmos",
+                        _ => "background-horizon",
+                    },
+                    if selected {
+                        format!("{label} ✓")
                     } else {
-                        "Enable Teams integration"
-                    }),
-            );
+                        label.into()
+                    },
+                    settings::Change::SceneBackground(id.into()),
+                    ready,
+                ));
+            }
         }
-        let spotify_locked = self
-            .spotify_client_config
-            .as_ref()
-            .is_some_and(|config| config.locked_by_env);
-        let spotify_mode = self
-            .spotify_client_config
-            .as_ref()
-            .map(|config| match config.auth_mode {
-                astrodeck_spotify::spotify::SpotifyAuthMode::Official => "Official desktop sign-in",
-                astrodeck_spotify::spotify::SpotifyAuthMode::Custom => "Custom Web API client",
-            })
-            .unwrap_or("Loading Spotify sign-in settings…");
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("Spotify sign-in"))
-            .child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child(format!("Current method: {spotify_mode}")),
-            );
-        if self
-            .spotify_status
-            .as_ref()
-            .is_some_and(|status| status.is_authenticated)
-        {
-            settings_view = settings_view.child(
-                div()
-                    .id("spotify-disconnect")
-                    .cursor_pointer()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                    .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ensure_spotify();
-                        this.send_spotify(spotify::Command::Disconnect, cx);
-                    }))
-                    .child("Disconnect Spotify"),
-            );
+        if self.settings_section == "scenes" {
+            for plugin in &self.plugins {
+                let enabled = !self
+                    .preferences
+                    .disabled_apps
+                    .iter()
+                    .any(|disabled| disabled == &plugin.id);
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    format!("enable-plugin-{}", plugin.id),
+                    format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
+                    settings::Change::AppEnabled {
+                        id: plugin.id.clone(),
+                        enabled: !enabled,
+                    },
+                    ready,
+                ));
+            }
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("Automatic scene switching"))
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child("Choose which detected apps can switch AstroDeck scenes."),
+                );
+            let auto_switch_scenes = [
+                ("teams", "Teams"),
+                ("spotify", "Spotify"),
+                ("media", "System media"),
+                ("vscode", "VS Code"),
+            ];
+            for (id, label) in auto_switch_scenes {
+                let enabled = self
+                    .preferences
+                    .auto_switch_scenes
+                    .get(id)
+                    .copied()
+                    .unwrap_or(true);
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    &format!("auto-switch-{id}"),
+                    format!("{label}: {}", if enabled { "On" } else { "Off" }),
+                    settings::Change::AutoSwitchScene {
+                        id: id.to_string(),
+                        enabled: !enabled,
+                    },
+                    ready,
+                ));
+            }
+            for plugin in self
+                .plugins
+                .iter()
+                .filter(|plugin| plugin.triggers.has_rules())
+            {
+                let enabled = self
+                    .preferences
+                    .auto_switch_scenes
+                    .get(&plugin.id)
+                    .copied()
+                    .unwrap_or(true);
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    &format!("auto-switch-{}", plugin.id),
+                    format!("{}: {}", plugin.name, if enabled { "On" } else { "Off" }),
+                    settings::Change::AutoSwitchScene {
+                        id: plugin.id.clone(),
+                        enabled: !enabled,
+                    },
+                    ready,
+                ));
+            }
         }
-        if spotify_locked {
-            settings_view = settings_view.child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child("SPOTIFY_CLIENT_ID is set in the environment."),
-            );
-        }
-        if let Some(input) = &self.spotify_client_input {
-            settings_view = settings_view.child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-spotify-client-id")
-                            .px(px(14.))
-                            .py(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .when(
-                                self.spotify_client_config.is_some()
-                                    && !spotify_locked
-                                    && !self.spotify_config_busy,
-                                |button| {
-                                    button.cursor_pointer().on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            if let Some(input) = &this.spotify_client_input {
-                                                this.spotify_config_busy = true;
-                                                this.send_spotify(
-                                                    spotify::Command::SaveClientId(
-                                                        input.read(cx).text(),
-                                                    ),
-                                                    cx,
-                                                );
-                                            }
-                                        },
-                                    ))
-                                },
-                            )
-                            .child(if self.spotify_config_busy {
-                                "Saving…"
-                            } else {
-                                "Save Client ID"
-                            }),
-                    ),
-            );
-        }
-        settings_view = settings_view.child(
-            div().flex().gap(px(10.)).children(
-                [
-                    (
-                        "spotify-auth-official",
-                        "Official login",
-                        astrodeck_spotify::spotify::SpotifyAuthMode::Official,
-                    ),
-                    (
-                        "spotify-auth-custom",
-                        "Custom API",
-                        astrodeck_spotify::spotify::SpotifyAuthMode::Custom,
-                    ),
-                ]
-                .into_iter()
-                .map(|(id, label, mode)| {
-                    let enabled = !spotify_locked
-                        && !self.spotify_config_busy
-                        && self
-                            .spotify_client_config
-                            .as_ref()
-                            .is_some_and(|config| config.auth_mode != mode);
-                    let mut button = div()
-                        .id(id)
+        if self.settings_section == "teams" {
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("Microsoft Teams"))
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child(self.teams_setup_status.message.clone()),
+                );
+            if let Some(path) = &self.teams_setup_status.path {
+                settings_view = settings_view.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(if settings_light { 0x657080 } else { 0x9298a4 }))
+                        .child(path.clone()),
+                );
+            }
+            if self.teams_setup_status.supported {
+                settings_view = settings_view.child(
+                    div()
+                        .id("enable-teams-integration")
                         .px(px(14.))
                         .py(px(10.))
                         .rounded(px(8.))
                         .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
                         .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .child(label);
-                    if enabled {
-                        button =
+                        .when(self.teams_setup_result.is_none(), |button| {
                             button
                                 .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.spotify_config_busy = true;
-                                    this.send_spotify(spotify::Command::SetAuthMode(mode), cx);
-                                }));
-                    }
-                    button
-                }),
-            ),
-        );
-        if !self.spotify_message.is_empty() {
-            settings_view = settings_view.child(
-                div()
-                    .text_color(rgb(if settings_light { 0xa12d3a } else { 0xe4a5a5 }))
-                    .child(self.spotify_message.clone()),
-            );
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.setup_teams(cx);
+                                }))
+                        })
+                        .child(if self.teams_setup_status.configured {
+                            "Teams integration enabled"
+                        } else if self.teams_setup_result.is_some() {
+                            "Enabling Teams integration…"
+                        } else {
+                            "Enable Teams integration"
+                        }),
+                );
+            }
         }
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("AI status"))
-            .child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child("Optional GitHub token for Copilot usage. It is sent only to GitHub."),
-            );
-        if let Some(input) = &self.copilot_token_input {
+        if self.settings_section == "youtube-music" {
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("YouTube Music guest account"))
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child("Search and play without Google sign-in. Saved songs and playlists stay in the local guest profile."),
+                );
+            let status = self.youtube_status.as_ref();
+            settings_view =
+                settings_view.child(if status.is_some_and(|status| status.has_active_device) {
+                    format!(
+                        "Playing {}",
+                        status
+                            .and_then(|status| status.current_track_name.as_deref())
+                            .unwrap_or("YouTube Music")
+                    )
+                } else {
+                    "Ready — open YouTube Music to search and play.".into()
+                });
+            let saved_count = self
+                .youtube_library
+                .as_ref()
+                .map_or(0, |library| library.saved_tracks.len());
+            let playlist_count = self
+                .youtube_library
+                .as_ref()
+                .map_or(0, |library| library.playlists.len());
+            settings_view = settings_view
+                .child(format!(
+                    "Local profile: {saved_count} saved songs · {playlist_count} playlists"
+                ))
+                .child(
+                    div()
+                        .id("youtube-refresh-library-settings")
+                        .cursor_pointer()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send_youtube(youtube::Command::RefreshLibrary, cx);
+                        }))
+                        .child("Refresh local profile"),
+                );
+        }
+        if self.settings_section == "spotify" {
+            let spotify_locked = self
+                .spotify_client_config
+                .as_ref()
+                .is_some_and(|config| config.locked_by_env);
+            let spotify_mode = self
+                .spotify_client_config
+                .as_ref()
+                .map(|config| match config.auth_mode {
+                    astrodeck_spotify::spotify::SpotifyAuthMode::Official => {
+                        "Official desktop sign-in"
+                    }
+                    astrodeck_spotify::spotify::SpotifyAuthMode::Custom => "Custom Web API client",
+                })
+                .unwrap_or("Loading Spotify sign-in settings…");
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("Spotify sign-in"))
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child(format!("Current method: {spotify_mode}")),
+                );
+            if self
+                .spotify_status
+                .as_ref()
+                .is_some_and(|status| status.is_authenticated)
+            {
+                settings_view = settings_view.child(
+                    div()
+                        .id("spotify-disconnect")
+                        .cursor_pointer()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ensure_spotify();
+                            this.send_spotify(spotify::Command::Disconnect, cx);
+                        }))
+                        .child("Disconnect Spotify"),
+                );
+            }
+            if spotify_locked {
+                settings_view = settings_view.child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child("SPOTIFY_CLIENT_ID is set in the environment."),
+                );
+            }
+            if let Some(input) = &self.spotify_client_input {
+                settings_view = settings_view.child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-spotify-client-id")
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .when(
+                                    self.spotify_client_config.is_some()
+                                        && !spotify_locked
+                                        && !self.spotify_config_busy,
+                                    |button| {
+                                        button.cursor_pointer().on_click(cx.listener(
+                                            |this, _, _, cx| {
+                                                if let Some(input) = &this.spotify_client_input {
+                                                    this.spotify_config_busy = true;
+                                                    this.send_spotify(
+                                                        spotify::Command::SaveClientId(
+                                                            input.read(cx).text(),
+                                                        ),
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                    },
+                                )
+                                .child(if self.spotify_config_busy {
+                                    "Saving…"
+                                } else {
+                                    "Save Client ID"
+                                }),
+                        ),
+                );
+            }
             settings_view = settings_view.child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().flex_1().min_w(px(0.)).child(input.clone()))
-                    .child(
-                        div()
-                            .id("save-copilot-token")
+                div().flex().gap(px(10.)).children(
+                    [
+                        (
+                            "spotify-auth-official",
+                            "Official login",
+                            astrodeck_spotify::spotify::SpotifyAuthMode::Official,
+                        ),
+                        (
+                            "spotify-auth-custom",
+                            "Custom API",
+                            astrodeck_spotify::spotify::SpotifyAuthMode::Custom,
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(id, label, mode)| {
+                        let enabled = !spotify_locked
+                            && !self.spotify_config_busy
+                            && self
+                                .spotify_client_config
+                                .as_ref()
+                                .is_some_and(|config| config.auth_mode != mode);
+                        let mut button = div()
+                            .id(id)
                             .px(px(14.))
                             .py(px(10.))
                             .rounded(px(8.))
                             .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
                             .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(input) = &this.copilot_token_input {
-                                    let token = input.read(cx).text();
-                                    input.update(cx, |input, cx| input.set_text("", cx));
-                                    this.save_setting(settings::Change::CopilotToken(token), cx);
-                                }
-                            }))
-                            .child(if self.preferences.copilot_token.is_empty() {
-                                "Save token"
-                            } else {
-                                "Replace or clear token"
-                            }),
-                    ),
+                            .child(label);
+                        if enabled {
+                            button = button.cursor_pointer().on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.spotify_config_busy = true;
+                                    this.send_spotify(spotify::Command::SetAuthMode(mode), cx);
+                                },
+                            ));
+                        }
+                        button
+                    }),
+                ),
             );
+            if !self.spotify_message.is_empty() {
+                settings_view = settings_view.child(
+                    div()
+                        .text_color(rgb(if settings_light { 0xa12d3a } else { 0xe4a5a5 }))
+                        .child(self.spotify_message.clone()),
+                );
+            }
         }
-        settings_view = settings_view.child(div().text_size(px(18.)).child("Apps"));
-        for (id, label) in [
-            ("aiStatus", "AI status"),
-            ("spotify", "Spotify"),
-            ("youtubeMusic", "YouTube Music"),
-            ("media", "System media"),
-            ("performance", "Performance"),
-            ("teams", "Teams"),
-            ("vscode", "VS Code"),
-            ("weather", "Weather"),
-        ] {
-            let enabled = !self
-                .preferences
-                .disabled_apps
-                .iter()
-                .any(|disabled| disabled == id);
-            settings_view = settings_view.child(setting_button(
-                cx,
-                settings_light,
-                id,
-                format!("{label}: {}", if enabled { "On" } else { "Off" }),
-                settings::Change::AppEnabled {
-                    id: id.to_string(),
-                    enabled: !enabled,
-                },
-                ready,
-            ));
+        if self.settings_section == "ai-status" {
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("AI status"))
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child(
+                            "Optional GitHub token for Copilot usage. It is sent only to GitHub.",
+                        ),
+                );
+            if let Some(input) = &self.copilot_token_input {
+                settings_view = settings_view.child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(div().flex_1().min_w(px(0.)).child(input.clone()))
+                        .child(
+                            div()
+                                .id("save-copilot-token")
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(input) = &this.copilot_token_input {
+                                        let token = input.read(cx).text();
+                                        input.update(cx, |input, cx| input.set_text("", cx));
+                                        this.save_setting(
+                                            settings::Change::CopilotToken(token),
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child(if self.preferences.copilot_token.is_empty() {
+                                    "Save token"
+                                } else {
+                                    "Replace or clear token"
+                                }),
+                        ),
+                );
+            }
         }
-        settings_view = settings_view
+        if self.settings_section == "apps" {
+            settings_view = settings_view.child(div().text_size(px(18.)).child("Apps"));
+            for (id, label) in [
+                ("aiStatus", "AI status"),
+                ("spotify", "Spotify"),
+                ("youtubeMusic", "YouTube Music"),
+                ("media", "System media"),
+                ("performance", "Performance"),
+                ("teams", "Teams"),
+                ("vscode", "VS Code"),
+                ("weather", "Weather"),
+            ] {
+                let enabled = !self
+                    .preferences
+                    .disabled_apps
+                    .iter()
+                    .any(|disabled| disabled == id);
+                settings_view = settings_view.child(setting_button(
+                    cx,
+                    settings_light,
+                    id,
+                    format!("{label}: {}", if enabled { "On" } else { "Off" }),
+                    settings::Change::AppEnabled {
+                        id: id.to_string(),
+                        enabled: !enabled,
+                    },
+                    ready,
+                ));
+            }
+            settings_view = settings_view
             .child(div().text_size(px(18.)).child("Custom websites"))
             .child(div().text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca })).child(
                 "Add a website as an AstroDeck app. Only http and https addresses are allowed.",
             ));
-        if let (Some(name), Some(url), Some(color), Some(icon)) = (
-            &self.custom_view_name_input,
-            &self.custom_view_url_input,
-            &self.custom_view_color_input,
-            &self.custom_view_icon_input,
-        ) {
-            settings_view = settings_view
-                .child(name.clone())
-                .child(url.clone())
-                .child(color.clone())
-                .child(icon.clone())
-                .child(
-                    div().flex().flex_wrap().gap(px(6.)).children(
-                        [
-                            ("globe", "Web"),
-                            ("browser", "Browser"),
-                            ("book-open", "Book"),
-                            ("newspaper", "News"),
-                            ("chat-circle", "Chat"),
-                            ("music-notes", "Music"),
-                            ("monitor", "Monitor"),
-                            ("house", "Home"),
-                            ("code", "Code"),
-                        ]
-                        .into_iter()
-                        .map(|(icon_name, label)| {
-                            div()
-                                .id(gpui::SharedString::from(format!("custom-icon-{icon_name}")))
-                                .px(px(8.))
-                                .py(px(6.))
-                                .rounded(px(7.))
-                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(input) = &this.custom_view_icon_input {
-                                        input.update(cx, |input, cx| input.set_text(icon_name, cx));
-                                    }
-                                }))
-                                .child(label)
-                        }),
-                    ),
-                )
-                .child(
-                    div()
-                        .id("add-custom-view")
-                        .w(px(160.))
-                        .px(px(14.))
-                        .py(px(9.))
-                        .rounded(px(8.))
-                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .when(ready, |button| {
-                            button
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.add_custom_view(cx);
-                                }))
-                        })
-                        .child(if self.editing_custom_view.is_some() {
-                            "Save website"
-                        } else {
-                            "Add website"
-                        }),
-                );
-        }
-        for (index, view) in self.preferences.custom_views.iter().enumerate() {
-            let enabled = !self.preferences.disabled_apps.contains(&view.id);
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(div().flex_1().child(view.name.clone()))
-                .child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "open-custom-view-{index}"
-                        )))
-                        .px(px(10.))
-                        .py(px(7.))
-                        .rounded(px(8.))
-                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_custom_view(index, cx);
-                        }))
-                        .child("Open"),
-                )
-                .child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "edit-custom-view-{index}"
-                        )))
-                        .px(px(10.))
-                        .py(px(7.))
-                        .rounded(px(8.))
-                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_custom_view(index, cx);
-                        }))
-                        .child("Edit"),
-                )
-                .child(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "toggle-custom-view-{index}"
-                        )))
-                        .px(px(10.))
-                        .py(px(7.))
-                        .rounded(px(8.))
-                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .when(ready, |button| {
-                            let id = view.id.clone();
-                            button
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.save_setting(
-                                        settings::Change::AppEnabled {
-                                            id: id.clone(),
-                                            enabled: !enabled,
-                                        },
-                                        cx,
-                                    );
-                                }))
-                        })
-                        .child(if enabled { "Hide" } else { "Show" }),
-                );
-            let remove = div()
-                .id(gpui::SharedString::from(format!(
-                    "remove-custom-view-{index}"
-                )))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(8.))
-                .bg(rgb(0x45333a))
-                .text_color(rgb(0xf5f5f7))
-                .child("Remove");
-            if ready {
-                row = row.child(remove.cursor_pointer().on_click(
-                    cx.listener(move |this, _, _, cx| this.remove_custom_view(index, cx)),
-                ));
-            } else {
-                row = row.child(remove);
-            }
-            settings_view = settings_view.child(row).child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(if settings_light { 0x657080 } else { 0x9298a4 }))
-                    .child(view.url.clone()),
-            );
-        }
-        settings_view = settings_view
-            .child(div().text_size(px(18.)).child("Software updates"))
-            .child(
-                div()
-                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                    .child(format!(
-                        "Current version {} · updates are checked against GitHub releases.",
-                        updater::current_app_version()
-                    )),
-            );
-        let update_checking = self.update_check_result.is_some();
-        let check_update = div()
-            .id("check-for-updates")
-            .px(px(14.))
-            .py(px(9.))
-            .rounded(px(8.))
-            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-            .when(
-                !update_checking && self.update_install_result.is_none(),
-                |button| {
-                    button
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.check_for_updates(cx);
-                        }))
-                },
-            )
-            .child(if update_checking {
-                "Checking…"
-            } else {
-                "Check for updates"
-            });
-        settings_view = settings_view.child(check_update);
-        if let Some(info) = &self.update_info {
-            if info.available {
-                settings_view = settings_view.child(format!(
-                    "Version {} is available{}",
-                    info.latest_version.as_deref().unwrap_or("unknown"),
-                    info.release_name
-                        .as_ref()
-                        .map(|name| format!(" · {name}"))
-                        .unwrap_or_default()
-                ));
-                if let Some(notes) = &info.release_notes {
-                    settings_view = settings_view.child(
+            if let (Some(name), Some(url), Some(color), Some(icon)) = (
+                &self.custom_view_name_input,
+                &self.custom_view_url_input,
+                &self.custom_view_color_input,
+                &self.custom_view_icon_input,
+            ) {
+                settings_view = settings_view
+                    .child(name.clone())
+                    .child(url.clone())
+                    .child(color.clone())
+                    .child(icon.clone())
+                    .child(
+                        div().flex().flex_wrap().gap(px(6.)).children(
+                            [
+                                ("globe", "Web"),
+                                ("browser", "Browser"),
+                                ("book-open", "Book"),
+                                ("newspaper", "News"),
+                                ("chat-circle", "Chat"),
+                                ("music-notes", "Music"),
+                                ("monitor", "Monitor"),
+                                ("house", "Home"),
+                                ("code", "Code"),
+                            ]
+                            .into_iter()
+                            .map(|(icon_name, label)| {
+                                div()
+                                    .id(gpui::SharedString::from(format!(
+                                        "custom-icon-{icon_name}"
+                                    )))
+                                    .px(px(8.))
+                                    .py(px(6.))
+                                    .rounded(px(7.))
+                                    .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                    .text_color(rgb(if settings_light {
+                                        0x19212b
+                                    } else {
+                                        0xf5f5f7
+                                    }))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(input) = &this.custom_view_icon_input {
+                                            input.update(cx, |input, cx| {
+                                                input.set_text(icon_name, cx)
+                                            });
+                                        }
+                                    }))
+                                    .child(label)
+                            }),
+                        ),
+                    )
+                    .child(
                         div()
-                            .id("release-notes")
-                            .max_h(px(150.))
-                            .overflow_y_scroll()
-                            .text_size(px(13.))
-                            .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
-                            .child(notes.chars().take(3000).collect::<String>()),
-                    );
-                }
-                if info.download_url.is_some() {
-                    settings_view = settings_view.child(
-                        div()
-                            .id("install-update")
+                            .id("add-custom-view")
+                            .w(px(160.))
                             .px(px(14.))
                             .py(px(9.))
                             .rounded(px(8.))
-                            .bg(rgb(0x35574c))
-                            .text_color(rgb(0xf5f5f7))
-                            .when(self.update_install_result.is_none(), |button| {
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                            .when(ready, |button| {
                                 button
                                     .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| this.install_update(cx)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.add_custom_view(cx);
+                                    }))
                             })
-                            .child(if self.update_install_result.is_some() {
-                                "Downloading / launching installer…"
+                            .child(if self.editing_custom_view.is_some() {
+                                "Save website"
                             } else {
-                                "Update now"
+                                "Add website"
                             }),
                     );
-                }
-            } else if let Some(version) = &info.latest_version {
-                settings_view = settings_view.child(format!(
-                    "Tauri version {version} is available; a GPUI installer has not been published yet."
-                ));
-                if let Some(url) = info.release_url.clone() {
-                    settings_view = settings_view.child(
+            }
+            for (index, view) in self.preferences.custom_views.iter().enumerate() {
+                let enabled = !self.preferences.disabled_apps.contains(&view.id);
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(div().flex_1().child(view.name.clone()))
+                    .child(
                         div()
-                            .id("open-update-release")
-                            .px(px(12.))
-                            .py(px(8.))
+                            .id(gpui::SharedString::from(format!(
+                                "open-custom-view-{index}"
+                            )))
+                            .px(px(10.))
+                            .py(px(7.))
                             .rounded(px(8.))
                             .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
                             .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_plugin_action(
-                                    astrodeck_core::ActionSpec::OpenUrl { url: url.clone() },
-                                    cx,
-                                );
+                                this.show_custom_view(index, cx);
                             }))
-                            .child("Open release page"),
+                            .child("Open"),
+                    )
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "edit-custom-view-{index}"
+                            )))
+                            .px(px(10.))
+                            .py(px(7.))
+                            .rounded(px(8.))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_custom_view(index, cx);
+                            }))
+                            .child("Edit"),
+                    )
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "toggle-custom-view-{index}"
+                            )))
+                            .px(px(10.))
+                            .py(px(7.))
+                            .rounded(px(8.))
+                            .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                            .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                            .when(ready, |button| {
+                                let id = view.id.clone();
+                                button.cursor_pointer().on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.save_setting(
+                                            settings::Change::AppEnabled {
+                                                id: id.clone(),
+                                                enabled: !enabled,
+                                            },
+                                            cx,
+                                        );
+                                    },
+                                ))
+                            })
+                            .child(if enabled { "Hide" } else { "Show" }),
                     );
+                let remove = div()
+                    .id(gpui::SharedString::from(format!(
+                        "remove-custom-view-{index}"
+                    )))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x45333a))
+                    .text_color(rgb(0xf5f5f7))
+                    .child("Remove");
+                if ready {
+                    row = row.child(remove.cursor_pointer().on_click(
+                        cx.listener(move |this, _, _, cx| this.remove_custom_view(index, cx)),
+                    ));
+                } else {
+                    row = row.child(remove);
                 }
-            } else if !update_checking {
-                settings_view = settings_view.child("No update is currently available.");
+                settings_view = settings_view.child(row).child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(if settings_light { 0x657080 } else { 0x9298a4 }))
+                        .child(view.url.clone()),
+                );
             }
         }
-        settings_view = settings_view.child(setting_button(
-            cx,
-            settings_light,
-            "update-popups",
-            format!(
-                "Show update popups: {}",
-                if self.preferences.show_update_popups {
-                    "On"
+        if self.settings_section == "updates" {
+            settings_view = settings_view
+                .child(div().text_size(px(18.)).child("Software updates"))
+                .child(
+                    div()
+                        .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                        .child(format!(
+                            "Current version {} · updates are checked against GitHub releases.",
+                            updater::current_app_version()
+                        )),
+                );
+            let update_checking = self.update_check_result.is_some();
+            let check_update = div()
+                .id("check-for-updates")
+                .px(px(14.))
+                .py(px(9.))
+                .rounded(px(8.))
+                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                .when(
+                    !update_checking && self.update_install_result.is_none(),
+                    |button| {
+                        button
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.check_for_updates(cx);
+                            }))
+                    },
+                )
+                .child(if update_checking {
+                    "Checking…"
                 } else {
-                    "Off"
+                    "Check for updates"
+                });
+            settings_view = settings_view.child(check_update);
+            if let Some(info) = &self.update_info {
+                if info.available {
+                    settings_view = settings_view.child(format!(
+                        "Version {} is available{}",
+                        info.latest_version.as_deref().unwrap_or("unknown"),
+                        info.release_name
+                            .as_ref()
+                            .map(|name| format!(" · {name}"))
+                            .unwrap_or_default()
+                    ));
+                    if let Some(notes) = &info.release_notes {
+                        settings_view = settings_view.child(
+                            div()
+                                .id("release-notes")
+                                .max_h(px(150.))
+                                .overflow_y_scroll()
+                                .text_size(px(13.))
+                                .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                                .child(notes.chars().take(3000).collect::<String>()),
+                        );
+                    }
+                    if info.download_url.is_some() {
+                        settings_view = settings_view.child(
+                            div()
+                                .id("install-update")
+                                .px(px(14.))
+                                .py(px(9.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x35574c))
+                                .text_color(rgb(0xf5f5f7))
+                                .when(self.update_install_result.is_none(), |button| {
+                                    button.cursor_pointer().on_click(
+                                        cx.listener(|this, _, _, cx| this.install_update(cx)),
+                                    )
+                                })
+                                .child(if self.update_install_result.is_some() {
+                                    "Downloading / launching installer…"
+                                } else {
+                                    "Update now"
+                                }),
+                        );
+                    }
+                } else if let Some(version) = &info.latest_version {
+                    settings_view = settings_view.child(format!(
+                    "Tauri version {version} is available; a GPUI installer has not been published yet."
+                ));
+                    if let Some(url) = info.release_url.clone() {
+                        settings_view = settings_view.child(
+                            div()
+                                .id("open-update-release")
+                                .px(px(12.))
+                                .py(px(8.))
+                                .rounded(px(8.))
+                                .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
+                                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_plugin_action(
+                                        astrodeck_core::ActionSpec::OpenUrl { url: url.clone() },
+                                        cx,
+                                    );
+                                }))
+                                .child("Open release page"),
+                        );
+                    }
+                } else if !update_checking {
+                    settings_view = settings_view.child("No update is currently available.");
                 }
-            ),
-            settings::Change::ShowUpdatePopups(!self.preferences.show_update_popups),
-            ready,
-        ));
-        if !self.update_status.is_empty() {
-            settings_view = settings_view.child(self.update_status.clone());
+            }
+            settings_view = settings_view.child(setting_button(
+                cx,
+                settings_light,
+                "update-popups",
+                format!(
+                    "Show update popups: {}",
+                    if self.preferences.show_update_popups {
+                        "On"
+                    } else {
+                        "Off"
+                    }
+                ),
+                settings::Change::ShowUpdatePopups(!self.preferences.show_update_popups),
+                ready,
+            ));
+            if !self.update_status.is_empty() {
+                settings_view = settings_view.child(self.update_status.clone());
+            }
+            if !self.settings_status.is_empty() {
+                settings_view = settings_view.child(self.settings_status.clone());
+            }
         }
-        if !self.settings_status.is_empty() {
-            settings_view = settings_view.child(self.settings_status.clone());
-        }
+        let settings_sidebar = div()
+            .w(px(218.))
+            .h_full()
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .bg(rgb(if settings_light { 0xe8ecf2 } else { 0x171a22 }))
+            .text_color(rgb(if settings_light { 0x202731 } else { 0xf5f5f7 }))
+            .child(div().text_size(px(24.)).child("Settings"))
+            .child(settings_nav);
+        let settings_view = div()
+            .id("settings-view")
+            .w_full()
+            .h_full()
+            .flex()
+            .gap(px(0.))
+            .bg(rgb(if settings_light { 0xf3f5f8 } else { 0x101116 }))
+            .text_color(rgb(if settings_light { 0x202731 } else { 0xf5f5f7 }))
+            .child(settings_sidebar)
+            .child(settings_view);
         let mut teams_view = div()
             .id("teams-view")
             .w_full()
@@ -6543,6 +6718,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let mut home = Home {
                         preferences,
                         page: Page::Home,
+                        settings_section: "general".into(),
                         performance: None,
                         snapshot: None,
                         weather_job: None,
@@ -6825,6 +7001,7 @@ mod tests {
         let mut view = Home {
             preferences: AppPreferences::default(),
             page: Page::Performance,
+            settings_section: "general".into(),
             performance: None,
             snapshot: None,
             weather_job: None,
