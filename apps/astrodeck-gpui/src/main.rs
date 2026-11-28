@@ -791,19 +791,66 @@ fn nav_button(
     accent: u32,
 ) -> impl IntoElement {
     let id: gpui::SharedString = id.into();
-    div()
+    let label_for_tooltip = label.clone();
+    let button = div()
         .id(id)
         .flex()
         .items_center()
-        .gap(px(8.))
-        .w_full()
-        .px(px(8.))
-        .py(px(9.))
-        .rounded(px(10.))
-        .bg(rgb(if selected { 0x292d36 } else { 0x101116 }))
-        .text_color(rgb(if selected { accent } else { 0xe3e5e9 }))
-        .child(gpui::img(custom_app_icon(icon)).size(px(18.)))
-        .child(label)
+        .justify_center()
+        .w(px(88.))
+        .h(px(88.))
+        .flex_none()
+        .rounded(px(18.))
+        .child(gpui::img(nav_app_icon(icon, accent, selected)).size(px(48.)));
+    button.tooltip(move |_, cx| cx.new(|_| NavTooltip(label_for_tooltip.clone())).into())
+}
+
+struct NavTooltip(String);
+
+impl Render for NavTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .bg(rgb(0x252832))
+            .text_color(rgb(0xf5f5f7))
+            .child(self.0.clone())
+    }
+}
+
+fn nav_app_icon(name: &str, accent: u32, selected: bool) -> std::sync::Arc<gpui::RenderImage> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    type NavIconCache = Mutex<HashMap<(String, u32), Arc<gpui::RenderImage>>>;
+    static CACHE: OnceLock<NavIconCache> = OnceLock::new();
+    let color = if selected { accent } else { 0xe3e5e9 };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock() {
+        if let Some(image) = cache.get(&(name.to_owned(), color)) {
+            return image.clone();
+        }
+    }
+    let path = match name {
+        "clock" => "M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z",
+        "spotify" => "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 14.4a.7.7 0 0 1-1 .2c-2.5-1.5-5.6-1.8-9.1-1a.7.7 0 0 1-.3-1.4c3.8-.9 7.2-.5 10.2 1.2.4.2.5.7.2 1Zm1.2-2.8a.8.8 0 0 1-1.1.3c-2.8-1.7-7-2.2-10.4-1.2a.8.8 0 0 1-.5-1.5c3.8-1.2 8.5-.6 11.7 1.4.4.2.5.7.3 1Zm.1-2.9a1 1 0 0 1-1.3.3c-3.2-1.9-8.5-2.1-11.6-1.1a1 1 0 0 1-.6-1.8c3.5-1.1 9.4-.9 13.2 1.3.5.3.6.9.3 1.3Z",
+        "youtubeMusic" => "M23 12s0-3.2-.4-4.6a2.4 2.4 0 0 0-1.8-1.8C19.2 5.2 12 5.2 12 5.2s-7.2 0-8.8.4a2.4 2.4 0 0 0-1.8 1.8C1 8.8 1 12 1 12s0 3.2.4 4.6a2.4 2.4 0 0 0 1.8 1.8c1.6.4 8.8.4 8.8.4s7.2 0 8.8-.4a2.4 2.4 0 0 0 1.8-1.8c.4-1.4.4-4.6.4-4.6ZM10 15.5v-7l6.5 3.5z",
+        "media" => "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 14V8l7 4z",
+        "teams" => "M14.2 7.2a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8ZM8.6 8.4a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4ZM16.7 8.6h-2.2a3.7 3.7 0 0 0-1.7.4 4.6 4.6 0 0 1 1.3 3.2v4.6h3.4A2.5 2.5 0 0 0 20 14.3v-3.2a2.5 2.5 0 0 0-2.5-2.5h-.8ZM8.6 9.2C6 9.2 3.2 10.4 3.2 12.8v3.4A2.6 2.6 0 0 0 5.8 19h6.3v-6.8c0-1.7-1.4-3-3.5-3Z",
+        "vscode" => "M17.4 2.3 8.7 8.1 5.2 5.4 2.6 6.7v10.6l2.6 1.3 3.5-2.7 8.7 5.8c.7.4 1.6 0 1.6-.9V3.2c0-.9-.9-1.3-1.6-.9ZM8.7 12 5.2 9.3v5.4Zm7.2 4.7-4.6-3.1v-3.2l4.6-3.1z",
+        "performance" => "M12 3.2a8.8 8.8 0 0 0-8.6 7.1 1.15 1.15 0 0 0 2.3.4 6.5 6.5 0 0 1 12.6 0 1.15 1.15 0 1 0 2.3-.4A8.8 8.8 0 0 0 12 3.2Zm1 4.5a1.15 1.15 0 0 0-1.5 1.8l2.5 3.5a1.7 1.7 0 1 0 2.6-2.3Z",
+        "aiStatus" => "M12 2.5a1.1 1.1 0 0 1 1.1.8l1.3 4.3a3.4 3.4 0 0 0 2.3 2.3l4.3 1.3a1.1 1.1 0 0 1 0 2.2l-4.3 1.3a3.4 3.4 0 0 0-2.3 2.3l-1.3 4.3a1.1 1.1 0 0 1-2.2 0l-1.3-4.3a3.4 3.4 0 0 0-2.3-2.3L3 13.4a1.1 1.1 0 0 1 0-2.2l4.3-1.3a3.4 3.4 0 0 0 2.3-2.3L11 3.3a1.1 1.1 0 0 1 1-.8Z",
+        _ => return custom_app_icon(name),
+    };
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path fill=\"#{color:06x}\" d=\"{path}\"/></svg>"
+    );
+    let image = icons::load_svg(&svg).unwrap_or_else(|| custom_app_icon("globe"));
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert((name.to_owned(), color), image.clone());
+    }
+    image
 }
 
 fn ai_usage_panel(
@@ -4024,6 +4071,10 @@ impl Render for Home {
                 .map(|media| media.artist.clone())
                 .unwrap_or_else(|| "Connect Spotify to play your music".into())
         };
+        let album = use_spotify
+            .then(|| spotify_status.and_then(|status| status.current_album_name.clone()))
+            .flatten()
+            .filter(|album| !album.trim().is_empty());
         let track_info = div()
             .flex_1()
             .min_w(px(0.))
@@ -4035,7 +4086,7 @@ impl Render for Home {
                 div()
                     .text_size(px(14.))
                     .text_color(rgb(0xc5c5c5))
-                    .child("NOW PLAYING"),
+                    .child(album.unwrap_or_else(|| "NOW PLAYING".into())),
             )
             .child(
                 div()
@@ -6496,15 +6547,18 @@ impl Render for Home {
             .child(
                 div()
                     .id("navigation")
-                    .w(px(112.))
+                    .w(px(120.))
                     .flex_none()
                     .whitespace_nowrap()
                     .h_full()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    .p(px(12.))
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .pt(px(18.))
+                    .pb(px(18.))
+                    .bg(gpui::rgba(0x1111136b))
                     .text_color(rgb(0xf5f5f7))
                     .child(
                         div()
@@ -6525,7 +6579,7 @@ impl Render for Home {
                                     .id("spotify")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_spotify(cx)))
-                                    .child(nav_button("spotify-link", "music-notes", "Spotify".into(), self.page == Page::Spotify, 0x1db954)),
+                                    .child(nav_button("spotify-link", "spotify", "Spotify".into(), self.page == Page::Spotify, 0x1db954)),
                             )
                         },
                     )
@@ -6541,7 +6595,7 @@ impl Render for Home {
                                     .id("ai-status")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_ai_status(cx)))
-                                    .child(nav_button("ai-status-link", "monitor", "AI status".into(), self.page == Page::AiStatus, 0x8b7cf6)),
+                                    .child(nav_button("ai-status-link", "aiStatus", "AI status".into(), self.page == Page::AiStatus, 0x8b7cf6)),
                             )
                         },
                     )
@@ -6559,7 +6613,7 @@ impl Render for Home {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.show_performance(cx)),
                                     )
-                                    .child(nav_button("performance-link", "monitor", "Stats".into(), self.page == Page::Performance, 0x54c6cf)),
+                                    .child(nav_button("performance-link", "performance", "Stats".into(), self.page == Page::Performance, 0x54c6cf)),
                             )
                         },
                     )
@@ -6575,7 +6629,7 @@ impl Render for Home {
                                     .id("youtube-music")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_youtube(cx)))
-                                    .child(nav_button("youtube-link", "music-notes", "YouTube".into(), self.page == Page::YouTube, 0xff6565)),
+                                    .child(nav_button("youtube-link", "youtubeMusic", "YouTube".into(), self.page == Page::YouTube, 0xff6565)),
                             )
                         },
                     )
@@ -6591,7 +6645,7 @@ impl Render for Home {
                                     .id("teams")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_teams(cx)))
-                                    .child(nav_button("teams-link", "chat-circle", "Teams".into(), self.page == Page::Teams, 0x8b7cf6)),
+                                    .child(nav_button("teams-link", "teams", "Teams".into(), self.page == Page::Teams, 0x8b7cf6)),
                             )
                         },
                     )
@@ -6616,7 +6670,7 @@ impl Render for Home {
                                     .id("system-media")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_media(cx)))
-                                    .child(nav_button("media-link", "music-notes", "Media".into(), self.page == Page::Media, 0x1db954)),
+                                    .child(nav_button("media-link", "media", "Media".into(), self.page == Page::Media, 0x1db954)),
                             )
                         },
                     )
@@ -6632,7 +6686,7 @@ impl Render for Home {
                                     .id("editor")
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| this.show_editor(cx)))
-                                    .child(nav_button("editor-link", "code", "VS Code".into(), self.page == Page::Editor, 0x48a8f5)),
+                                    .child(nav_button("editor-link", "vscode", "VS Code".into(), self.page == Page::Editor, 0x48a8f5)),
                             )
                         },
                     )
