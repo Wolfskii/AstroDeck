@@ -5761,9 +5761,14 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let _ = window_ops::set_taskbar_hidden(window, true);
                 }
                 #[cfg(windows)]
-                if tray_available {
+                {
                     let view = view.downgrade();
+                    let decorated = decorated;
                     window.on_window_should_close(cx, move |window, cx| {
+                        window_ops::save_geometry(window, window.is_fullscreen(), decorated);
+                        if !tray_available {
+                            return true;
+                        }
                         if !set_window_visible(window, false) {
                             return true;
                         }

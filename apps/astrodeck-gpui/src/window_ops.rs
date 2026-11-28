@@ -1,10 +1,10 @@
 //! Platform window helpers shared by launch and settings.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const TOOLWINDOW: isize = 0x0000_0080;
 const APPWINDOW: isize = 0x0004_0000;
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct SavedWindowState {
     pub width: f64,
     pub height: f64,
@@ -24,11 +24,22 @@ fn default_decorated() -> bool {
 
 impl SavedWindowState {
     pub fn load() -> Option<Self> {
-        let path = dirs::config_dir()?
-            .join("com.astrodeck.app")
-            .join(".window-state.json");
-        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-        let state: Self = serde_json::from_value(data.get("main")?.clone()).ok()?;
+        let directory = dirs::config_dir()?.join("com.astrodeck.app");
+        let gpui_state = directory.join("gpui-window-state.json");
+        let state = std::fs::read(&gpui_state)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .or_else(|| {
+                let data: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(directory.join(".window-state.json")).ok()?,
+                )
+                .ok()?;
+                serde_json::from_value(data.get("main")?.clone()).ok()
+            })?;
+        Self::validated(state)
+    }
+
+    fn validated(state: Self) -> Option<Self> {
         (state.width.is_finite()
             && state.height.is_finite()
             && state.x.is_finite()
@@ -40,6 +51,54 @@ impl SavedWindowState {
             .then_some(state)
     }
 }
+
+#[cfg(windows)]
+pub fn save_geometry(window: &gpui::Window, fullscreen: bool, decorated: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::{GetWindowRect, IsZoomed},
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        return;
+    }
+    let state = SavedWindowState {
+        width: (rect.right - rect.left) as f64,
+        height: (rect.bottom - rect.top) as f64,
+        x: rect.left as f64,
+        y: rect.top as f64,
+        maximized: unsafe { IsZoomed(hwnd).as_bool() },
+        fullscreen,
+        decorated,
+    };
+    let Some(state) = SavedWindowState::validated(state) else {
+        return;
+    };
+    let Some(directory) = dirs::config_dir().map(|path| path.join("com.astrodeck.app")) else {
+        return;
+    };
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let path = directory.join("gpui-window-state.json");
+    let temporary_path = directory.join("gpui-window-state.json.tmp");
+    if let Ok(bytes) = serde_json::to_vec(&state) {
+        if std::fs::write(&temporary_path, bytes).is_ok() {
+            let _ = std::fs::rename(temporary_path, path);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn save_geometry(_: &gpui::Window, _: bool, _: bool) {}
 
 #[cfg(windows)]
 pub fn restore_geometry(window: &gpui::Window, state: SavedWindowState) {
