@@ -113,11 +113,11 @@ details are still missing.
 
 The current Windows Home process-tree sample is recorded in the
 [migration comparison](../../docs/gpui-migration-measurement.md). Both apps
-showed the same paused system-media track and Overcast conditions, although
-temperature rounded one degree differently. GPUI still lacks Tauri's WebGL
-scene effects, so the GPU result is not a like-for-like visual workload. The
-sampler can launch release binaries separately or attach to two already-running
-apps after placing them on the same page and workload:
+showed the same clock, Overcast weather at 1°C, and the audio-visualizer waveform;
+neither showed a track title. The Tauri WebGL scene differs from GPUI's native
+background, so the GPU reading is not a renderer-only comparison. The sampler
+can launch release binaries separately or attach to two already-running apps
+after placing them on the same page and workload:
 
 ```powershell
 $tauriPid = (Get-Process astrodeck | Select-Object -First 1).Id
