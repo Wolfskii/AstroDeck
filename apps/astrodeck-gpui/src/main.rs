@@ -2488,11 +2488,68 @@ impl Render for Home {
             } else {
                 self.teams_error.clone()
             });
+        if self.teams_status.is_connected {
+            let mut indicators = vec![
+                if self.teams_status.is_muted {
+                    "Microphone muted"
+                } else {
+                    "Microphone on"
+                },
+                if self.teams_status.is_video_on {
+                    "Camera on"
+                } else {
+                    "Camera off"
+                },
+            ];
+            if self.teams_status.is_hand_raised {
+                indicators.push("Hand raised");
+            }
+            if self.teams_status.is_sharing {
+                indicators.push("Sharing screen");
+            }
+            if self.teams_status.is_recording_on {
+                indicators.push("Meeting recorded");
+            }
+            if self.teams_status.has_unread_messages {
+                indicators.push("Unread chat messages");
+            }
+            teams_view = teams_view.child(div().flex().flex_wrap().gap(px(8.)).children(
+                indicators.into_iter().map(|label| {
+                    div()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(12.))
+                        .bg(rgb(0x303447))
+                        .text_size(px(13.))
+                        .child(label)
+                }),
+            ));
+            if !self.teams_status.is_in_meeting {
+                teams_view =
+                    teams_view.child(div().p(px(12.)).rounded(px(10.)).bg(rgb(0x303447)).child(
+                        "Teams is connected. Join a meeting to enable reactions and call controls.",
+                    ));
+            }
+        } else if self.teams_status.can_pair {
+            teams_view = teams_view.child(div().p(px(12.)).rounded(px(10.)).bg(rgb(0x303447))
+                .child("Enable the Teams device API in AstroDeck settings, then approve the GPUI pairing request in Teams."));
+        }
         for (row_index, buttons) in teams_plugin().layout.buttons.chunks(3).enumerate() {
             let mut row = div().flex().gap(px(12.));
             for (column_index, button) in buttons.iter().enumerate() {
                 let enabled = teams::enabled(&self.teams_status, &button.action);
                 let action = button.action.clone();
+                let label = match button.action.as_str() {
+                    "teams.toggleMute" if self.teams_status.is_muted => "Unmute",
+                    "teams.toggleCamera" if !self.teams_status.is_video_on => "Turn camera on",
+                    "teams.shareScreen" if self.teams_status.is_sharing => "Stop sharing",
+                    "teams.raiseHand" if self.teams_status.is_hand_raised => "Lower hand",
+                    _ => button.label.as_str(),
+                };
+                let active = (button.action == "teams.toggleMute" && self.teams_status.is_muted)
+                    || (button.action == "teams.toggleCamera" && !self.teams_status.is_video_on)
+                    || (button.action == "teams.shareScreen" && self.teams_status.is_sharing)
+                    || (button.action == "teams.raiseHand" && self.teams_status.is_hand_raised);
                 let mut tile = div()
                     .id(gpui::SharedString::from(format!(
                         "teams-{row_index}-{column_index}"
@@ -2504,11 +2561,17 @@ impl Render for Home {
                     .items_center()
                     .gap(px(6.))
                     .rounded(px(12.))
-                    .bg(rgb(if enabled { 0x555b91 } else { 0x303447 }))
+                    .bg(rgb(if active {
+                        0x8a343b
+                    } else if enabled {
+                        0x555b91
+                    } else {
+                        0x303447
+                    }))
                     .when_some(button.emoji.clone(), |tile, emoji| {
                         tile.child(div().text_size(px(26.)).child(emoji))
                     })
-                    .child(button.label.clone());
+                    .child(label.to_string());
                 if enabled {
                     tile = tile.cursor_pointer().on_click(
                         cx.listener(move |this, _, _, cx| this.run_teams_action(&action, cx)),
@@ -2911,8 +2974,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
                     let youtube_playlist_name =
                         cx.new(|cx| text_input::TextInput::new("New playlist name", cx));
-                    let location_input =
-                        cx.new(|cx| text_input::TextInput::new("City or region", cx));
+                    let location_value = preferences.clock_location.clone();
+                    let location_input = cx.new(|cx| {
+                        text_input::TextInput::with_text("City or region", &location_value, cx)
+                    });
                     cx.spawn(async move |this, cx| loop {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                         if this.update(cx, |_, cx| cx.notify()).is_err() {

@@ -38,7 +38,9 @@ or Cursor window. Custom keybindings or keyboard layouts can change their effect
 editor shortcuts on other platforms are not yet implemented.
 
 The experimental Teams page connects to the local Teams device API only while
-open and uses a separate GPUI pairing token. Enable the device API using the
+open and uses a separate GPUI pairing token. It shows connection, meeting, mute,
+camera, hand, sharing, recording, and unread chat state, and reflects active
+call controls. Enable the device API using the
 existing AstroDeck settings and approve the GPUI pairing request in Teams.
 Available meeting actions depend on Teams permissions; Calendar and Activity
 shortcuts and the existing setup controls are not yet ported. The new page has

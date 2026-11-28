@@ -55,6 +55,12 @@ impl TextInput {
             is_selecting: false,
         }
     }
+    pub fn with_text(placeholder: &str, value: &str, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(placeholder, cx);
+        input.content = value.to_string().into();
+        input.selected_range = value.len()..value.len();
+        input
+    }
     pub fn text(&self) -> String {
         self.content.to_string()
     }
