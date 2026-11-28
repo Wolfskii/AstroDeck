@@ -23,6 +23,9 @@ pub enum Change {
     ClockLocation(String),
     SceneBackground(String),
     SettingsTheme(String),
+    ControlsBackdrop(bool),
+    ControlsTransparency(u8),
+    ControlsOverlayColor(String),
     SpeedTestProvider(String),
     PerformanceFrosted(bool),
     AudioVisualizer(bool),
@@ -105,6 +108,19 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         }
         Change::SettingsTheme(value) if matches!(value.as_str(), "system" | "light" | "dark") => {
             object.insert("settings_theme".into(), value.into());
+        }
+        Change::ControlsBackdrop(value) => {
+            object.insert("controls_backdrop".into(), value.into());
+        }
+        Change::ControlsTransparency(value) if value <= 100 => {
+            object.insert("controls_transparency".into(), value.into());
+        }
+        Change::ControlsOverlayColor(value) if valid_hex_color(&value) => {
+            object.insert("controls_overlay_color".into(), value.clone().into());
+            object.insert(
+                "controls_overlay_custom".into(),
+                (!value.eq_ignore_ascii_case("#000000")).into(),
+            );
         }
         Change::CopilotToken(value) if value.len() <= 2048 && !value.contains('\0') => {
             object.insert("copilot_token".into(), value.trim().into());

@@ -1,4 +1,4 @@
-//! Experimental GPUI shell. It does not yet replace the Tauri app.
+//! Native GPUI port of AstroDeck.
 
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
@@ -376,7 +376,30 @@ fn media_time(milliseconds: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn media_controls(cx: &mut Context<Home>, prefix: &'static str, playing: bool) -> impl IntoElement {
+fn controls_overlay(preferences: &AppPreferences) -> gpui::Rgba {
+    let use_custom = preferences
+        .controls_overlay_custom
+        .unwrap_or_else(|| parse_color(&preferences.controls_overlay_color, 0) != 0);
+    let color = if use_custom {
+        parse_color(&preferences.controls_overlay_color, 0)
+    } else {
+        0
+    };
+    let alpha = if preferences.controls_backdrop {
+        ((100_u16.saturating_sub(u16::from(preferences.controls_transparency.min(100))) * 255)
+            / 100) as u32
+    } else {
+        0
+    };
+    gpui::rgba((color << 8) | alpha)
+}
+
+fn media_controls(
+    cx: &mut Context<Home>,
+    prefix: &'static str,
+    playing: bool,
+    overlay: gpui::Rgba,
+) -> impl IntoElement {
     let buttons = [
         ("previous", "⏮", media::Command::Previous),
         (
@@ -387,6 +410,9 @@ fn media_controls(cx: &mut Context<Home>, prefix: &'static str, playing: bool) -
         ("next", "⏭", media::Command::Next),
     ];
     div()
+        .p(px(4.))
+        .rounded(px(12.))
+        .bg(overlay)
         .flex()
         .gap(px(16.))
         .children(buttons.into_iter().map(|(id, label, command)| {
@@ -405,6 +431,7 @@ fn youtube_controls(
     cx: &mut Context<Home>,
     prefix: &'static str,
     playing: bool,
+    overlay: gpui::Rgba,
 ) -> impl IntoElement {
     let buttons = [
         ("previous", "⏮", youtube::Command::Previous),
@@ -416,6 +443,9 @@ fn youtube_controls(
         ("next", "⏭", youtube::Command::Next),
     ];
     div()
+        .p(px(4.))
+        .rounded(px(12.))
+        .bg(overlay)
         .flex()
         .gap(px(16.))
         .children(buttons.into_iter().map(|(id, label, command)| {
@@ -1597,6 +1627,7 @@ impl Home {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_fullscreen(window);
+        let media_controls_overlay = controls_overlay(&self.preferences);
         let requested_custom_url = match self.page {
             Page::CustomView(index) => self
                 .preferences
@@ -2239,7 +2270,12 @@ impl Render for Home {
                             .on_click(cx.listener(|this, _, _, cx| this.show_media(cx)))
                             .child(format!("{}  ·  {}", media.title, media.artist)),
                     )
-                    .child(media_controls(cx, "home-media", media.playing))
+                    .child(media_controls(
+                        cx,
+                        "home-media",
+                        media.playing,
+                        media_controls_overlay,
+                    ))
                 },
             )
             .when_some(
@@ -2267,6 +2303,7 @@ impl Render for Home {
                         cx,
                         "home-youtube",
                         status.is_playing,
+                        media_controls_overlay,
                     ))
                 },
             )
@@ -2807,7 +2844,12 @@ impl Render for Home {
                     })
                     .child(div().text_size(px(28.)).child(media.title.clone()))
                     .child(div().text_size(px(20.)).child(media.artist.clone()))
-                    .child(media_controls(cx, "media", media.playing))
+                    .child(media_controls(
+                        cx,
+                        "media",
+                        media.playing,
+                        media_controls_overlay,
+                    ))
                     .when(media.progress_ms.is_some() && duration > 0, |view| {
                         let ratio = if duration > 0 {
                             (progress as f32 / duration as f32).clamp(0., 1.)
@@ -3032,7 +3074,12 @@ impl Render for Home {
                     .when_some(status.current_album_name.clone(), |view, album| {
                         view.child(div().text_color(rgb(0xb5b5bb)).child(album))
                     })
-                    .child(youtube_controls(cx, "youtube", status.is_playing))
+                    .child(youtube_controls(
+                        cx,
+                        "youtube",
+                        status.is_playing,
+                        media_controls_overlay,
+                    ))
                     .child({
                         let saved = status.is_current_track_saved;
                         let shuffle = status.is_shuffle;
@@ -3567,20 +3614,26 @@ impl Render for Home {
                     ("toggle", if playing { "⏸" } else { "▶" }, "togglePlay"),
                     ("next", "⏭", "nextTrack"),
                 ];
-                spotify_view = spotify_view.child(div().flex().gap(px(12.)).children(
-                    controls.into_iter().map(|(id, label, command)| {
-                        div()
-                            .id(gpui::SharedString::from(format!("spotify-{id}")))
-                            .cursor_pointer()
-                            .p(px(10.))
-                            .rounded(px(8.))
-                            .bg(rgb(0x303a4a))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.send_spotify(spotify::Command::Transport(command), cx)
-                            }))
-                            .child(label)
-                    }),
-                ));
+                spotify_view = spotify_view.child(
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .p(px(4.))
+                        .rounded(px(12.))
+                        .bg(media_controls_overlay)
+                        .children(controls.into_iter().map(|(id, label, command)| {
+                            div()
+                                .id(gpui::SharedString::from(format!("spotify-{id}")))
+                                .cursor_pointer()
+                                .p(px(10.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x303a4a))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_spotify(spotify::Command::Transport(command), cx)
+                                }))
+                                .child(label)
+                        })),
+                );
                 spotify_view = spotify_view.child(
                     div()
                         .id("spotify-load-lyrics")
@@ -4284,6 +4337,70 @@ impl Render for Home {
             ));
         }
         settings_view = settings_view.child(theme_choices);
+        let backdrop_enabled = self.preferences.controls_backdrop;
+        settings_view = settings_view
+            .child(div().text_size(px(18.)).child("Media controls appearance"))
+            .child(
+                div()
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child(
+                        "Add a tint behind playback controls while letting the scene show through.",
+                    ),
+            )
+            .child(setting_button(
+                cx,
+                settings_light,
+                "controls-backdrop",
+                format!(
+                    "Control backdrop: {}",
+                    if backdrop_enabled { "On" } else { "Off" }
+                ),
+                settings::Change::ControlsBackdrop(!backdrop_enabled),
+                ready,
+            ))
+            .child(
+                div()
+                    .text_color(rgb(if settings_light { 0x566170 } else { 0xbec2ca }))
+                    .child(format!(
+                        "Background transparency: {}%",
+                        self.preferences.controls_transparency.min(100)
+                    )),
+            )
+            .child(interactive_slider(
+                "controls-transparency",
+                self.preferences.controls_transparency.min(100) as f32 / 100.0,
+                slider_preview(self.slider_value, "controls-transparency"),
+                0x8ec5ff,
+                cx,
+                |this, ratio, cx| {
+                    this.save_setting(
+                        settings::Change::ControlsTransparency(
+                            (ratio * 100.0).round().clamp(0.0, 100.0) as u8,
+                        ),
+                        cx,
+                    );
+                },
+            ));
+        let mut overlay_colors = div().flex().flex_wrap().gap(px(8.));
+        for (id, label, color) in [
+            ("black", "Black", "#000000"),
+            ("navy", "Navy", "#162333"),
+            ("plum", "Plum", "#321c3d"),
+        ] {
+            let selected = self
+                .preferences
+                .controls_overlay_color
+                .eq_ignore_ascii_case(color);
+            overlay_colors = overlay_colors.child(setting_button(
+                cx,
+                settings_light,
+                format!("controls-overlay-{id}"),
+                format!("{label}{}", if selected { " ✓" } else { "" }),
+                settings::Change::ControlsOverlayColor(color.into()),
+                ready,
+            ));
+        }
+        settings_view = settings_view.child(overlay_colors);
         settings_view = settings_view
             .child(div().text_size(px(18.)).child("Home"))
             .child(
