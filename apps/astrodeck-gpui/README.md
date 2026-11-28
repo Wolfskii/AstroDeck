@@ -27,16 +27,16 @@ platform does not support seek commands. MediaRemote access may be unavailable o
 macOS 15.4 and later because Apple enforces an entitlement on the private framework.
 YouTube Music can search, save songs to the existing guest library, play songs
 with cover art, basic transport, seek and volume sliders, shuffle, like controls, and create,
-rename, and delete guest playlists.
-The full YouTube player layout is not yet available in GPUI. The experimental Spotify page can connect an
-account, browse and pin playlists, create playlists, add the current track to a
-playlist, and offer basic playback,
-seek and volume sliders, shuffle, like, and lyrics controls. It can show Spotify's queue
-and edit AstroDeck's local queue. Playlist browsing uses cover-art cards with pinning and
-background image loading that does not block playback commands.
-The full player layout is not yet ported. Spotify Settings can choose official or
-custom client authentication and save a developer Client ID. Sign-in and playback
-have not yet been verified in a live account.
+rename, and delete guest playlists. The full YouTube player layout is not yet
+available in GPUI. The Spotify page now uses a full-window player layout with
+large cover art, track metadata, transport and seek controls, volume, queue,
+playlists, lyrics, and saved-track actions. When Spotify is not connected in
+GPUI, it can show the current system media session and use its transport.
+Playlist browsing uses cover-art cards with pinning and background image loading
+that does not block playback commands. A live account's saved Spotify session,
+track metadata, and artwork were verified in the GPUI player; transport actions
+were not exercised in that visual check. Spotify Settings can choose official or
+custom client authentication and save a developer Client ID.
 Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
 search for a place and choose a result, or return to device location. The browser
 geolocation fallback is not yet ported. Its appearance is not yet a match for the
