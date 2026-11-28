@@ -35,6 +35,9 @@ pub struct YouTubeLocalLibrary {
     pub profile_name: String,
     pub saved_tracks: Vec<YouTubeSearchTrack>,
     pub playlists: Vec<YouTubeLocalPlaylist>,
+    /// Metadata for playlist tracks that are not necessarily liked songs.
+    #[serde(default)]
+    pub playlist_tracks: Vec<YouTubeSearchTrack>,
 }
 
 impl Default for YouTubeLocalLibrary {
@@ -43,6 +46,7 @@ impl Default for YouTubeLocalLibrary {
             profile_name: "YouTube Music Guest".to_string(),
             saved_tracks: Vec::new(),
             playlists: Vec::new(),
+            playlist_tracks: Vec::new(),
         }
     }
 }
@@ -297,6 +301,7 @@ pub fn save_track(
         );
     }
     save_library(state, &library)?;
+    publish_status(state);
     Ok(library)
 }
 
@@ -340,12 +345,19 @@ pub fn add_track_to_playlist(
         playlist.track_ids.push(track_id.clone());
     }
     if playlist_id == "liked" {
-        if let Some(current) = state
-            .playback
-            .lock()
-            .ok()
-            .and_then(|playback| playback.track.clone())
-            .filter(|track| track.video_id == track_id)
+        if let Some(current) = library
+            .playlist_tracks
+            .iter()
+            .find(|track| track.video_id == track_id)
+            .cloned()
+            .or_else(|| {
+                state
+                    .playback
+                    .lock()
+                    .ok()
+                    .and_then(|playback| playback.track.clone())
+                    .filter(|track| track.video_id == track_id)
+            })
         {
             if !library
                 .saved_tracks
@@ -357,6 +369,9 @@ pub fn add_track_to_playlist(
         }
     }
     save_library(state, &library)?;
+    if playlist_id == "liked" {
+        publish_status(state);
+    }
     Ok(library)
 }
 
@@ -375,14 +390,21 @@ pub fn add_track_with_metadata(
     if !playlist.track_ids.iter().any(|id| id == &track.video_id) {
         playlist.track_ids.push(track.video_id.clone());
     }
-    if !library
-        .saved_tracks
-        .iter()
-        .any(|saved| saved.video_id == track.video_id)
-    {
+    if playlist_id == "liked" {
+        library
+            .saved_tracks
+            .retain(|saved| saved.video_id != track.video_id);
         library.saved_tracks.insert(0, track);
+    } else {
+        library
+            .playlist_tracks
+            .retain(|saved| saved.video_id != track.video_id);
+        library.playlist_tracks.insert(0, track);
     }
     save_library(state, &library)?;
+    if playlist_id == "liked" {
+        publish_status(state);
+    }
     Ok(library)
 }
 
@@ -399,11 +421,25 @@ pub fn remove_track_from_playlist(
         .ok_or_else(|| "Local YouTube playlist was not found.".to_string())?;
     playlist.track_ids.retain(|id| id != &track_id);
     if playlist_id == "liked" {
+        if let Some(track) = library
+            .saved_tracks
+            .iter()
+            .find(|track| track.video_id == track_id)
+            .cloned()
+        {
+            library
+                .playlist_tracks
+                .retain(|item| item.video_id != track_id);
+            library.playlist_tracks.insert(0, track);
+        }
         library
             .saved_tracks
             .retain(|saved| saved.video_id != track_id);
     }
     save_library(state, &library)?;
+    if playlist_id == "liked" {
+        publish_status(state);
+    }
     Ok(library)
 }
 
@@ -418,16 +454,7 @@ pub fn add_current_track_to_playlist(
         .track
         .clone()
         .ok_or_else(|| "YouTube Music has no selected track.".to_string())?;
-    let mut library = get_library(state)?;
-    if !library
-        .saved_tracks
-        .iter()
-        .any(|saved| saved.video_id == track.video_id)
-    {
-        library.saved_tracks.insert(0, track.clone());
-        save_library(state, &library)?;
-    }
-    add_track_to_playlist(state, playlist_id, track.video_id)
+    add_track_with_metadata(state, playlist_id, track)
 }
 
 pub fn search(state: &YouTubeMusicState, query: &str) -> Result<Vec<YouTubeSearchTrack>, String> {
@@ -664,6 +691,10 @@ pub fn set_saved(state: &YouTubeMusicState, saved: bool) -> Result<bool, String>
     }
     let mut library = get_library(state)?;
     library
+        .playlist_tracks
+        .retain(|item| item.video_id != track.video_id);
+    library.playlist_tracks.insert(0, track.clone());
+    library
         .saved_tracks
         .retain(|item| item.video_id != track.video_id);
     if let Some(liked) = library
@@ -674,6 +705,7 @@ pub fn set_saved(state: &YouTubeMusicState, saved: bool) -> Result<bool, String>
         liked.track_ids.retain(|id| id != &track.video_id);
     }
     save_library(state, &library)?;
+    publish_status(state);
     Ok(false)
 }
 
@@ -741,6 +773,7 @@ fn playback_queue<'a>(
                 library
                     .saved_tracks
                     .iter()
+                    .chain(library.playlist_tracks.iter())
                     .find(|track| &track.video_id == id)
             })
             .collect();
@@ -849,8 +882,60 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["first", "second"]
         );
-        assert_eq!(library.saved_tracks.len(), 2);
+        assert!(library.saved_tracks.is_empty());
+        assert_eq!(library.playlist_tracks.len(), 2);
         assert!(add_track_with_metadata(&state, "missing".into(), track("third")).is_err());
-        assert_eq!(get_library(&state).unwrap().saved_tracks.len(), 2);
+        assert_eq!(get_library(&state).unwrap().playlist_tracks.len(), 2);
+    }
+
+    #[test]
+    fn unliking_keeps_playlist_tracks_playable() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = YouTubeMusicState::default();
+        init(&state, Some(dir.path()), None, None);
+        let track = YouTubeSearchTrack {
+            video_id: "song".into(),
+            title: "Song".into(),
+            artist_name: "Artist".into(),
+            album_name: None,
+            cover_art_url: None,
+            duration_ms: None,
+        };
+        save_track(&state, track.clone()).unwrap();
+        let library = create_playlist(&state, "Mix".into()).unwrap();
+        let id = library
+            .playlists
+            .iter()
+            .find(|playlist| playlist.name == "Mix")
+            .unwrap()
+            .id
+            .clone();
+        add_track_to_playlist(&state, id.clone(), track.video_id.clone()).unwrap();
+        let library =
+            remove_track_from_playlist(&state, "liked".into(), track.video_id.clone()).unwrap();
+        assert!(library.saved_tracks.is_empty());
+        assert_eq!(
+            playback_queue(&library, Some(&id), "song")[0].video_id,
+            "song"
+        );
+        let library = add_track_to_playlist(&state, "liked".into(), "song".into()).unwrap();
+        assert_eq!(library.saved_tracks[0].video_id, "song");
+        state.playback.lock().unwrap().track = Some(track);
+        set_saved(&state, false).unwrap();
+        assert!(!status(&state).is_current_track_saved);
+        let library = get_library(&state).unwrap();
+        assert!(library.saved_tracks.is_empty());
+        assert_eq!(
+            playback_queue(&library, Some(&id), "song")[0].video_id,
+            "song"
+        );
+    }
+
+    #[test]
+    fn legacy_library_without_playlist_metadata_loads() {
+        let library: YouTubeLocalLibrary =
+            serde_json::from_str(r#"{"profileName":"Guest","savedTracks":[],"playlists":[]}"#)
+                .unwrap();
+        assert!(library.playlist_tracks.is_empty());
     }
 }

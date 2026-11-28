@@ -52,7 +52,7 @@
 
   function firstPlaylistTrack(trackIds: string[]) {
     return trackIds
-      .map((id) => library?.savedTracks.find((track) => track.videoId === id))
+      .map((id) => [...(library?.savedTracks ?? []), ...(library?.playlistTracks ?? [])].find((track) => track.videoId === id))
       .find((track): track is YouTubeSearchTrack => Boolean(track));
   }
 </script>

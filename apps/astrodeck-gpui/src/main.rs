@@ -1516,16 +1516,13 @@ impl Render for Home {
                         library
                             .saved_tracks
                             .iter()
+                            .chain(library.playlist_tracks.iter())
                             .find(|track| &track.video_id == id)
                     })
                     .collect();
                 if tracks.len() < playlist.track_ids.len() {
                     youtube_view =
                         youtube_view.child("Some songs are missing from the guest library.");
-                }
-                if playlist.id == "liked" {
-                    youtube_view =
-                        youtube_view.child("Removing liked songs here is not yet supported.");
                 }
                 tracks
             } else {
@@ -1588,8 +1585,7 @@ impl Render for Home {
                         }))
                         .child("Add…"),
                 );
-                if let Some(playlist) = selected_playlist.filter(|playlist| playlist.id != "liked")
-                {
+                if let Some(playlist) = selected_playlist {
                     let playlist_id = playlist.id.clone();
                     let track_id = track.video_id.clone();
                     row = row.child(

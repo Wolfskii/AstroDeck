@@ -266,7 +266,7 @@ mod tests {
             {
                 let library = result.unwrap();
                 assert_eq!(library.playlists[0].track_ids, ["example"]);
-                assert_eq!(library.saved_tracks[0].video_id, "example");
+                assert_eq!(library.playlist_tracks[0].video_id, "example");
                 break;
             }
         }
@@ -281,7 +281,7 @@ mod tests {
             {
                 let library = result.unwrap();
                 assert!(library.playlists[0].track_ids.is_empty());
-                assert_eq!(library.saved_tracks[0].video_id, "example");
+                assert_eq!(library.playlist_tracks[0].video_id, "example");
                 break;
             }
         }
