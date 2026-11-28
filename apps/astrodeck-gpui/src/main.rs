@@ -159,7 +159,7 @@ struct Home {
     custom_view_color_input: Option<gpui::Entity<text_input::TextInput>>,
     custom_view_icon_input: Option<gpui::Entity<text_input::TextInput>>,
     editing_custom_view: Option<String>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     webview: Option<wry::WebView>,
     webview_url: Option<String>,
     webview_error: String,
@@ -1645,7 +1645,7 @@ impl Render for Home {
                     None
                 }
             });
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             if let Some(url) = custom_url.as_deref() {
                 if self.webview_url.as_deref() != Some(url) {
@@ -1691,9 +1691,10 @@ impl Render for Home {
                 self.webview_url = None;
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         if custom_url.is_some() {
-            self.webview_error = "Embedded websites are currently supported on Windows.".into();
+            self.webview_error =
+                "Embedded websites are currently supported on Windows and macOS.".into();
         }
         self.sync_audio_capture(self.page == Page::Home && self.preferences.audio_visualizer);
         if let Some(rx) = &self.audio_updates {
@@ -6369,7 +6370,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         custom_view_color_input: Some(custom_view_color_input),
                         custom_view_icon_input: Some(custom_view_icon_input),
                         editing_custom_view: None,
-                        #[cfg(windows)]
+                        #[cfg(any(windows, target_os = "macos"))]
                         webview: None,
                         webview_url: None,
                         webview_error: String::new(),
@@ -6644,7 +6645,7 @@ mod tests {
             custom_view_color_input: None,
             custom_view_icon_input: None,
             editing_custom_view: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             webview: None,
             webview_url: None,
             webview_error: String::new(),

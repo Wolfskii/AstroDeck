@@ -51,7 +51,10 @@ progress. An optional Windows loopback audio visualizer adds audio reactive bars
 to Home and captures audio only while Home is open.
 
 Custom websites can be added, shown or hidden in the sidebar, and opened in a
-child WebView inside the GPUI window on Windows. GPUI settings support names,
+child WebView inside the GPUI window on Windows and macOS. Linux currently shows
+a platform-specific unsupported message because Wry's Linux child WebView needs
+GTK initialization and event-loop integration that the GPUI window does not yet
+provide. GPUI settings support names,
 addresses, accent colors, and a smaller set of sidebar icons. Release checks use
 GitHub and can run at startup. The updater ignores
 Tauri installer assets and only offers an installer whose release asset name
@@ -84,7 +87,7 @@ not yet been verified in a live meeting.
 
 Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
 repository root. The Tauri app remains the published build while shader effects,
-several appearance and integration settings, cross-platform webviews, a GPUI
+several appearance and integration settings, Linux webviews, a GPUI
 installer, and other visual and interaction details are missing.
 
 ## Windows resource comparison
