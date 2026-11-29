@@ -699,7 +699,7 @@ fn home_clock_image(
     let font = fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).ok()?;
     let output_width = (font_size * 2.97).ceil() as u32;
     let output_height = (font_size * 1.32).ceil() as u32;
-    let source_width = (output_width as f32 / 1.06).ceil() as u32;
+    let source_width = (output_width as f32 / 1.11).ceil() as u32;
     let source_height = (output_height as f32 / 1.32).ceil() as u32;
     let baseline = font_size * 0.79;
     let mut source = image::RgbaImage::new(source_width, source_height);
@@ -2858,6 +2858,7 @@ impl Render for Home {
             .min(f32::from(window_bounds.size.width) * 0.17)
             .max(48.0);
         let date_size = (f32::from(window_bounds.size.width) * 0.0215).clamp(19.2, 28.8);
+        let home_vertical_adjust = (667.0 - f32::from(window_bounds.size.height)) * 0.68;
         let background = if self.preferences.clock_bg_color_custom {
             parse_color(&self.preferences.clock_bg_color, 0x3b82f6)
         } else {
@@ -2878,7 +2879,7 @@ impl Render for Home {
         let clock_digits = div()
             .relative()
             .left(px(-15.))
-            .top(px(clock_size * 0.105))
+            .top(px(clock_size * 0.105 + home_vertical_adjust))
             .when_some(
                 home_clock_image(&time_label, &self.preferences, clock_size),
                 |view, image| view.child(gpui::img(image)),
@@ -2893,8 +2894,8 @@ impl Render for Home {
             .child(
                 div()
                     .absolute()
-                    .right(px(0.))
-                    .top(px(clock_size * 0.07))
+                    .right(px(60.))
+                    .top(px(clock_size * 0.07 + home_vertical_adjust))
                     .text_size(px(date_size))
                     .font_family("Segoe UI")
                     .font_weight(gpui::FontWeight::NORMAL)
@@ -7463,7 +7464,9 @@ impl Render for Home {
                                             && audio_viz::supported()),
                                     |row| {
                                         row.child(home_wave.absolute().left(px(74.)).top(px(
-                                            f32::from(window_bounds.size.height) * 0.85,
+                                            f32::from(window_bounds.size.height) * 0.85
+                                                - (f32::from(window_bounds.size.height) - 667.0)
+                                                    * 1.14,
                                         )))
                                     },
                                 ),
