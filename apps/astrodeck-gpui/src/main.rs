@@ -865,7 +865,7 @@ fn media_controls(
                 .child(gpui::img(home_transport_icon(id, playing)).size(px(24.)))
         }))
         .when(compact, |controls| {
-            controls.relative().left(px(762.)).top(px(-20.))
+            controls.relative().left(px(762.)).top(px(34.))
         })
 }
 
@@ -942,7 +942,7 @@ fn youtube_controls(
                 .child(gpui::img(home_transport_icon(id, playing)).size(px(24.)))
         }))
         .when(compact, |controls| {
-            controls.relative().left(px(762.)).top(px(-20.))
+            controls.relative().left(px(762.)).top(px(34.))
         })
 }
 
@@ -2979,7 +2979,7 @@ impl Render for Home {
                             .id("home-now-playing")
                             .relative()
                             .left(px(54.))
-                            .top(px(60. - home_media_adjust * 0.5))
+                            .top(px(90. - home_media_adjust * 0.5))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -3005,7 +3005,7 @@ impl Render for Home {
                             .id("home-now-playing-youtube")
                             .relative()
                             .left(px(54.))
-                            .top(px(60. - home_media_adjust * 0.5))
+                            .top(px(90. - home_media_adjust * 0.5))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -3038,7 +3038,7 @@ impl Render for Home {
                             .id("home-now-playing-spotify")
                             .relative()
                             .left(px(54.))
-                            .top(px(60. - home_media_adjust * 0.5))
+                            .top(px(90. - home_media_adjust * 0.5))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -3053,7 +3053,7 @@ impl Render for Home {
                         div()
                             .relative()
                             .left(px(762.))
-                            .top(px(-20.))
+                            .top(px(34.))
                             .flex()
                             .gap(px(4.))
                             .children(
