@@ -1,6 +1,8 @@
 # AstroDeck GPUI port
 
-This is the in-progress native GPUI port of AstroDeck. It currently shows a
+This is AstroDeck's native GPUI desktop app and the default for local development
+and packaging. Feature parity with the legacy Tauri build is still in progress.
+It currently shows a
 clock, a basic weather forecast, system media controls on
 Windows, macOS, and Linux, a VS Code / Cursor shortcut page, and a system statistics view. Its
 partial Settings page changes tray startup, Windows sign-in startup,
@@ -56,8 +58,6 @@ native layer still does not reproduce Tauri's animated WebGL shader effects.
 Media settings include a control backdrop toggle, transparency slider, black,
 navy, or plum overlay presets, and a custom `#RRGGBB` tint for GPUI playback
 control surfaces.
-Keep using the existing app for normal operation.
-
 The AI status page reads active Claude Code sessions and Claude/Copilot usage.
 Copilot usage needs an optional GitHub token saved in Settings. The Performance
 page includes Cloudflare, Fast.com, and Bredbandskollen speed tests with live
@@ -108,10 +108,10 @@ Run with `cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml` from the
 repository root. Pass `-- --show` to open a window even when startup is set to
 minimize to the tray. Release builds now attach AstroDeck GPUI installers for
 Windows (MSI), Linux (deb), and macOS (DMG), alongside the standalone preview
-binaries. The GPUI updater selects the GPUI-named installer. Tauri remains the
-default published AstroDeck build while shader effects, several appearance
-and integration settings, Linux webviews, and other visual and interaction
-details are still missing.
+binaries. Release artifact names make GPUI installers and binaries primary and
+mark Tauri assets as legacy. The GPUI updater selects the GPUI-named installer.
+Shader effects, several appearance and integration settings, Linux webviews,
+and other visual and interaction details are still missing.
 
 ## Windows resource comparison
 

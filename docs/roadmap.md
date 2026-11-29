@@ -8,7 +8,7 @@ The app today is the dashboard described in the [README](../README.md): Home, Sp
 - **Plugins**: JSON plugin loading from `plugins/` directory
 - **Layout engine**: Grid-based layouts; lookup by scene ID
 - **Mode engine**: Priority-based scene resolution; `scene-changed` events
-- **Tauri desktop app**: Svelte 5 + Vite frontend; Rust backend
+- **GPUI desktop app**: default local desktop and package path; the Tauri/Svelte 5 build remains available for legacy parity checks
 - **Actions**: Dispatcher with teams, spotify, core namespaces (stubs)
 
 ## Phase 2: Real Integrations

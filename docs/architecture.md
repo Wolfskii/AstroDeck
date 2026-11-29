@@ -53,14 +53,14 @@ flowchart LR
 | `plugins/` | Built-in plugin folders and legacy flat manifests |
 | `~/AstroDeck/plugins/` | External user plugin folders loaded at runtime |
 
-## Frontend Stack
+## Legacy Frontend Stack
 
 - **Svelte 5** with runes (`$props`, `$state`, `$derived`)
 - **Vite** for build and dev server
 - **TypeScript** for type safety
 - Components: `SideNav`, `HomeView`, `MediaPlayerView`, `TeamsScene`, `VsCodeScene`, `WeatherView`, `EmbedView`, `SettingsPanel`
 
-## Backend Stack
+## Legacy Tauri Backend Stack
 
 - **Rust** with Tauri 2
 - **sysinfo** for cross-platform process detection
