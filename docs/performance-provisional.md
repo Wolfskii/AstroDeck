@@ -1,30 +1,29 @@
 # GPUI resource sample
 
-Latest Windows process-tree reading, captured 2026-11-29 at 01:05 +01:00.
-Both windows showed Home at 1920×667 and 96 DPI with the same playing track,
-transport controls, clock, Gothenburg weather at 1°C, and waveform.
+Latest Windows process-tree sample, captured 2026-11-29 at 01:21 +01:00. Both
+apps showed Home at 1920×667 and 96 DPI with active media, clock, waveform,
+transport, and Gothenburg Overcast at 1°C. Tracks differed: Tauri showed
+`Devil Woman` by Cliff Richard, while GPUI showed `Wanderlust` by The Weeknd.
 
 | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tauri | 2.7% | 3.0% | 11.7% | 16.0% | 502.9 MiB | 504.7 MiB |
-| GPUI | 0.2% | 1.0% | 0.0% | 0.0% | 113.3 MiB | 113.3 MiB |
-| GPUI minus Tauri | -2.5 pp | -2.0 pp | -11.7 pp | -16.0 pp | -389.6 MiB | -391.4 MiB |
+| Tauri | 6.9% | 7.0% | 4.6% | 13.0% | 510.9 MiB | 514.1 MiB |
+| GPUI | 0.6% | 2.0% | 0.1% | 1.0% | 130.9 MiB | 130.9 MiB |
+| GPUI minus Tauri | -6.3 pp | -5.0 pp | -4.5 pp | -12.0 pp | -380.0 MiB | -383.2 MiB |
 
-The sample used a 10-second warmup and 30 one-second samples. Tauri was the
-installed build dated 2026-10-26 (PID 30256); GPUI was a release build of commit
-`a69ae46` (PID 23780). The [HTML report](../artifacts/performance-home-comparison.html)
-includes the sample window, process IDs, and workload caveat. Earlier samples
-are preserved in Git history.
+The sampler used a 10-second warmup and 30 one-second samples. Tauri was the
+installed build dated 2026-10-26 (PID 30256); GPUI was release commit
+`6fb651d` (PID 43984). The [HTML report](../artifacts/performance-home-comparison.html)
+contains the workload note and process IDs. Earlier comparison samples remain
+in Git history.
 
-The displayed Home state was matched. The scene rendering was not: Tauri's
-animated WebGL effects differ from GPUI's native gradients and particles, and
-the Tauri process tree includes WebView2 children while GPUI is a native
-process. These readings do not isolate framework cost or establish a general
-performance gain.
+The page and window geometry were matched; the media tracks and scene renderers
+were not. Tauri uses animated WebGL, GPUI uses native gradients and particles,
+and Tauri's process tree includes WebView2 children. These measurements do not
+isolate framework cost or establish a general performance gain.
 
-CPU is normalized by the 16 logical processors and rounded to one decimal place.
+CPU is normalized by 16 logical processors and rounded to one decimal place.
 GPU counters are driver-dependent and summed across engines, capped at 100%.
 Working-set sums may count shared pages more than once. One-second samples can
 miss brief spikes and short-lived children. The [sampler](../scripts/compare-desktop-performance.ps1)
-accepts `-ScenarioNote` so future reports record workload differences in the
-HTML itself.
+accepts `-ScenarioNote` to record workload differences in the report.
