@@ -846,9 +846,9 @@ fn media_controls(
     div()
         .p(px(if compact { 0. } else { 4. }))
         .rounded(px(12.))
-        .bg(overlay)
         .flex()
         .gap(px(if compact { 4. } else { 16. }))
+        .when(!compact, |controls| controls.bg(overlay))
         .children(buttons.into_iter().map(|(id, command)| {
             div()
                 .id(gpui::SharedString::from(format!("{prefix}-{id}")))
@@ -865,7 +865,7 @@ fn media_controls(
                 .child(gpui::img(home_transport_icon(id, playing)).size(px(24.)))
         }))
         .when(compact, |controls| {
-            controls.relative().left(px(780.)).top(px(20.))
+            controls.relative().left(px(762.)).top(px(-20.))
         })
 }
 
@@ -923,9 +923,9 @@ fn youtube_controls(
     div()
         .p(px(if compact { 0. } else { 4. }))
         .rounded(px(12.))
-        .bg(overlay)
         .flex()
         .gap(px(if compact { 4. } else { 16. }))
+        .when(!compact, |controls| controls.bg(overlay))
         .children(buttons.into_iter().map(|(id, command)| {
             div()
                 .id(gpui::SharedString::from(format!("{prefix}-{id}")))
@@ -942,7 +942,7 @@ fn youtube_controls(
                 .child(gpui::img(home_transport_icon(id, playing)).size(px(24.)))
         }))
         .when(compact, |controls| {
-            controls.relative().left(px(780.)).top(px(20.))
+            controls.relative().left(px(762.)).top(px(-20.))
         })
 }
 
@@ -2908,6 +2908,16 @@ impl Render for Home {
             .max(48.0);
         let date_size = (f32::from(window_bounds.size.width) * 0.0215).clamp(19.2, 28.8);
         let home_vertical_adjust = (667.0 - f32::from(window_bounds.size.height)) * 0.68;
+        let home_has_track = self.media_snapshot.is_some()
+            || self
+                .youtube_status
+                .as_ref()
+                .is_some_and(|status| status.is_playing)
+            || self
+                .spotify_status
+                .as_ref()
+                .is_some_and(|status| status.is_playing);
+        let home_media_adjust = if home_has_track { 40.0 } else { 0.0 };
         let background = if self.preferences.clock_bg_color_custom {
             parse_color(&self.preferences.clock_bg_color, 0x3b82f6)
         } else {
@@ -2928,7 +2938,9 @@ impl Render for Home {
         let clock_digits = div()
             .relative()
             .left(px(-15.))
-            .top(px(clock_size * 0.105 + home_vertical_adjust))
+            .top(px(clock_size * 0.105
+                + home_vertical_adjust
+                + home_media_adjust))
             .when_some(
                 home_clock_image(&time_label, &self.preferences, clock_size),
                 |view, image| view.child(gpui::img(image)),
@@ -2944,7 +2956,9 @@ impl Render for Home {
                 div()
                     .absolute()
                     .right(px(60.))
-                    .top(px(clock_size * 0.07 + home_vertical_adjust))
+                    .top(px(clock_size * 0.07
+                        + home_vertical_adjust
+                        + home_media_adjust))
                     .text_size(px(date_size))
                     .font_family("Segoe UI")
                     .font_weight(gpui::FontWeight::NORMAL)
@@ -2965,7 +2979,7 @@ impl Render for Home {
                             .id("home-now-playing")
                             .relative()
                             .left(px(54.))
-                            .top(px(60.))
+                            .top(px(60. - home_media_adjust * 0.5))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -2991,7 +3005,7 @@ impl Render for Home {
                             .id("home-now-playing-youtube")
                             .relative()
                             .left(px(54.))
-                            .top(px(60.))
+                            .top(px(60. - home_media_adjust * 0.5))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -3024,7 +3038,7 @@ impl Render for Home {
                             .id("home-now-playing-spotify")
                             .relative()
                             .left(px(54.))
-                            .top(px(60.))
+                            .top(px(60. - home_media_adjust * 0.5))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -3038,8 +3052,8 @@ impl Render for Home {
                     .child(
                         div()
                             .relative()
-                            .left(px(780.))
-                            .top(px(20.))
+                            .left(px(762.))
+                            .top(px(-20.))
                             .flex()
                             .gap(px(4.))
                             .children(
