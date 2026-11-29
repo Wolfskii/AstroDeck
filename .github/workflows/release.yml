@@ -113,7 +113,7 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
-      - name: Install Linux dependencies
+      - name: Install Linux GPUI dependencies
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
@@ -136,42 +136,10 @@ jobs:
             libxcb-xfixes0-dev \
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
-            libwebkit2gtk-4.1-dev \
             librsvg2-dev \
             patchelf \
             pkg-config \
             xdg-utils
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Build Tauri bundles
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ matrix.platform }}" = "linux" ]; then
-            # deb/rpm do not need the flaky AppRun download used by AppImage.
-            npx tauri build --target "${{ matrix.rust_target }}" --bundles deb,rpm
-            appimage_ok=0
-            for attempt in 1 2 3; do
-              echo "AppImage bundle attempt ${attempt}/3"
-              if npx tauri build --target "${{ matrix.rust_target }}" --bundles appimage; then
-                appimage_ok=1
-                break
-              fi
-              sleep $((attempt * 8))
-            done
-            if [ "$appimage_ok" -ne 1 ]; then
-              echo "::warning::AppImage bundling failed after retries (often a transient AppRun download). Continuing with deb/rpm."
-            fi
-          else
-            npx tauri build --target "${{ matrix.rust_target }}"
-          fi
-        env:
-          CI: true
 
       - name: Build GPUI desktop binary
         run: cargo build --locked --release --manifest-path apps/astrodeck-gpui/Cargo.toml --target "${{ matrix.rust_target }}"
