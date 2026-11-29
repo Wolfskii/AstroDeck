@@ -325,29 +325,67 @@ fn weather_glyph(name: &'static str, size: f32) -> impl IntoElement {
 }
 
 fn home_waveform(width: f32, phase: f32, bands: Vec<f32>, color: u32) -> gpui::Div {
-    let segment_width = width / 57.0;
-    div()
-        .flex()
-        .items_center()
-        .w(px(width))
-        .h(px(24.))
-        .children((0..=56).map(|index| {
-            let band = bands
-                .get(index * bands.len().saturating_sub(1) / 56)
-                .copied()
-                .unwrap_or_default()
-                .clamp(0.0, 1.0);
-            let t = phase + index as f32 * 0.62;
-            let wave = t.sin() * 6.4 + (t * 2.15 + 0.8).sin() * 3.1 + (t * 0.45).sin() * 1.4;
-            let y = (12.0 + wave * (0.2 + band * 0.95)).clamp(1.0, 23.0);
-            div()
-                .id(gpui::SharedString::from(format!("home-wave-{index}")))
-                .relative()
-                .top(px(y - 12.0))
-                .w(px(segment_width))
-                .h(px(2.4))
-                .bg(rgb(color))
-        }))
+    let audio_bands = bands
+        .iter()
+        .enumerate()
+        .map(|(index, band)| {
+            let before = bands.get(index.saturating_sub(1)).copied().unwrap_or(*band);
+            let after = bands.get(index + 1).copied().unwrap_or(*band);
+            (before + *band * 2.0 + after) * 0.25
+        })
+        .collect::<Vec<_>>();
+    div().w(px(width)).h(px(24.)).child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let mut points = Vec::with_capacity(57);
+                for index in 0..=56 {
+                    let position = index as f32 / 56.0;
+                    let band_position = position * audio_bands.len().saturating_sub(1) as f32;
+                    let lower = band_position.floor() as usize;
+                    let upper = (lower + 1).min(audio_bands.len().saturating_sub(1));
+                    let amount = band_position - lower as f32;
+                    let band = audio_bands
+                        .get(lower)
+                        .zip(audio_bands.get(upper))
+                        .map(|(a, b)| a + (b - a) * amount)
+                        .unwrap_or_default()
+                        .clamp(0.0, 1.0);
+                    let from_center = (position - 0.5).abs() * 2.0;
+                    let t = phase + index as f32 * 0.62;
+                    let wave =
+                        t.sin() * 6.4 + (t * 2.15 + 0.8).sin() * 3.1 + (t * 0.45).sin() * 1.4;
+                    let y =
+                        (12.0 + wave * (1.1 + band * (1.0 - from_center * 0.38))).clamp(1.0, 23.0);
+                    points.push(point(
+                        bounds.origin.x + bounds.size.width * position,
+                        bounds.origin.y + px(y),
+                    ));
+                }
+                let mut path = gpui::PathBuilder::stroke(px(2.4));
+                path.move_to(points[0]);
+                for index in 0..points.len() - 1 {
+                    let start = points[index];
+                    let end = points[index + 1];
+                    let before = points[index.saturating_sub(1)];
+                    let after = points[(index + 2).min(points.len() - 1)];
+                    let control_a = point(
+                        start.x + (end.x - before.x) / 6.0,
+                        start.y + (end.y - before.y) / 6.0,
+                    );
+                    let control_b = point(
+                        end.x - (after.x - start.x) / 6.0,
+                        end.y - (after.y - start.y) / 6.0,
+                    );
+                    path.cubic_bezier_to(end, control_a, control_b);
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            },
+        )
+        .size_full(),
+    )
 }
 
 fn lerp_color(from: u32, to: u32, amount: f32) -> u32 {
@@ -628,6 +666,130 @@ fn format_home_date(date: chrono::NaiveDate) -> String {
 
 fn format_home_time(time: chrono::NaiveTime) -> String {
     time.format("%-H:%M").to_string()
+}
+
+type HomeClockCache = std::sync::Mutex<Option<(String, std::sync::Arc<gpui::RenderImage>)>>;
+
+fn home_clock_image(
+    label: &str,
+    preferences: &AppPreferences,
+    font_size: f32,
+) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    use std::sync::OnceLock;
+
+    static CACHE: OnceLock<HomeClockCache> = OnceLock::new();
+    let color = parse_color(&preferences.clock_digit_color, 0xf3d37a);
+    let outline = preferences.clock_digit_border.then(|| {
+        (
+            parse_color(&preferences.clock_digit_border_color, 0x111111),
+            preferences.clock_digit_border_width.clamp(1, 8),
+        )
+    });
+    let key = format!("{label}:{font_size}:{color:06x}:{outline:?}");
+    let cache = CACHE.get_or_init(|| HomeClockCache::new(None));
+    if let Ok(cache) = cache.lock() {
+        if let Some((cached_key, image)) = cache.as_ref() {
+            if cached_key == &key {
+                return Some(image.clone());
+            }
+        }
+    }
+
+    let font_bytes = clock_font_bytes()?;
+    let font = fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).ok()?;
+    let output_width = (font_size * 2.97).ceil() as u32;
+    let output_height = (font_size * 1.32).ceil() as u32;
+    let source_width = (output_width as f32 / 1.06).ceil() as u32;
+    let source_height = (output_height as f32 / 1.32).ceil() as u32;
+    let baseline = font_size * 0.79;
+    let mut source = image::RgbaImage::new(source_width, source_height);
+    let mut pen_x = 0.0_f32;
+    let mut glyphs = Vec::new();
+    for character in label.chars() {
+        let (metrics, bitmap) = font.rasterize(character, font_size);
+        let glyph_y = baseline - metrics.height as f32 - metrics.ymin as f32;
+        glyphs.push((pen_x + metrics.xmin as f32, glyph_y, metrics, bitmap));
+        pen_x += metrics.advance_width;
+    }
+    let stroke_width = outline.map(|(_, width)| f32::from(width)).unwrap_or(0.0);
+    for (x, y, metrics, bitmap) in &glyphs {
+        for gy in 0..metrics.height {
+            for gx in 0..metrics.width {
+                let coverage = bitmap[gy * metrics.width + gx];
+                if coverage == 0 {
+                    continue;
+                }
+                let px = (*x + gx as f32).round() as i32;
+                let py = (*y + gy as f32).round() as i32;
+                for oy in -(stroke_width.ceil() as i32)..=stroke_width.ceil() as i32 {
+                    for ox in -(stroke_width.ceil() as i32)..=stroke_width.ceil() as i32 {
+                        if (ox * ox + oy * oy) as f32 > stroke_width * stroke_width + 0.5 {
+                            continue;
+                        }
+                        let tx = px + ox;
+                        let ty = py + oy;
+                        if tx < 0
+                            || ty < 0
+                            || tx >= source_width as i32
+                            || ty >= source_height as i32
+                        {
+                            continue;
+                        }
+                        let alpha = (u16::from(coverage) * 255 / 255) as u8;
+                        let pixel = source.get_pixel_mut(tx as u32, ty as u32);
+                        let (paint, opacity) = if ox == 0 && oy == 0 {
+                            (color, alpha)
+                        } else {
+                            outline
+                                .map(|(border, _)| (border, alpha))
+                                .unwrap_or((color, 0))
+                        };
+                        if opacity != 0 {
+                            *pixel = image::Rgba([
+                                (paint >> 16) as u8,
+                                (paint >> 8) as u8,
+                                paint as u8,
+                                opacity,
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let image = image::imageops::resize(
+        &source,
+        output_width,
+        output_height,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let image = std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(image)]));
+    if let Ok(mut cache) = cache.lock() {
+        *cache = Some((key, image.clone()));
+    }
+    Some(image)
+}
+
+fn clock_font_bytes() -> Option<Vec<u8>> {
+    use std::sync::{Arc, OnceLock};
+    static FONT: OnceLock<Option<Arc<Vec<u8>>>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let candidates = [
+            std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALBD.TTF"),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/msttcorefonts/Arial_Narrow_Bold.ttf",
+            ),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
+            ),
+        ];
+        candidates
+            .iter()
+            .find_map(|path| std::fs::read(path).ok())
+            .map(Arc::new)
+    })
+    .as_ref()
+    .map(|bytes| bytes.as_ref().clone())
 }
 
 fn editor_plugin() -> &'static astrodeck_core::PluginConfig {
@@ -971,14 +1133,17 @@ fn nav_app_icon(name: &str, accent: u32, selected: bool) -> std::sync::Arc<gpui:
         }
     }
     let path = match name {
-        "clock" => "M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z",
+        "clock" => "M4.2 10.6 12 4.2l7.8 6.4V20a1.2 1.2 0 0 1-1.2 1.2h-4.4v-5.6H9.8v5.6H5.4A1.2 1.2 0 0 1 4.2 20v-9.4Z",
         "spotify" => "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 14.4a.7.7 0 0 1-1 .2c-2.5-1.5-5.6-1.8-9.1-1a.7.7 0 0 1-.3-1.4c3.8-.9 7.2-.5 10.2 1.2.4.2.5.7.2 1Zm1.2-2.8a.8.8 0 0 1-1.1.3c-2.8-1.7-7-2.2-10.4-1.2a.8.8 0 0 1-.5-1.5c3.8-1.2 8.5-.6 11.7 1.4.4.2.5.7.3 1Zm.1-2.9a1 1 0 0 1-1.3.3c-3.2-1.9-8.5-2.1-11.6-1.1a1 1 0 0 1-.6-1.8c3.5-1.1 9.4-.9 13.2 1.3.5.3.6.9.3 1.3Z",
         "youtubeMusic" => "M23 12s0-3.2-.4-4.6a2.4 2.4 0 0 0-1.8-1.8C19.2 5.2 12 5.2 12 5.2s-7.2 0-8.8.4a2.4 2.4 0 0 0-1.8 1.8C1 8.8 1 12 1 12s0 3.2.4 4.6a2.4 2.4 0 0 0 1.8 1.8c1.6.4 8.8.4 8.8.4s7.2 0 8.8-.4a2.4 2.4 0 0 0 1.8-1.8c.4-1.4.4-4.6.4-4.6ZM10 15.5v-7l6.5 3.5z",
         "media" => "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 14V8l7 4z",
         "teams" => "M14.2 7.2a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8ZM8.6 8.4a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4ZM16.7 8.6h-2.2a3.7 3.7 0 0 0-1.7.4 4.6 4.6 0 0 1 1.3 3.2v4.6h3.4A2.5 2.5 0 0 0 20 14.3v-3.2a2.5 2.5 0 0 0-2.5-2.5h-.8ZM8.6 9.2C6 9.2 3.2 10.4 3.2 12.8v3.4A2.6 2.6 0 0 0 5.8 19h6.3v-6.8c0-1.7-1.4-3-3.5-3Z",
         "vscode" => "M17.4 2.3 8.7 8.1 5.2 5.4 2.6 6.7v10.6l2.6 1.3 3.5-2.7 8.7 5.8c.7.4 1.6 0 1.6-.9V3.2c0-.9-.9-1.3-1.6-.9ZM8.7 12 5.2 9.3v5.4Zm7.2 4.7-4.6-3.1v-3.2l4.6-3.1z",
-        "performance" => "M12 3.2a8.8 8.8 0 0 0-8.6 7.1 1.15 1.15 0 0 0 2.3.4 6.5 6.5 0 0 1 12.6 0 1.15 1.15 0 1 0 2.3-.4A8.8 8.8 0 0 0 12 3.2Zm1 4.5a1.15 1.15 0 0 0-1.5 1.8l2.5 3.5a1.7 1.7 0 1 0 2.6-2.3Z",
-        "aiStatus" => "M12 2.5a1.1 1.1 0 0 1 1.1.8l1.3 4.3a3.4 3.4 0 0 0 2.3 2.3l4.3 1.3a1.1 1.1 0 0 1 0 2.2l-4.3 1.3a3.4 3.4 0 0 0-2.3 2.3l-1.3 4.3a1.1 1.1 0 0 1-2.2 0l-1.3-4.3a3.4 3.4 0 0 0-2.3-2.3L3 13.4a1.1 1.1 0 0 1 0-2.2l4.3-1.3a3.4 3.4 0 0 0 2.3-2.3L11 3.3a1.1 1.1 0 0 1 1-.8Z",
+        "performance" => "M12 2.5a1.1 1.1 0 0 1 1.1.8l1.3 4.3a3.4 3.4 0 0 0 2.3 2.3l4.3 1.3a1.1 1.1 0 0 1 0 2.2l-4.3 1.3a3.4 3.4 0 0 0-2.3 2.3l-1.3 4.3a1.1 1.1 0 0 1-2.2 0l-1.3-4.3a3.4 3.4 0 0 0-2.3-2.3L3 13.4a1.1 1.1 0 0 1 0-2.2l4.3-1.3a3.4 3.4 0 0 0 2.3-2.3L11 3.3a1.1 1.1 0 0 1 1-.8Z",
+        "aiStatus" => "M12 3.2a8.8 8.8 0 0 0-8.6 7.1 1.15 1.15 0 0 0 2.3.4 6.5 6.5 0 0 1 12.6 0 1.15 1.15 0 1 0 2.3-.4A8.8 8.8 0 0 0 12 3.2Zm1 4.5a1.15 1.15 0 0 0-1.5 1.8l2.5 3.5a1.7 1.7 0 1 0 2.6-2.3Z",
+        "weather" => "M7.2 16.8h8.4a3.3 3.3 0 0 0 .5-6.55 4.7 4.7 0 0 0-9.1-1.1 3.5 3.5 0 0 0 .2 7.65ZM16.4 6.2a1 1 0 0 1-.3-1.37 4.2 4.2 0 0 1 1.7-1.5 1 1 0 0 1 .8 1.82 2.2 2.2 0 0 0-.9.8 1 1 0 0 1-1.3.25ZM18.9 8.4a1 1 0 0 1 1.2-1.6 4.4 4.4 0 0 1 1.6 1.6 1 1 0 1 1-1.7 1 2.4 2.4 0 0 0-1.1-.9Z",
+        "gear" => "M19.4 13.1a7.7 7.7 0 0 0 .06-1.1 7.7 7.7 0 0 0-.06-1.1l2.02-1.58a.5.5 0 0 0 .12-.64l-1.91-3.3a.5.5 0 0 0-.6-.22l-2.38.96a7.4 7.4 0 0 0-1.9-1.1l-.36-2.53A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.53a7.4 7.4 0 0 0-1.9 1.1l-2.38-.96a.5.5 0 0 0-.6.22l-1.91 3.3a.5.5 0 0 0 .12.64L4.6 10.9c-.04.36-.06.73-.06 1.1s.02.74.06 1.1l-2.02 1.58a.5.5 0 0 0-.12.64l1.91 3.3a.5.5 0 0 0 .6.22l2.38-.96c.58.46 1.22.84 1.9 1.1l.36 2.53a.5.5 0 0 0 .49.42h3.8a.5.5 0 0 0 .49-.42l.36-2.53a7.4 7.4 0 0 0 1.9-1.1l2.38.96a.5.5 0 0 0 .6-.22l1.91-3.3a.5.5 0 0 0-.12-.64L19.4 13.1ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z",
+        "game-controller" => "M2.3 7.4c.7-2.3 2.8-3.9 5.2-3.9h9c2.4 0 4.5 1.6 5.2 3.9l1.5 5.5a3.2 3.2 0 0 1-5.4 3l-2.1-2.3h-7l-2.1 2.3a3.2 3.2 0 0 1-5.4-3l1.1-5.5ZM7.8 7v1.8H6v2h1.8v1.8h2v-1.8h1.8v-2H9.8V7h-2Zm8.7 2.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Zm2.7 2.4a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z",
         _ => return custom_app_icon(name),
     };
     let svg = format!(
@@ -2704,54 +2869,20 @@ impl Render for Home {
             .map(|frame| frame.bands.clone())
             .unwrap_or_default();
         let home_wave = home_waveform(
-            clock_size * 2.64,
+            clock_size * 2.86,
             (now.timestamp_millis() as f64 / 1_000.0 % std::f64::consts::TAU) as f32,
             audio_bands,
             parse_color(&self.preferences.clock_digit_color, 0xf3d37a),
         );
         let time_label = format_home_time(now.time());
-        let mut clock_digits = div().relative().left(px(56.)).top(px(-clock_size * 0.13));
-        if self.preferences.clock_digit_border {
-            let width = f32::from(self.preferences.clock_digit_border_width.clamp(1, 8));
-            let border_color = rgb(parse_color(
-                &self.preferences.clock_digit_border_color,
-                0x111111,
-            ));
-            for (x, y) in [
-                (-width, 0.),
-                (width, 0.),
-                (0., -width),
-                (0., width),
-                (-width, -width),
-                (width, -width),
-                (-width, width),
-                (width, width),
-            ] {
-                clock_digits = clock_digits.child(
-                    div()
-                        .absolute()
-                        .left(px(x))
-                        .top(px(y))
-                        .text_size(px(clock_size))
-                        .font_family("Arial Narrow")
-                        .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                        .text_color(border_color)
-                        .child(time_label.clone()),
-                );
-            }
-        }
-        clock_digits = clock_digits.child(
-            div()
-                .relative()
-                .text_size(px(clock_size))
-                .font_family("Arial Narrow")
-                .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                .text_color(rgb(parse_color(
-                    &self.preferences.clock_digit_color,
-                    0xf3d37a,
-                )))
-                .child(time_label),
-        );
+        let clock_digits = div()
+            .relative()
+            .left(px(-15.))
+            .top(px(clock_size * 0.105))
+            .when_some(
+                home_clock_image(&time_label, &self.preferences, clock_size),
+                |view, image| view.child(gpui::img(image)),
+            );
         let clock = div()
             .id("home-clock")
             .relative()
@@ -2763,7 +2894,7 @@ impl Render for Home {
                 div()
                     .absolute()
                     .right(px(0.))
-                    .top(px(clock_size * 0.30))
+                    .top(px(clock_size * 0.07))
                     .text_size(px(date_size))
                     .font_family("Segoe UI")
                     .font_weight(gpui::FontWeight::NORMAL)
@@ -7088,7 +7219,7 @@ impl Render for Home {
                             .id("home")
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.show_home(cx)))
-                            .child(nav_button("home-link", "house", "Home".into(), self.page == Page::Home, 0xf3d37a)),
+                            .child(nav_button("home-link", "clock", "Home".into(), self.page == Page::Home, 0xf3d37a)),
                     )
                     .when(
                         !self
@@ -7178,7 +7309,7 @@ impl Render for Home {
                                 .id("weather")
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| this.show_weather(cx)))
-                                .child(nav_button("weather-link", "globe", "Weather".into(), self.page == Page::Weather, 0x6cb6ff)),
+                                .child(nav_button("weather-link", "weather", "Weather".into(), self.page == Page::Weather, 0x6cb6ff)),
                         )
                     })
                     .when(
@@ -7331,8 +7462,8 @@ impl Render for Home {
                                         || (self.preferences.audio_visualizer
                                             && audio_viz::supported()),
                                     |row| {
-                                        row.child(home_wave.absolute().left(px(128.)).top(px(
-                                            f32::from(window_bounds.size.height) * 0.70,
+                                        row.child(home_wave.absolute().left(px(74.)).top(px(
+                                            f32::from(window_bounds.size.height) * 0.85,
                                         )))
                                     },
                                 ),

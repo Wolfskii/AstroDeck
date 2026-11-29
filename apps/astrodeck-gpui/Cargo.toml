@@ -52,6 +52,7 @@ raw-window-handle = "0.6"
 astrodeck-core = { path = "../../crates/astrodeck-core" }
 astrodeck-youtube = { path = "../../crates/astrodeck-youtube" }
 astrodeck-spotify = { path = "../../crates/astrodeck-spotify" }
+fontdue = "0.9.5"
 
 [patch.crates-io]
 vergen-gitcl = { path = "../../src-tauri/vendor/vergen-gitcl" }
