@@ -5309,14 +5309,14 @@ impl Render for Home {
             ("general", "General"),
             ("appearance", "Appearance"),
             ("performance", "Performance"),
-            ("home", "Home"),
-            ("scenes", "Scenes"),
-            ("teams", "Microsoft Teams"),
-            ("youtube-music", "YouTube Music"),
-            ("spotify", "Spotify"),
             ("ai-status", "AI status"),
+            ("home", "Home"),
             ("apps", "Apps"),
             ("updates", "Updates"),
+            ("spotify", "Spotify"),
+            ("youtube-music", "YouTube Music"),
+            ("teams", "Microsoft Teams"),
+            ("scenes", "Scenes"),
         ] {
             let selected = self.settings_section == id;
             let mut tab = div()
