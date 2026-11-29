@@ -42,8 +42,9 @@ track metadata, and artwork were verified in the GPUI player; transport actions
 were not exercised in that visual check. Spotify Settings can choose official or
 custom client authentication and save a developer Client ID.
 Weather uses the existing GeoJS and Open-Meteo providers. Home settings can
-search for a place and choose a result, or return to device location. The browser
-geolocation fallback is not yet ported. Home now uses Tauri's responsive clock
+search for a place and choose a result, or return to device location. When the
+GeoJS lookup fails, Windows GPUI asks Windows Location Services for a position;
+macOS and Linux do not yet have a native location fallback. Home now uses Tauri's responsive clock
 scale and date placement, plus the condition, large temperature, and location
 hierarchy in its dark translucent weather card. Home and forecast reuse Tauri's
 Meteocons weather glyphs; weather spacing still differs. The forecast

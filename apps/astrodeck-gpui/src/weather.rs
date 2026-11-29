@@ -150,6 +150,51 @@ fn parse_place(value: &Value, local: bool) -> Option<(String, f64, f64)> {
     Some((name.trim().to_string(), latitude, longitude))
 }
 
+#[cfg(windows)]
+fn device_location() -> Option<(String, f64, f64)> {
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
+    use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+
+    struct WinRtApartment;
+    impl Drop for WinRtApartment {
+        fn drop(&mut self) {
+            unsafe { RoUninitialize() };
+        }
+    }
+
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok()? };
+    let _apartment = WinRtApartment;
+    futures_lite::future::block_on(async {
+        if Geolocator::RequestAccessAsync().ok()?.await.ok()? != GeolocationAccessStatus::Allowed {
+            return None;
+        }
+        let position = Geolocator::new()
+            .ok()?
+            .GetGeopositionAsyncWithAgeAndTimeout(
+                windows::Foundation::TimeSpan {
+                    Duration: 30 * 60 * 10_000_000,
+                },
+                windows::Foundation::TimeSpan {
+                    Duration: 8 * 10_000_000,
+                },
+            )
+            .ok()?
+            .await
+            .ok()?;
+        let position = position.Coordinate().ok()?.Point().ok()?.Position().ok()?;
+        if !(-90.0..=90.0).contains(&position.Latitude)
+            || !(-180.0..=180.0).contains(&position.Longitude)
+        {
+            return None;
+        }
+        Some((
+            "This computer".to_string(),
+            position.Latitude,
+            position.Longitude,
+        ))
+    })
+}
+
 pub fn search_places(query: &str) -> Result<Vec<Place>, String> {
     let query = query.trim();
     if query.is_empty() {
@@ -296,32 +341,34 @@ pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
         .build()
         .map_err(|_| "Weather unavailable.")?;
     let location = location.trim();
-    let (place, local) = if location.is_empty() {
-        (
-            client.get("https://get.geojs.io/v1/ip/geo.json").send(),
-            true,
-        )
+    let (city, lat, lon) = if location.is_empty() {
+        let ip_place = client
+            .get("https://get.geojs.io/v1/ip/geo.json")
+            .send()
+            .ok()
+            .and_then(|response| response.error_for_status().ok())
+            .and_then(|response| response.json::<Value>().ok())
+            .and_then(|data| parse_place(&data, true));
+        ip_place
+            .or_else(device_location)
+            .ok_or("Location unavailable.")?
     } else {
-        (
-            client
-                .get("https://geocoding-api.open-meteo.com/v1/search")
-                .query(&[
-                    ("name", location),
-                    ("count", "5"),
-                    ("language", "en"),
-                    ("format", "json"),
-                ])
-                .send(),
-            false,
-        )
+        let data: Value = client
+            .get("https://geocoding-api.open-meteo.com/v1/search")
+            .query(&[
+                ("name", location),
+                ("count", "5"),
+                ("language", "en"),
+                ("format", "json"),
+            ])
+            .send()
+            .map_err(|_| "Location unavailable.")?
+            .error_for_status()
+            .map_err(|_| "Location unavailable.")?
+            .json::<Value>()
+            .map_err(|_| "Location unavailable.")?;
+        parse_place(&data, false).ok_or("Location unavailable.")?
     };
-    let data: Value = place
-        .map_err(|_| "Location unavailable.")?
-        .error_for_status()
-        .map_err(|_| "Location unavailable.")?
-        .json()
-        .map_err(|_| "Location unavailable.")?;
-    let (city, lat, lon) = parse_place(&data, local).ok_or("Location unavailable.")?;
     let unit = if unit == "fahrenheit" {
         "fahrenheit"
     } else {
