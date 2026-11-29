@@ -80,6 +80,7 @@ enum Page {
 struct Home {
     preferences: AppPreferences,
     home_hue: u16,
+    home_hue_changed: Instant,
     page: Page,
     settings_section: String,
     performance: Option<Receiver<SystemSnapshot>>,
@@ -476,6 +477,12 @@ fn scene_backdrop_image(
         let ny = y as f32 / (HEIGHT - 1) as f32;
         for x in 0..WIDTH {
             let nx = x as f32 / (WIDTH - 1) as f32;
+            if style == "mesh-gradient" {
+                let rgb = mesh_gradient_pixel(nx, ny, &colors);
+                let pixel = image.get_pixel_mut(x, y);
+                *pixel = image::Rgba([rgb[2], rgb[1], rgb[0], 255]);
+                continue;
+            }
             let mut weights = [0.0f32; 4];
             let mut total = 0.0f32;
             for (index, (cx, cy)) in centers.into_iter().enumerate() {
@@ -539,6 +546,95 @@ fn scene_backdrop_image(
         *cache = Some((key, rendered.clone()));
     }
     Some(rendered)
+}
+
+fn mesh_gradient_pixel(nx: f32, ny: f32, colors: &[u32; 4]) -> [u8; 3] {
+    let fract = |value: f32| value - value.floor();
+    let smoothstep = |edge0: f32, edge1: f32, value: f32| {
+        let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let hash = |x: f32, y: f32| {
+        let mut px = fract(x * std::f32::consts::FRAC_1_PI) + 0.1;
+        let mut py = fract(y / std::f32::consts::E) + 0.1;
+        let dot = px * (px + 19.19) + py * (py + 19.19);
+        px += dot;
+        py += dot;
+        fract(px * py)
+    };
+    let value_noise = |x: f32, y: f32| {
+        let ix = x.floor();
+        let iy = y.floor();
+        let fx = fract(x);
+        let fy = fract(y);
+        let ux = fx * fx * (3.0 - 2.0 * fx);
+        let uy = fy * fy * (3.0 - 2.0 * fy);
+        let a = hash(ix, iy) * (1.0 - ux) + hash(ix + 1.0, iy) * ux;
+        let b = hash(ix, iy + 1.0) * (1.0 - ux) + hash(ix + 1.0, iy + 1.0) * ux;
+        a * (1.0 - uy) + b * uy
+    };
+    let t = 0.5 * 41.5;
+    let grain = value_noise(nx * 1000.0, ny * 1000.0);
+    let mixer_grain = 0.4 * 0.08 * (grain - 0.5);
+    let mut uv = [nx, ny];
+    let radius = ((nx - 0.5).powi(2) + (ny - 0.5).powi(2)).sqrt();
+    let center = 1.0 - smoothstep(0.0, 1.0, radius);
+    for i in [1.0f32, 2.0] {
+        let y_progress = smoothstep(0.0, 1.0, uv[1]);
+        uv[0] += 0.72 * center / i
+            * (t + i * 0.4 * y_progress).sin()
+            * (i * 2.4 * y_progress + uv[0] * 1.8).cos();
+        let x_progress = smoothstep(0.0, 1.0, uv[0]);
+        uv[1] += 0.72 * center / i * (t + i * 2.0 * x_progress).cos();
+    }
+    let angle = -3.0 * 0.22 * radius;
+    let (sin, cos) = angle.sin_cos();
+    let dx = uv[0] - 0.5;
+    let dy = uv[1] - 0.5;
+    let rotated = [dx * cos - dy * sin + 0.5, dx * sin + dy * cos + 0.5];
+
+    let mut color = [0.0f32; 3];
+    let mut total_weight = 0.0;
+    for (index, packed) in colors.iter().enumerate() {
+        let i = index as f32;
+        let a = i * 0.37;
+        let b = 0.6 + fract(i / 3.0) * 0.9;
+        let c = 0.8 + fract((i + 1.0) / 4.0);
+        let px = 0.5 + 0.5 * (t * b + a).sin() + mixer_grain;
+        let py = 0.5 + 0.5 * (t * c + a * 1.5).cos() + mixer_grain;
+        let distance = ((rotated[0] - px).powi(2) + (rotated[1] - py).powi(2))
+            .sqrt()
+            .powf(3.5);
+        let weight = 1.0 / (distance + 1e-3);
+        for (channel, shift) in [16, 8, 0].iter().enumerate() {
+            color[channel] += ((*packed >> shift) & 0xff) as f32 / 255.0 * weight;
+        }
+        total_weight += weight;
+    }
+    for channel in &mut color {
+        *channel /= total_weight.max(1e-4);
+    }
+
+    let rotate_noise = |x: f32, y: f32, angle: f32, ox: f32, oy: f32| {
+        let (sin, cos) = angle.sin_cos();
+        value_noise(x * cos - y * sin + ox, x * sin + y * cos + oy)
+    };
+    let grain_uv = [nx * 1000.0, ny * 1000.0];
+    let overlay = rotate_noise(grain_uv[0], grain_uv[1], 1.0, 3.0, 0.0) * 0.5
+        + rotate_noise(grain_uv[0], grain_uv[1], 2.0, -1.0, 0.0) * 0.5;
+    let overlay = overlay.powf(1.3);
+    let overlay_value = overlay * 2.0 - 1.0;
+    let overlay_strength = (0.06 * overlay_value.abs()).powf(0.8) * 0.35;
+    let overlay_color = if overlay_value >= 0.0 { 1.0 } else { 0.0 };
+    for channel in &mut color {
+        *channel = *channel * (1.0 - overlay_strength) + overlay_color * overlay_strength;
+    }
+
+    // Match the stable Tauri mesh shader's mild luminance compression.
+    let luma = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114;
+    let compressed = luma * (1.0 - 0.42) + 0.33 * 0.42;
+    let scale = compressed / luma.max(0.06);
+    color.map(|channel| (channel * scale * 255.0).clamp(0.0, 255.0) as u8)
 }
 
 fn scene_particles(style: &str, phase: f32) -> impl IntoElement {
@@ -2993,7 +3089,53 @@ impl Render for Home {
             self.action_result = None;
         }
         let now = Local::now();
-        let home_palette = home_shader_palette(&self.preferences, self.home_hue);
+        let home_playing = self
+            .media_snapshot
+            .as_ref()
+            .is_some_and(|media| media.playing)
+            || self
+                .youtube_status
+                .as_ref()
+                .is_some_and(|status| status.is_playing)
+            || self
+                .spotify_status
+                .as_ref()
+                .is_some_and(|status| status.is_playing);
+        let (_, accent_saturation, accent_value) =
+            color_hsv(parse_color(&self.preferences.clock_digit_color, 0xf3d37a));
+        if self.page == Page::Home
+            && !home_playing
+            && !self.preferences.clock_bg_color_custom
+            && accent_saturation < 0.14
+            && accent_value > 0.82
+            && self.home_hue_changed.elapsed() >= Duration::from_secs(18)
+        {
+            let jump = 50 + (now.timestamp_millis().unsigned_abs() % 160) as u16;
+            self.home_hue = (self.home_hue + jump) % 360;
+            self.home_hue_changed = Instant::now();
+        }
+        let fallback_home_palette = home_shader_palette(&self.preferences, self.home_hue);
+        let home_palette = if self.page == Page::Home && home_playing {
+            self.media_snapshot
+                .as_ref()
+                .filter(|media| media.playing)
+                .and_then(|media| media.artwork.as_deref())
+                .map(media::album_palette)
+                .filter(|palette| !palette.is_empty())
+                .or_else(|| {
+                    self.spotify_palette
+                        .clone()
+                        .filter(|palette| !palette.is_empty())
+                })
+                .or_else(|| {
+                    self.youtube_palette
+                        .clone()
+                        .filter(|palette| !palette.is_empty())
+                })
+                .unwrap_or_else(|| fallback_home_palette.to_vec())
+        } else {
+            fallback_home_palette.to_vec()
+        };
         let window_bounds = window.bounds();
         let clock_size = (f32::from(window_bounds.size.height) * 0.60)
             .min(f32::from(window_bounds.size.width) * 0.17)
@@ -7804,6 +7946,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     let mut home = Home {
                         preferences,
                         home_hue,
+                        home_hue_changed: Instant::now(),
                         page: Page::Home,
                         settings_section: "general".into(),
                         performance: None,
@@ -8153,6 +8296,7 @@ mod tests {
         let mut view = Home {
             preferences: AppPreferences::default(),
             home_hue: 45,
+            home_hue_changed: std::time::Instant::now(),
             page: Page::Performance,
             settings_section: "general".into(),
             performance: None,

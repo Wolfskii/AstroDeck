@@ -50,11 +50,15 @@ macOS and Linux do not yet have a native location fallback. Home now uses Tauri'
 scale and date placement, plus the condition, large temperature, and location
 hierarchy in its dark translucent weather card. Home and forecast reuse Tauri's
 Meteocons weather glyphs; weather spacing still differs. The forecast
-view separates current conditions and each forecast day into cards. Scene backgrounds can be selected from Settings; GPUI animates native
-gradients for the supported presets and adds a lightweight native starfield to
-Cosmos and Aurora. Spotify and YouTube Music backgrounds use a cached native
-color-field texture with subtle grain, tinted from the current cover art. The
-native layer still does not reproduce Tauri's animated WebGL shader effects.
+view separates current conditions and each forecast day into cards. Scene
+backgrounds can be selected from Settings. The Home mesh preset software-renders
+Tauri's shader composition, luminance compression, and grain into a cached first
+frame. It does not animate after that frame is generated. Other presets use
+native gradients, cached color fields, and a lightweight starfield for Cosmos
+and Aurora; Spotify and YouTube Music backgrounds are tinted from current cover
+art. The Home mesh uses album colors while music is playing, and the neutral
+accent hue refreshes every 18 seconds. These renderers still differ from
+Tauri's continuously animated WebGL effects.
 Media settings include a control backdrop toggle, transparency slider, black,
 navy, or plum overlay presets, and a custom `#RRGGBB` tint for GPUI playback
 control surfaces.
@@ -118,8 +122,9 @@ and other visual and interaction details are still missing.
 The current Windows Home process-tree sample is recorded in the
 [migration comparison](../../docs/gpui-migration-measurement.md). Both apps
 showed the same active track, clock, Overcast weather at 1°C, waveform, and
-transport controls. Tauri's animated WebGL scene also differs from GPUI's native
-background, so the GPU reading is not a renderer-only comparison. The sampler
+transport controls. Tauri continues animating its WebGL scene while GPUI shows
+the cached initial mesh frame; GPUI's image generation is outside this
+steady-state sample. The GPU reading is not a renderer-only comparison. The sampler
 can launch release binaries separately or attach to two already-running apps
 after placing them on the same page and workload:
 
