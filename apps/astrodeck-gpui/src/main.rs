@@ -776,11 +776,19 @@ fn clock_font_bytes() -> Option<Vec<u8>> {
     FONT.get_or_init(|| {
         let candidates = [
             std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALBD.TTF"),
+            std::path::PathBuf::from("/System/Library/Fonts/Supplemental/Arial Narrow Bold.ttf"),
+            std::path::PathBuf::from("/Library/Fonts/Arial Narrow Bold.ttf"),
             std::path::PathBuf::from(
                 "/usr/share/fonts/truetype/msttcorefonts/Arial_Narrow_Bold.ttf",
             ),
             std::path::PathBuf::from(
                 "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
+            ),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+            ),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
             ),
         ];
         candidates
