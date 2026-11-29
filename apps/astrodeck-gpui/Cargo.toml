@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [package.metadata.packager]
-product-name = "AstroDeck GPUI"
+product-name = "AstroDeck"
 identifier = "com.astrodeck.gpui"
 description = "AstroDeck native desktop app"
 icons = [

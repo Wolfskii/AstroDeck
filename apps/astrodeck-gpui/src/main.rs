@@ -5394,7 +5394,7 @@ impl Render for Home {
                 }))
                 .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
                 .child(format!(
-                    "Start AstroDeck GPUI at sign-in: {}",
+                    "Start AstroDeck at sign-in: {}",
                     self.autostart_enabled
                         .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
                 ));
