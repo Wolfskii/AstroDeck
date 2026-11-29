@@ -56,13 +56,13 @@ function copyNewestMatching(dir, pattern, destinationPrefix) {
 ensureDir(outputDir);
 
 const binaryName = platform === "windows" ? "astrodeck.exe" : "astrodeck";
-copyFile(path.join(targetRoot, binaryName), `portable-${binaryName}`);
+copyFile(path.join(targetRoot, binaryName), `legacy-portable-${binaryName}`);
 const gpuiBinaryName =
   platform === "windows" ? "astrodeck-gpui.exe" : "astrodeck-gpui";
 if (
   !copyFile(
     path.join(gpuiTargetRoot, gpuiBinaryName),
-    `preview-${gpuiBinaryName}`,
+    `portable-${gpuiBinaryName}`,
   )
 ) {
   console.error(
@@ -92,16 +92,16 @@ if (!existsSync(bundleDir)) {
   process.exit(1);
 }
 
-copyNewestMatching(path.join(bundleDir, "msi"), /\.msi$/i, "installer");
-copyNewestMatching(path.join(bundleDir, "nsis"), /\.exe$/i, "installer");
-copyNewestMatching(path.join(bundleDir, "deb"), /\.deb$/i, "installer");
-copyNewestMatching(path.join(bundleDir, "rpm"), /\.rpm$/i, "installer");
+copyNewestMatching(path.join(bundleDir, "msi"), /\.msi$/i, "legacy-installer");
+copyNewestMatching(path.join(bundleDir, "nsis"), /\.exe$/i, "legacy-installer");
+copyNewestMatching(path.join(bundleDir, "deb"), /\.deb$/i, "legacy-installer");
+copyNewestMatching(path.join(bundleDir, "rpm"), /\.rpm$/i, "legacy-installer");
 copyNewestMatching(
   path.join(bundleDir, "appimage"),
   /\.AppImage$/i,
-  "portable",
+  "legacy-portable",
 );
-copyNewestMatching(path.join(bundleDir, "dmg"), /\.dmg$/i, "installer");
+copyNewestMatching(path.join(bundleDir, "dmg"), /\.dmg$/i, "legacy-installer");
 
 const macosBundleDir = path.join(bundleDir, "macos");
 if (existsSync(macosBundleDir)) {
@@ -115,7 +115,7 @@ if (existsSync(macosBundleDir)) {
 
   if (appBundles[0]) {
     const { name, fullPath } = appBundles[0];
-    const zipName = `portable-${name}.zip`;
+    const zipName = `legacy-portable-${name}.zip`;
     const zipPath = path.join(outputDir, zipName);
     if (process.platform === "darwin") {
       execSync(
