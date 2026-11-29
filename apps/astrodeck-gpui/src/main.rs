@@ -2845,25 +2845,31 @@ impl Render for Home {
                     )
                     .child(
                         div().flex().gap(px(12.)).children(
-                            [
-                                ("Previous", "prevTrack"),
-                                ("Pause", "togglePlay"),
-                                ("Next", "nextTrack"),
-                            ]
-                            .into_iter()
-                            .map(|(label, command)| {
-                                div()
-                                    .id(gpui::SharedString::from(format!("home-spotify-{command}")))
-                                    .cursor_pointer()
-                                    .px(px(10.))
-                                    .py(px(6.))
-                                    .rounded(px(8.))
-                                    .bg(rgb(0x262a32))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.send_spotify(spotify::Command::Transport(command), cx)
-                                    }))
-                                    .child(label)
-                            }),
+                            [("⏮", "prevTrack"), ("⏸", "togglePlay"), ("⏭", "nextTrack")]
+                                .into_iter()
+                                .map(|(icon, command)| {
+                                    div()
+                                        .id(gpui::SharedString::from(format!(
+                                            "home-spotify-{command}"
+                                        )))
+                                        .cursor_pointer()
+                                        .w(px(40.))
+                                        .h(px(40.))
+                                        .rounded(px(20.))
+                                        .bg(rgb(0x30343b))
+                                        .text_size(px(20.))
+                                        .text_color(rgb(0xf5f5f7))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_spotify(
+                                                spotify::Command::Transport(command),
+                                                cx,
+                                            )
+                                        }))
+                                        .child(icon)
+                                }),
                         ),
                     )
                 },
