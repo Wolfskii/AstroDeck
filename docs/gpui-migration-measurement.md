@@ -1,20 +1,21 @@
 # GPUI migration resource comparison
 
-The latest Windows process-tree sample captured 2026-11-29 at 00:54 +01:00.
-Both apps showed Home at 1920×667 and 96 DPI with the same clock, Gothenburg
-weather at 1°C, and an audio-visualizer waveform; neither showed a track title.
-The displayed Home state was matched. The scene rendering differs because Tauri
-renders animated WebGL effects while GPUI uses native gradients and particles.
+The latest Windows process-tree sample captured 2026-11-29 at 01:05 +01:00.
+Both apps showed Home at 1920×667 and 96 DPI with the same playing track
+(`Everybody Wants To Rule The World` by Tears For Fears), transport controls,
+clock, Gothenburg weather at 1°C, and waveform. The displayed Home state was
+matched. Scene rendering differs because Tauri renders animated WebGL effects
+while GPUI uses native gradients and particles.
 
 | Scenario | Build | CPU avg | CPU peak | GPU avg | GPU peak | RAM avg | RAM peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Home, matched visible state | Tauri | 1.7% | 2.0% | 4.9% | 9.0% | 464.1 MiB | 467.1 MiB |
-| Home, matched visible state | GPUI | 0.4% | 1.0% | 0.0% | 0.0% | 115.2 MiB | 115.2 MiB |
-| GPUI minus Tauri | — | -1.3 pp | -1.0 pp | -4.9 pp | -9.0 pp | -348.9 MiB | -351.9 MiB |
+| Home, matched active-media state | Tauri | 2.7% | 3.0% | 11.7% | 16.0% | 502.9 MiB | 504.7 MiB |
+| Home, matched active-media state | GPUI | 0.2% | 1.0% | 0.0% | 0.0% | 113.3 MiB | 113.3 MiB |
+| GPUI minus Tauri | — | -2.5 pp | -2.0 pp | -11.7 pp | -16.0 pp | -389.6 MiB | -391.4 MiB |
 
 The sample used a 10-second warmup and 30 one-second samples. Tauri was the
 installed build dated 2026-10-26 (PID 30256). GPUI was a release build of commit
-`0048350` (PID 3508). The [HTML report](../artifacts/performance-home-comparison.html)
+`a69ae46` (PID 23780). The [HTML report](../artifacts/performance-home-comparison.html)
 contains the process IDs and sample details. The earlier matched paused-media
 sample was on commit `54bbab7` and can be found in Git history.
 
