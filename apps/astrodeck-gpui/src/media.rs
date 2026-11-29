@@ -68,7 +68,6 @@ fn ignored_source(source: &str) -> bool {
     let source = source.to_ascii_lowercase();
     source.is_empty()
         || [
-            "spotify",
             "astrodeck",
             "tap-tap-deck",
             "shellexperiencehost",
@@ -765,8 +764,8 @@ fn control(_: Command) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
-    fn excludes_own_and_spotify_sessions() {
-        assert!(ignored_source("Spotify.exe"));
+    fn excludes_only_own_and_shell_sessions() {
+        assert!(!ignored_source("Spotify.exe"));
         assert!(ignored_source("AstroDeck"));
         assert!(ignored_source("ShellExperienceHost"));
         assert!(!ignored_source("Example.Player"));
