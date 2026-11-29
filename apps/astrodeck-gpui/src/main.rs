@@ -676,13 +676,13 @@ fn media_controls(
     overlay: gpui::Rgba,
 ) -> impl IntoElement {
     let buttons = [
-        ("previous", "⏮", media::Command::Previous),
+        ("previous", "⏮︎", media::Command::Previous),
         (
             "toggle",
-            if playing { "⏸" } else { "▶" },
+            if playing { "⏸︎" } else { "▶︎" },
             media::Command::Toggle,
         ),
-        ("next", "⏭", media::Command::Next),
+        ("next", "⏭︎", media::Command::Next),
     ];
     div()
         .p(px(4.))
@@ -709,13 +709,13 @@ fn youtube_controls(
     overlay: gpui::Rgba,
 ) -> impl IntoElement {
     let buttons = [
-        ("previous", "⏮", youtube::Command::Previous),
+        ("previous", "⏮︎", youtube::Command::Previous),
         (
             "toggle",
-            if playing { "⏸" } else { "▶" },
+            if playing { "⏸︎" } else { "▶︎" },
             youtube::Command::Toggle,
         ),
-        ("next", "⏭", youtube::Command::Next),
+        ("next", "⏭︎", youtube::Command::Next),
     ];
     div()
         .p(px(4.))
@@ -2845,7 +2845,7 @@ impl Render for Home {
                     )
                     .child(
                         div().flex().gap(px(12.)).children(
-                            [("⏮", "prevTrack"), ("⏸", "togglePlay"), ("⏭", "nextTrack")]
+                            [("⏮︎", "prevTrack"), ("⏸︎", "togglePlay"), ("⏭︎", "nextTrack")]
                                 .into_iter()
                                 .map(|(icon, command)| {
                                     div()
