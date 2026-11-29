@@ -2497,10 +2497,80 @@ impl Render for Home {
                 self.webview_url = None;
             }
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         if custom_url.is_some() {
-            self.webview_error =
-                "Embedded websites are currently supported on Windows and macOS.".into();
+            self.webview_error = "Embedded websites are unavailable on this platform.".into();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(url) = custom_url.as_deref() {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+            let is_x11 = window
+                .window_handle()
+                .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Xlib(_)));
+            if !is_x11 {
+                self.webview = None;
+                self.webview_url = None;
+                self.webview_error =
+                    "Embedded websites on Linux currently require an X11 session.".into();
+            } else if !gtk::is_initialized_main_thread() {
+                match gtk::init() {
+                    Ok(()) => self.webview_error.clear(),
+                    Err(error) => {
+                        self.webview = None;
+                        self.webview_url = None;
+                        self.webview_error = format!("Could not initialize WebKitGTK: {error}");
+                    }
+                }
+            }
+            if is_x11 && gtk::is_initialized_main_thread() {
+                self.webview_error.clear();
+                if self.webview_url.as_deref() != Some(url) {
+                    self.webview = None;
+                    self.webview_url = None;
+                    self.webview_error.clear();
+                    let bounds = window.bounds();
+                    let size = wry::Rect {
+                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        size: wry::dpi::LogicalSize::new(
+                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            f32::from(bounds.size.height).max(1.0),
+                        )
+                        .into(),
+                    };
+                    match wry::WebViewBuilder::new()
+                        .with_url(url)
+                        .with_bounds(size)
+                        .build_as_child(window)
+                    {
+                        Ok(webview) => {
+                            self.webview = Some(webview);
+                            self.webview_url = Some(url.to_string());
+                        }
+                        Err(error) => {
+                            self.webview_error = format!("Could not open website: {error}")
+                        }
+                    }
+                }
+                if let Some(webview) = &self.webview {
+                    let bounds = window.bounds();
+                    let _ = webview.set_bounds(wry::Rect {
+                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        size: wry::dpi::LogicalSize::new(
+                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            f32::from(bounds.size.height).max(1.0),
+                        )
+                        .into(),
+                    });
+                    let _ = gtk::main_iteration_do(false);
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if custom_url.is_none() {
+            self.webview = None;
+            self.webview_url = None;
+            self.webview_error.clear();
         }
         self.sync_audio_capture(self.page == Page::Home && self.preferences.audio_visualizer);
         if let Some(rx) = &self.audio_updates {
@@ -7930,6 +8000,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                                 cx.notify();
                                 if view.audio_capture_active {
                                     Duration::from_millis(33)
+                                } else if cfg!(target_os = "linux") && view.webview.is_some() {
+                                    Duration::from_millis(16)
                                 } else if view.preferences.scene_background != "off" {
                                     Duration::from_millis(120)
                                 } else {

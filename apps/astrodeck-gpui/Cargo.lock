@@ -248,6 +248,7 @@ dependencies = [
  "futures-lite 2.6.1",
  "futures-util",
  "gpui",
+ "gtk",
  "image",
  "media-remote",
  "mpris",

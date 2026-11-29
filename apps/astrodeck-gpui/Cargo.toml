@@ -21,8 +21,10 @@ icons = [
 depends = [
   "libasound2",
   "libfontconfig1",
+  "libgtk-3-0",
   "libvulkan1",
   "libwayland-client0",
+  "libwebkit2gtk-4.1-0",
   "libxkbcommon0",
 ]
 
@@ -67,6 +69,8 @@ wry = { version = "0.55.1", default-features = false, features = ["os-webview"] 
 
 [target.'cfg(target_os = "linux")'.dependencies]
 mpris = "2.1.0"
+wry = { version = "0.55.1", default-features = false, features = ["os-webview"] }
+gtk = "0.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 media-remote = "0.3"

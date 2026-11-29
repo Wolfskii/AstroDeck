@@ -69,10 +69,10 @@ progress. An optional Windows loopback audio visualizer adds audio reactive bars
 to Home and captures audio only while Home is open.
 
 Custom websites can be added, shown or hidden in the sidebar, and opened in a
-child WebView inside the GPUI window on Windows and macOS. Linux currently shows
-a platform-specific unsupported message because Wry's Linux child WebView needs
-GTK initialization and event-loop integration that the GPUI window does not yet
-provide. GPUI settings support names,
+child WebView inside the GPUI window on Windows, macOS, and Linux X11. Linux
+initializes WebKitGTK and pumps its event loop alongside GPUI. Wayland currently
+shows a platform-specific unsupported message because Wry's GTK-container path
+cannot be attached to GPUI's native window. GPUI settings support names,
 addresses, accent colors, and a smaller set of sidebar icons. Release checks use
 GitHub and can run at startup. The updater ignores Tauri installer assets and
 only offers an installer whose release asset name includes GPUI. The release

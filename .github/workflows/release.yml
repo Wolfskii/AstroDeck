@@ -130,6 +130,7 @@ jobs:
             libudev-dev \
             libvulkan-dev \
             libwayland-dev \
+            libwebkit2gtk-4.1-dev \
             libx11-xcb-dev \
             libx11-dev \
             libxcb-shape0-dev \
