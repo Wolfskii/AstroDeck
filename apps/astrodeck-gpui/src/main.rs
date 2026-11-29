@@ -1102,10 +1102,16 @@ fn default_lyrics_provider_order() -> Vec<String> {
 impl Home {
     fn record_activity(&mut self, message: impl Into<String>) {
         let timestamp = Local::now().format("%H:%M:%S");
+        let message = message.into();
+        let level = if message.to_ascii_lowercase().contains("fail") {
+            "ERROR"
+        } else {
+            "INFO"
+        };
         self.activity_log
-            .push(format!("[{timestamp}] {}", message.into()));
-        if self.activity_log.len() > 200 {
-            self.activity_log.drain(..self.activity_log.len() - 200);
+            .push(format!("[{timestamp}] [GPUI] {level} {message}"));
+        if self.activity_log.len() > 300 {
+            self.activity_log.drain(..self.activity_log.len() - 300);
         }
     }
 
@@ -1204,6 +1210,7 @@ impl Home {
         cx.notify();
     }
     fn show_youtube(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened YouTube Music");
         self.page = Page::YouTube;
         self.pause_teams();
         self.pause_sampling();
@@ -1229,6 +1236,7 @@ impl Home {
     }
 
     fn send_youtube(&mut self, command: youtube::Command, cx: &mut Context<Self>) {
+        self.record_activity("YouTube Music action requested");
         let starts_playback = matches!(command, youtube::Command::Play(_, _))
             || (matches!(command, youtube::Command::Toggle)
                 && self
@@ -1272,6 +1280,7 @@ impl Home {
         }
     }
     fn show_spotify(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened Spotify");
         self.page = Page::Spotify;
         self.pause_teams();
         self.pause_sampling();
@@ -1286,6 +1295,7 @@ impl Home {
     }
 
     fn send_spotify(&mut self, command: spotify::Command, cx: &mut Context<Self>) {
+        self.record_activity("Spotify action requested");
         let starts_playback = matches!(
             command,
             spotify::Command::PlayPlaylist(_) | spotify::Command::QueuePlay(_, _, _)
@@ -1360,6 +1370,7 @@ impl Home {
         cx.notify();
     }
     fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened Settings");
         self.page = Page::Settings;
         self.ensure_spotify();
         self.teams_setup_status = astrodeck_core::teams::setup_status();
@@ -1373,6 +1384,7 @@ impl Home {
     }
 
     fn show_ai_status(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened AI status");
         self.page = Page::AiStatus;
         self.pause_teams();
         self.pause_sampling();
@@ -1655,6 +1667,7 @@ impl Home {
     }
     fn choose_location(&mut self, place: weather::Place, cx: &mut Context<Self>) {
         let value = place.display_name();
+        self.record_activity(format!("Selected weather location: {value}"));
         self.location_matches.clear();
         self.location_status.clear();
         self.save_setting(settings::Change::ClockLocation(value.clone()), cx);
@@ -1683,6 +1696,7 @@ impl Home {
     }
 
     fn show_teams(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened Microsoft Teams");
         self.page = Page::Teams;
         self.plugin_image_updates = None;
         self.pause_sampling();
@@ -1691,6 +1705,7 @@ impl Home {
     }
 
     fn run_teams_action(&mut self, action: &str, cx: &mut Context<Self>) {
+        self.record_activity(format!("Teams action: {action}"));
         if matches!(
             action,
             "goCalendar"
@@ -1730,6 +1745,14 @@ impl Home {
     }
 
     fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
+        let action = match command {
+            media::Command::Toggle => "toggle playback",
+            media::Command::Previous => "previous track",
+            media::Command::Next => "next track",
+            media::Command::Seek(_) => "seek track",
+            media::Command::Volume(_) => "change system volume",
+        };
+        self.record_activity(format!("System media action: {action}"));
         self.media_status.clear();
         if matches!(
             command,
@@ -1783,6 +1806,7 @@ impl Home {
     }
 
     fn show_performance(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened performance stats");
         self.page = Page::Performance;
         self.pause_teams();
         self.plugin_image_updates = None;
@@ -1813,6 +1837,7 @@ impl Home {
     }
 
     fn show_home(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened Home");
         self.page = Page::Home;
         self.pause_teams();
         self.plugin_image_updates = None;
@@ -1821,6 +1846,7 @@ impl Home {
     }
 
     fn show_weather(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened Weather");
         self.page = Page::Weather;
         self.pause_teams();
         self.plugin_image_updates = None;
@@ -1829,6 +1855,7 @@ impl Home {
     }
 
     fn show_media(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened system media");
         self.page = Page::Media;
         self.pause_teams();
         self.plugin_image_updates = None;
@@ -1837,6 +1864,7 @@ impl Home {
     }
 
     fn show_editor(&mut self, cx: &mut Context<Self>) {
+        self.record_activity("Opened VS Code shortcuts");
         self.page = Page::Editor;
         self.pause_teams();
         self.action_status.clear();
@@ -1846,6 +1874,7 @@ impl Home {
     }
 
     fn run_editor_action(&mut self, action: String, cx: &mut Context<Self>) {
+        self.record_activity(format!("VS Code shortcut: {action}"));
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(editor::execute(&action));
@@ -1856,6 +1885,9 @@ impl Home {
     }
 
     fn show_plugin(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(plugin) = self.plugins.get(index) {
+            self.record_activity(format!("Opened plugin: {}", plugin.name));
+        }
         self.page = Page::Plugin(index);
         self.pause_teams();
         self.action_status.clear();
@@ -1898,6 +1930,7 @@ impl Home {
     }
 
     fn run_plugin_action(&mut self, action: astrodeck_core::ActionSpec, cx: &mut Context<Self>) {
+        self.record_activity("Plugin action requested");
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(plugins::execute(&action));
@@ -6502,6 +6535,53 @@ impl Render for Home {
             }
         }
         if self.preferences.show_settings_terminal {
+            let log_toolbar = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_size(px(12.)).child(format!(
+                    "GPUI activity · AstroDeck {} · {} · {} entries",
+                    env!("CARGO_PKG_VERSION"),
+                    self.settings_section,
+                    self.activity_log.len()
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .id("copy-gpui-activity-log")
+                                .px(px(8.))
+                                .py(px(4.))
+                                .rounded(px(4.))
+                                .bg(rgb(0x293548))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        this.activity_log.join("\n"),
+                                    ));
+                                    this.record_activity("Copied activity log to clipboard");
+                                    cx.notify();
+                                }))
+                                .child("Copy"),
+                        )
+                        .child(
+                            div()
+                                .id("clear-gpui-activity-log")
+                                .px(px(8.))
+                                .py(px(4.))
+                                .rounded(px(4.))
+                                .bg(rgb(0x293548))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.activity_log.clear();
+                                    this.record_activity("Cleared activity log");
+                                    cx.notify();
+                                }))
+                                .child("Clear"),
+                        ),
+                );
             let mut terminal = div()
                 .id("settings-activity-terminal")
                 .flex()
@@ -6513,11 +6593,7 @@ impl Render for Home {
                 .rounded(px(6.))
                 .bg(rgb(0x11151a))
                 .text_color(rgb(0xb8c5d3))
-                .child(div().text_size(px(12.)).child(format!(
-                    "GPUI activity · AstroDeck {} · {}",
-                    env!("CARGO_PKG_VERSION"),
-                    self.settings_section
-                )));
+                .child(log_toolbar);
             for line in &self.activity_log {
                 terminal = terminal.child(div().text_size(px(11.)).child(line.clone()));
             }

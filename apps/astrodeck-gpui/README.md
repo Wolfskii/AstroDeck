@@ -81,10 +81,11 @@ from GPUI and Tauri are not coordinated.
 Avoid using the same settings or music services in both at the same time. The
 native Settings page now uses a section sidebar and includes YouTube guest
 profile status and configurable lyrics-provider order. It still lacks Tauri's
-full log stream; its optional Settings terminal currently shows native GPUI
-session and preference-save activity. The GPUI startup entry is separate from
-Tauri's on Windows, macOS, and Linux; enabling or disabling it does not change
-the Tauri entry. Debug builds cannot be added to startup.
+full browser/WebSocket log stream; its optional Settings terminal records native
+navigation, media, Teams, plugin, shortcut, and preference activity, with copy
+and clear controls. The GPUI startup entry is separate from Tauri's on Windows,
+macOS, and Linux; enabling or disabling it does not change the Tauri entry.
+Debug builds cannot be added to startup.
 
 The editor page sends Windows default VS Code shortcuts to a verified VS Code
 or Cursor window. Custom keybindings or keyboard layouts can change their effect;
