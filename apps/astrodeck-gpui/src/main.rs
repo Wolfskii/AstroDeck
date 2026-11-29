@@ -836,32 +836,76 @@ fn media_controls(
     prefix: &'static str,
     playing: bool,
     overlay: gpui::Rgba,
+    compact: bool,
 ) -> impl IntoElement {
     let buttons = [
-        ("previous", "⏮︎", media::Command::Previous),
-        (
-            "toggle",
-            if playing { "⏸︎" } else { "▶︎" },
-            media::Command::Toggle,
-        ),
-        ("next", "⏭︎", media::Command::Next),
+        ("previous", media::Command::Previous),
+        ("toggle", media::Command::Toggle),
+        ("next", media::Command::Next),
     ];
     div()
-        .p(px(4.))
+        .p(px(if compact { 0. } else { 4. }))
         .rounded(px(12.))
         .bg(overlay)
         .flex()
-        .gap(px(16.))
-        .children(buttons.into_iter().map(|(id, label, command)| {
+        .gap(px(if compact { 4. } else { 16. }))
+        .children(buttons.into_iter().map(|(id, command)| {
             div()
                 .id(gpui::SharedString::from(format!("{prefix}-{id}")))
                 .cursor_pointer()
-                .p(px(10.))
-                .rounded(px(18.))
-                .bg(rgb(0x30343b))
+                .w(px(if compact { 54. } else { 44. }))
+                .h(px(if compact { 54. } else { 44. }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(!compact, |button| {
+                    button.p(px(10.)).rounded(px(18.)).bg(rgb(0x30343b))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.send_media(command, cx)))
-                .child(label)
+                .child(gpui::img(home_transport_icon(id, playing)).size(px(24.)))
         }))
+        .when(compact, |controls| {
+            controls.relative().left(px(780.)).top(px(20.))
+        })
+}
+
+fn home_transport_icon(name: &'static str, playing: bool) -> std::sync::Arc<gpui::RenderImage> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    static ICONS: OnceLock<HashMap<&'static str, std::sync::Arc<gpui::RenderImage>>> =
+        OnceLock::new();
+    let key = match name {
+        "previous" => "previous",
+        "next" => "next",
+        "toggle" if playing => "pause",
+        _ => "play",
+    };
+    ICONS
+        .get_or_init(|| {
+            [
+                ("previous", "M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z"),
+                ("next", "M6 18l8.5-6L6 6v12zm10-12h2v12h-2V6z"),
+                ("play", "M8 5v14l11-7L8 5z"),
+                ("pause", "M6 5h4v14H6V5zm8 0h4v14h-4V5z"),
+            ]
+            .into_iter()
+            .filter_map(|(name, path)| {
+                let svg = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path fill=\"#f5f5f7\" d=\"{path}\"/></svg>"
+                );
+                icons::load_svg(&svg).map(|image| (name, image))
+            })
+            .collect()
+        })
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| {
+            icons::load_svg(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path fill=\"#f5f5f7\" d=\"M8 5v14l11-7L8 5z\"/></svg>",
+            )
+            .expect("static transport icon SVG is valid")
+        })
 }
 
 fn youtube_controls(
@@ -869,32 +913,37 @@ fn youtube_controls(
     prefix: &'static str,
     playing: bool,
     overlay: gpui::Rgba,
+    compact: bool,
 ) -> impl IntoElement {
     let buttons = [
-        ("previous", "⏮︎", youtube::Command::Previous),
-        (
-            "toggle",
-            if playing { "⏸︎" } else { "▶︎" },
-            youtube::Command::Toggle,
-        ),
-        ("next", "⏭︎", youtube::Command::Next),
+        ("previous", youtube::Command::Previous),
+        ("toggle", youtube::Command::Toggle),
+        ("next", youtube::Command::Next),
     ];
     div()
-        .p(px(4.))
+        .p(px(if compact { 0. } else { 4. }))
         .rounded(px(12.))
         .bg(overlay)
         .flex()
-        .gap(px(16.))
-        .children(buttons.into_iter().map(|(id, label, command)| {
+        .gap(px(if compact { 4. } else { 16. }))
+        .children(buttons.into_iter().map(|(id, command)| {
             div()
                 .id(gpui::SharedString::from(format!("{prefix}-{id}")))
                 .cursor_pointer()
-                .p(px(10.))
-                .rounded(px(18.))
-                .bg(rgb(0x30343b))
+                .w(px(if compact { 54. } else { 44. }))
+                .h(px(if compact { 54. } else { 44. }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(!compact, |button| {
+                    button.p(px(10.)).rounded(px(18.)).bg(rgb(0x30343b))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.send_youtube(command.clone(), cx)))
-                .child(label)
+                .child(gpui::img(home_transport_icon(id, playing)).size(px(24.)))
         }))
+        .when(compact, |controls| {
+            controls.relative().left(px(780.)).top(px(20.))
+        })
 }
 
 fn setting_button(
@@ -2914,6 +2963,9 @@ impl Render for Home {
                     view.child(
                         div()
                             .id("home-now-playing")
+                            .relative()
+                            .left(px(54.))
+                            .top(px(60.))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -2925,6 +2977,7 @@ impl Render for Home {
                         "home-media",
                         media.playing,
                         media_controls_overlay,
+                        true,
                     ))
                 },
             )
@@ -2936,6 +2989,9 @@ impl Render for Home {
                     view.child(
                         div()
                             .id("home-now-playing-youtube")
+                            .relative()
+                            .left(px(54.))
+                            .top(px(60.))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -2954,6 +3010,7 @@ impl Render for Home {
                         "home-youtube",
                         status.is_playing,
                         media_controls_overlay,
+                        true,
                     ))
                 },
             )
@@ -2965,6 +3022,9 @@ impl Render for Home {
                     view.child(
                         div()
                             .id("home-now-playing-spotify")
+                            .relative()
+                            .left(px(54.))
+                            .top(px(60.))
                             .cursor_pointer()
                             .text_size(px(16.))
                             .text_color(rgb(0xf5f5f7))
@@ -2976,8 +3036,18 @@ impl Render for Home {
                             )),
                     )
                     .child(
-                        div().flex().gap(px(12.)).children(
-                            [("⏮︎", "prevTrack"), ("⏸︎", "togglePlay"), ("⏭︎", "nextTrack")]
+                        div()
+                            .relative()
+                            .left(px(780.))
+                            .top(px(20.))
+                            .flex()
+                            .gap(px(4.))
+                            .children(
+                                [
+                                    ("previous", "prevTrack"),
+                                    ("toggle", "togglePlay"),
+                                    ("next", "nextTrack"),
+                                ]
                                 .into_iter()
                                 .map(|(icon, command)| {
                                     div()
@@ -2985,12 +3055,8 @@ impl Render for Home {
                                             "home-spotify-{command}"
                                         )))
                                         .cursor_pointer()
-                                        .w(px(40.))
-                                        .h(px(40.))
-                                        .rounded(px(20.))
-                                        .bg(rgb(0x30343b))
-                                        .text_size(px(20.))
-                                        .text_color(rgb(0xf5f5f7))
+                                        .w(px(54.))
+                                        .h(px(54.))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -3000,9 +3066,12 @@ impl Render for Home {
                                                 cx,
                                             )
                                         }))
-                                        .child(icon)
+                                        .child(
+                                            gpui::img(home_transport_icon(icon, status.is_playing))
+                                                .size(px(24.)),
+                                        )
                                 }),
-                        ),
+                            ),
                     )
                 },
             );
@@ -3569,6 +3638,7 @@ impl Render for Home {
                         "media",
                         media.playing,
                         media_controls_overlay,
+                        false,
                     ))
                     .when(media.progress_ms.is_some() && duration > 0, |view| {
                         let ratio = if duration > 0 {
@@ -3889,6 +3959,7 @@ impl Render for Home {
                         "youtube",
                         status.is_playing,
                         media_controls_overlay,
+                        false,
                     ))
                     .child({
                         let saved = status.is_current_track_saved;
