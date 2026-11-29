@@ -77,6 +77,35 @@ enum Page {
     Plugin(usize),
 }
 
+#[cfg(any(target_os = "linux", test))]
+struct X11WebViewParent {
+    window_id: std::ffi::c_ulong,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl raw_window_handle::HasWindowHandle for X11WebViewParent {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let handle = raw_window_handle::XlibWindowHandle::new(self.window_id);
+        // X11 resource IDs share the same 32-bit namespace across XCB and Xlib.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn x11_webview_parent(window: &Window) -> Option<X11WebViewParent> {
+    use raw_window_handle::RawWindowHandle;
+
+    let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Xcb(handle) => Some(X11WebViewParent {
+            window_id: handle.window.get() as std::ffi::c_ulong,
+        }),
+        _ => None,
+    }
+}
+
 struct Home {
     preferences: AppPreferences,
     home_hue: u16,
@@ -2503,12 +2532,8 @@ impl Render for Home {
         }
         #[cfg(target_os = "linux")]
         if let Some(url) = custom_url.as_deref() {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-            let is_x11 = window
-                .window_handle()
-                .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Xlib(_)));
-            if !is_x11 {
+            let parent = x11_webview_parent(window);
+            if parent.is_none() {
                 self.webview = None;
                 self.webview_url = None;
                 self.webview_error =
@@ -2523,7 +2548,7 @@ impl Render for Home {
                     }
                 }
             }
-            if is_x11 && gtk::is_initialized_main_thread() {
+            if parent.is_some() && gtk::is_initialized_main_thread() {
                 self.webview_error.clear();
                 if self.webview_url.as_deref() != Some(url) {
                     self.webview = None;
@@ -2541,7 +2566,7 @@ impl Render for Home {
                     match wry::WebViewBuilder::new()
                         .with_url(url)
                         .with_bounds(size)
-                        .build_as_child(window)
+                        .build_as_child(parent.as_ref().expect("X11 parent was validated"))
                     {
                         Ok(webview) => {
                             self.webview = Some(webview);
@@ -8296,8 +8321,20 @@ fn main() {
 mod tests {
     use super::{
         format_home_date, format_home_time, home_shader_palette, parse_color, scene_backdrop_image,
-        AppPreferences, Home, Page,
+        AppPreferences, Home, Page, X11WebViewParent,
     };
+
+    #[test]
+    fn wry_x11_parent_preserves_the_shared_xcb_window_id() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let parent = X11WebViewParent { window_id: 42 };
+        let handle = parent.window_handle().unwrap();
+        assert!(matches!(
+            handle.as_raw(),
+            RawWindowHandle::Xlib(window) if window.window == 42
+        ));
+    }
 
     #[test]
     fn date_matches_home_ordinal_format() {
