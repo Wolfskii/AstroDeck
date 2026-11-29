@@ -9,6 +9,7 @@ mod autostart;
 mod detection;
 mod editor;
 mod icons;
+mod log_bus;
 #[rustfmt::skip]
 #[path = "../../../src-tauri/src/lyrics.rs"]
 mod lyrics;
@@ -1110,6 +1111,7 @@ impl Home {
         };
         self.activity_log
             .push(format!("[{timestamp}] [GPUI] {level} {message}"));
+        log_bus::broadcast(&timestamp.to_string(), level, &message);
         if self.activity_log.len() > 300 {
             self.activity_log.drain(..self.activity_log.len() - 300);
         }
@@ -7642,6 +7644,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
 }
 
 fn main() {
+    log_bus::start();
     #[cfg(windows)]
     let Some(_instance) = tray::single_instance(&IDENTITY) else {
         if !std::env::args().any(|arg| arg == "--autostart")
