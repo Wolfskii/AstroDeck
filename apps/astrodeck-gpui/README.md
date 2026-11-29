@@ -117,11 +117,11 @@ details are still missing.
 
 The current Windows Home process-tree sample is recorded in the
 [migration comparison](../../docs/gpui-migration-measurement.md). Both apps
-showed active media, transport controls, clock, Overcast weather at 1°C, and an
-audio waveform, but the tracks differed. Tauri's animated WebGL scene also
-differs from GPUI's native background, so the GPU reading is not a renderer-only
-comparison. The sampler can launch release binaries separately or attach to
-two already-running apps after placing them on the same page and workload:
+showed the same active track, clock, Overcast weather at 1°C, waveform, and
+transport controls. Tauri's animated WebGL scene also differs from GPUI's native
+background, so the GPU reading is not a renderer-only comparison. The sampler
+can launch release binaries separately or attach to two already-running apps
+after placing them on the same page and workload:
 
 ```powershell
 $tauriPid = (Get-Process astrodeck | Select-Object -First 1).Id
