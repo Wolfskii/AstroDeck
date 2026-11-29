@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
+    pub source: String,
     pub title: String,
     pub artist: String,
     pub playing: bool,
@@ -336,7 +337,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         .SourceAppUserModelId()
         .map(|s| s.to_string())
         .unwrap_or_default();
-    let key = (source, title.clone(), artist.clone(), album);
+    let key = (source.clone(), title.clone(), artist.clone(), album);
     let artwork = ARTWORK.with(|cache| {
         let cached = cache.borrow();
         if let Some(entry) = cached.as_ref() {
@@ -397,6 +398,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         })
         .unwrap_or((None, None));
     Ok(Some(Snapshot {
+        source,
         title,
         artist,
         playing,
@@ -559,6 +561,7 @@ fn read() -> Result<Option<Snapshot>, String> {
     let Some(player) = mpris_player()? else {
         return Ok(None);
     };
+    let source = player.identity().to_owned();
     let metadata = player.get_metadata().map_err(|error| error.to_string())?;
     let title = metadata.title().unwrap_or_default().to_string();
     let artist = metadata
@@ -588,6 +591,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         .map(|volume| (volume * 100.0).round().clamp(0.0, 100.0) as u8);
     let artwork = metadata.art_url().and_then(mpris_artwork);
     Ok(Some(Snapshot {
+        source,
         title,
         artist,
         playing,
@@ -712,6 +716,7 @@ fn read() -> Result<Option<Snapshot>, String> {
             return Ok(None);
         }
         Ok(Some(Snapshot {
+            source,
             title,
             artist: info.artist.clone().unwrap_or_default(),
             playing,

@@ -707,6 +707,11 @@ fn home_clock_image(
     let mut glyphs = Vec::new();
     for character in label.chars() {
         let (metrics, bitmap) = font.rasterize(character, font_size);
+        let bitmap = if character == ':' {
+            round_colon_dots(bitmap, metrics.width, metrics.height)
+        } else {
+            bitmap
+        };
         let glyph_y = baseline - metrics.height as f32 - metrics.ymin as f32;
         glyphs.push((pen_x + metrics.xmin as f32, glyph_y, metrics, bitmap));
         pen_x += metrics.advance_width;
@@ -770,12 +775,70 @@ fn home_clock_image(
     Some(image)
 }
 
+fn round_colon_dots(mut bitmap: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
+    use std::collections::VecDeque;
+
+    let mut visited = vec![false; bitmap.len()];
+    for start in 0..bitmap.len() {
+        if bitmap[start] == 0 || visited[start] {
+            continue;
+        }
+        let mut queue = VecDeque::from([start]);
+        visited[start] = true;
+        let (mut min_x, mut min_y) = (width, height);
+        let (mut max_x, mut max_y) = (0, 0);
+        while let Some(index) = queue.pop_front() {
+            let x = index % width;
+            let y = index / width;
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+            for neighbor in [
+                x.checked_sub(1).map(|nx| y * width + nx),
+                (x + 1 < width).then_some(y * width + x + 1),
+                y.checked_sub(1).map(|ny| ny * width + x),
+                (y + 1 < height).then_some((y + 1) * width + x),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if bitmap[neighbor] != 0 && !visited[neighbor] {
+                    visited[neighbor] = true;
+                    queue.push_back(neighbor);
+                }
+            }
+        }
+
+        let diameter = (max_x - min_x + 1).min(max_y - min_y + 1) as f32;
+        let radius = diameter * 0.47;
+        let center_x = (min_x + max_x + 1) as f32 * 0.5;
+        let center_y = (min_y + max_y + 1) as f32 * 0.5;
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                bitmap[y * width + x] = 0;
+            }
+        }
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let dx = x as f32 + 0.5 - center_x;
+                let dy = y as f32 + 0.5 - center_y;
+                let coverage =
+                    ((radius + 0.5 - (dx * dx + dy * dy).sqrt()) * 255.0).clamp(0.0, 255.0) as u8;
+                bitmap[y * width + x] = coverage;
+            }
+        }
+    }
+    bitmap
+}
+
 fn clock_font_bytes() -> Option<Vec<u8>> {
     use std::sync::{Arc, OnceLock};
     static FONT: OnceLock<Option<Arc<Vec<u8>>>> = OnceLock::new();
     FONT.get_or_init(|| {
         let candidates = [
             std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALBD.TTF"),
+            std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALNB.TTF"),
             std::path::PathBuf::from("/System/Library/Fonts/Supplemental/Arial Narrow Bold.ttf"),
             std::path::PathBuf::from("/Library/Fonts/Arial Narrow Bold.ttf"),
             std::path::PathBuf::from(
@@ -1211,6 +1274,27 @@ fn nav_app_icon(name: &str, accent: u32, selected: bool) -> std::sync::Arc<gpui:
         cache.insert((name.to_owned(), color), image.clone());
     }
     image
+}
+
+fn home_media_icon(source: &str) -> std::sync::Arc<gpui::RenderImage> {
+    let source = source.to_ascii_lowercase();
+    if source.contains("spotify") {
+        nav_app_icon("spotify", 0x1db954, true)
+    } else if source.contains("youtube") {
+        nav_app_icon("youtubeMusic", 0xff0033, true)
+    } else {
+        nav_app_icon("media", 0xf5f5f7, true)
+    }
+}
+
+fn home_track_label(title: &str, artist: &str) -> String {
+    let title = title.trim();
+    let artist = artist.trim();
+    if artist.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} - {artist}")
+    }
 }
 
 fn ai_usage_panel(
@@ -2986,13 +3070,18 @@ impl Render for Home {
                         div()
                             .id("home-now-playing")
                             .relative()
-                            .left(px(54.))
-                            .top(px(90. - home_media_adjust * 0.5))
+                            .left(px(13.))
+                            .top(px(71. - home_media_adjust * 0.5))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
                             .cursor_pointer()
-                            .text_size(px(16.))
+                            .text_size(px(22.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xf5f5f7))
                             .on_click(cx.listener(|this, _, _, cx| this.show_media(cx)))
-                            .child(format!("{}  ·  {}", media.title, media.artist)),
+                            .child(gpui::img(home_media_icon(&media.source)).size(px(32.)))
+                            .child(home_track_label(&media.title, &media.artist)),
                     )
                     .child(media_controls(
                         cx,
@@ -3012,19 +3101,23 @@ impl Render for Home {
                         div()
                             .id("home-now-playing-youtube")
                             .relative()
-                            .left(px(54.))
-                            .top(px(90. - home_media_adjust * 0.5))
+                            .left(px(13.))
+                            .top(px(71. - home_media_adjust * 0.5))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
                             .cursor_pointer()
-                            .text_size(px(16.))
+                            .text_size(px(22.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xf5f5f7))
                             .on_click(cx.listener(|this, _, _, cx| this.show_youtube(cx)))
-                            .child(format!(
-                                "{}  ·  {}",
+                            .child(gpui::img(home_media_icon("YouTube Music")).size(px(32.)))
+                            .child(home_track_label(
                                 status
                                     .current_track_name
                                     .as_deref()
                                     .unwrap_or("YouTube Music"),
-                                status.current_artist_name.as_deref().unwrap_or("")
+                                status.current_artist_name.as_deref().unwrap_or(""),
                             )),
                     )
                     .child(youtube_controls(
@@ -3045,16 +3138,20 @@ impl Render for Home {
                         div()
                             .id("home-now-playing-spotify")
                             .relative()
-                            .left(px(54.))
-                            .top(px(90. - home_media_adjust * 0.5))
+                            .left(px(13.))
+                            .top(px(71. - home_media_adjust * 0.5))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
                             .cursor_pointer()
-                            .text_size(px(16.))
+                            .text_size(px(22.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xf5f5f7))
                             .on_click(cx.listener(|this, _, _, cx| this.show_spotify(cx)))
-                            .child(format!(
-                                "{}  ·  {}",
+                            .child(gpui::img(home_media_icon("Spotify")).size(px(32.)))
+                            .child(home_track_label(
                                 status.current_track_name.as_deref().unwrap_or("Spotify"),
-                                status.current_artist_name.as_deref().unwrap_or("")
+                                status.current_artist_name.as_deref().unwrap_or(""),
                             )),
                     )
                     .child(
@@ -3276,12 +3373,17 @@ impl Render for Home {
                 0.
             }))
             .pr(px(if self.preferences.clock_weather_card {
-                142.
+                118.
             } else {
                 0.
             }))
-            .py(px(if self.preferences.clock_weather_card {
-                22.
+            .pt(px(if self.preferences.clock_weather_card {
+                86.
+            } else {
+                0.
+            }))
+            .pb(px(if self.preferences.clock_weather_card {
+                94.
             } else {
                 0.
             }))
@@ -3296,7 +3398,7 @@ impl Render for Home {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(weather_glyph(weather.icon, 68.))
+                        .child(weather_glyph(weather.icon, 91.))
                         .child(
                             div()
                                 .text_size(px(40.))
@@ -3306,7 +3408,7 @@ impl Render for Home {
                 )
                 .child(
                     div()
-                        .mt(px(16.))
+                        .mt(px(8.))
                         .text_size(px(216.))
                         .line_height(px(180.))
                         .font_weight(gpui::FontWeight::BOLD)
@@ -7532,7 +7634,7 @@ impl Render for Home {
                                 .items_center()
                                 .gap(px(32.))
                                 .pl(px(64.))
-                                .pr(px(80.))
+                                .pr(px(96.))
                                 .when(!self.preferences.clock_weather_card, |row| {
                                     row.bg(rgb(background))
                                 })
