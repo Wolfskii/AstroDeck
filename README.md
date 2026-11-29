@@ -51,8 +51,8 @@ The window can sit in the system tray. Closing it hides AstroDeck instead of qui
 
 ## Tech Stack
 
-- **Frontend:** Svelte 5, TypeScript, Vite
-- **Backend:** Tauri 2, Rust
+- **Native desktop app:** GPUI and Rust
+- **Legacy desktop app:** Tauri 2, Svelte 5, TypeScript, and Vite
 - **System info:** sysinfo
 
 ## Quick Start
@@ -61,7 +61,7 @@ The window can sit in the system tray. Closing it hides AstroDeck instead of qui
 
 - Node.js 18+
 - Rust toolchain
-- Tauri CLI: `npm install -g @tauri-apps/cli`
+- Cargo Packager: `cargo install cargo-packager --locked --version 0.11.8`
 
 ### Setup
 
@@ -69,8 +69,7 @@ The window can sit in the system tray. Closing it hides AstroDeck instead of qui
 git clone https://github.com/Wolfskii/AstroDeck.git
 cd AstroDeck
 npm install
-cp .env.example .env
-npx tauri dev
+cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml
 ```
 
 Or using Taskfile (after copying `.env.example` to `.env`):
@@ -79,9 +78,9 @@ Or using Taskfile (after copying `.env.example` to `.env`):
 task install && task dev
 ```
 
-The GPUI migration is currently a separate build while feature parity is in
-progress. Start it with `npm run gpui:start` or build it with
-`npm run gpui:build`.
+`task dev` and the default package commands run the native GPUI app. The legacy
+Tauri frontend remains available with `task tauri:dev` while cross-platform
+feature parity and release verification continue.
 
 ## Releases (GitHub Actions)
 
@@ -96,7 +95,7 @@ Each run builds **Windows**, **Linux**, and **macOS** artifacts (installers + po
 
 ### Version file
 
-The canonical version lives in [`VERSION`](VERSION) (currently `0.1.0`). CI syncs it into `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+The canonical version lives in [`VERSION`](VERSION) (currently `0.1.0`). CI syncs it into `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `apps/astrodeck-gpui/Cargo.toml`.
 
 To **pin a specific version**, edit `VERSION` and commit it with your changes. If that commit changes `VERSION` to something other than the auto-bump result, the pipeline uses your value instead.
 
@@ -114,18 +113,23 @@ Build for the current OS:
 task deploy
 ```
 
-This runs the packaging script in `scripts/package-app.mjs`. Local `task deploy` / `task deploy:windows` (and the other host package commands) bump the patch version with a numeric prerelease (for example `0.1.3` → `0.1.4-1`) before building, so each local installer shows a distinct version in Settings → Updates. MSI requires that prerelease identifier to be numeric (`-dev` is rejected). CI releases keep the GitHub versioning rules below.
+This runs `scripts/package-gpui.mjs`. Local packaging bumps the patch version
+with a numeric prerelease (for example `0.1.3` → `0.1.4-1`) before building,
+so each local installer shows a distinct version in Settings → Updates. CI
+releases keep the GitHub versioning rules below. Use `task deploy:tauri` to
+package the legacy Tauri app.
 
-It then builds the frontend, runs `tauri build`, and copies the resulting native bundle files into:
+It builds the GPUI release binary, packages it for the current host OS, and
+copies the resulting installer into:
 
 ```text
 .artifacts/<platform>/
 ```
 
-The original native bundle output also remains in:
+The original GPUI package output also remains in:
 
 ```text
-src-tauri/target/release/bundle/
+apps/astrodeck-gpui/target/release/
 ```
 
 ### Explicit Platform Tasks
@@ -149,13 +153,13 @@ npm run package:linux
 
 - `task deploy` is the recommended default because it targets the current host OS automatically.
 - Windows packaging works on Windows and produces native installers such as `.msi` and `.exe`.
-- When the host OS is not Linux and you request a Linux build, the packaging script now tries to build inside Docker automatically. Docker must be installed and running.
-- macOS packaging is not supported from Windows or Linux in this script. Docker is not a practical or supported way to produce real Tauri macOS `.app` / `.dmg` bundles because Apple tooling and signing are macOS-specific.
+- GPUI packages must be built on their target host OS. CI builds Windows, Linux, and macOS packages on native runners.
+- The legacy Tauri package command retains its Docker-assisted Linux build path.
 
 ### Cross-Building From Windows
 
-- `task deploy:linux` on Windows: supported through Docker, if Docker Desktop is installed and started.
-- `task deploy:macos` on Windows: fails fast with a clear message telling you to use a real macOS machine or macOS CI runner.
+- `task deploy:linux` on Windows: use a Linux host or the native Linux CI runner.
+- `task deploy:macos` on Windows: use a macOS host or the native macOS CI runner.
 
 ## Project Structure
 
@@ -163,6 +167,7 @@ npm run package:linux
 AstroDeck/
 ├── src/              # Svelte frontend (sidebar, Home, music, settings)
 ├── src-tauri/        # Rust backend (Spotify, YouTube Music, media, Teams, weather)
+├── apps/astrodeck-gpui/ # Native GPUI desktop app
 ├── plugins/          # Built-in plugin folders and manifests
 ├── scripts/          # Packaging and helper scripts
 ├── docs/             # Documentation

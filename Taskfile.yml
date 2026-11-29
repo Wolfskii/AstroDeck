@@ -9,12 +9,22 @@ tasks:
       - npm install
 
   dev:
-    desc: Run AstroDeck in development mode (Vite + Tauri)
+    desc: Run AstroDeck in development mode (native GPUI)
+    cmds:
+      - cargo run --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+  build:
+    desc: Build production GPUI app
+    cmds:
+      - cargo build --locked --release --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+  tauri:dev:
+    desc: Run the legacy Tauri app
     cmds:
       - npx tauri dev
 
-  build:
-    desc: Build production app
+  tauri:build:
+    desc: Build the legacy Tauri app
     cmds:
       - npm run build
       - npx tauri build
@@ -40,9 +50,14 @@ tasks:
       - cargo build --release --manifest-path apps/astrodeck-gpui/Cargo.toml
 
   test:
-    desc: Run all tests
+    desc: Check the legacy frontend and test the GPUI app
     cmds:
       - npm run check
+      - cargo test --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+  tauri:test:
+    desc: Test the legacy Tauri backend
+    cmds:
       - cd src-tauri && cargo test
 
   check:
@@ -51,32 +66,43 @@ tasks:
       - npm run check
 
   lint:
-    desc: Lint Rust code
+    desc: Lint the GPUI app
+    cmds:
+      - cargo clippy --locked --manifest-path apps/astrodeck-gpui/Cargo.toml -- -D warnings
+
+  tauri:lint:
+    desc: Lint the legacy Tauri backend
     cmds:
       - cd src-tauri && cargo clippy -- -D warnings
 
   clean:
-    desc: Clean build artifacts
+    desc: Clean GPUI and Tauri build artifacts
     cmds:
+      - cargo clean --manifest-path apps/astrodeck-gpui/Cargo.toml
       - cd src-tauri && cargo clean
       - rm -rf dist
 
   deploy:
-    desc: Build and package native app for current OS
+    desc: Build and package GPUI app for current OS
     cmds:
-      - node scripts/package-app.mjs --clean
+      - node scripts/package-gpui.mjs --clean
 
   deploy:windows:
-    desc: Build Windows native package artifacts
+    desc: Build Windows GPUI package artifacts
     cmds:
-      - node scripts/package-app.mjs --clean --platform windows --target x86_64-pc-windows-msvc
+      - node scripts/package-gpui.mjs --clean --platform windows --target x86_64-pc-windows-msvc
 
   deploy:macos:
-    desc: Build macOS native package artifacts
+    desc: Build macOS GPUI package artifacts
     cmds:
-      - node scripts/package-app.mjs --clean --platform macos --target aarch64-apple-darwin
+      - node scripts/package-gpui.mjs --clean --platform macos --target aarch64-apple-darwin
 
   deploy:linux:
-    desc: Build Linux native package artifacts
+    desc: Build Linux GPUI package artifacts
     cmds:
-      - node scripts/package-app.mjs --clean --platform linux --target x86_64-unknown-linux-gnu
+      - node scripts/package-gpui.mjs --clean --platform linux --target x86_64-unknown-linux-gnu
+
+  deploy:tauri:
+    desc: Build and package the legacy Tauri app for the current OS
+    cmds:
+      - node scripts/package-app.mjs --clean

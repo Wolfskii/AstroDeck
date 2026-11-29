@@ -2,7 +2,7 @@
 
 ## Overview
 
-AstroDeck is a free, modern dashboard for your other screen: time, music, and everyday apps, with built-in Spotify and YouTube Music support. Use a mouse or a touchscreen. Built with **Tauri 2** (Rust backend) and **Svelte 5** (TypeScript frontend).
+AstroDeck is a free, modern dashboard for your other screen: time, music, and everyday apps, with built-in Spotify and YouTube Music support. Use a mouse or a touchscreen. The default local desktop app is the native **GPUI** application in `apps/astrodeck-gpui`. The **Tauri 2** and **Svelte 5** implementation remains available as a legacy build while feature parity and release verification continue.
 
 The window is one full-screen dashboard. A left sidebar switches apps: Home, Spotify, YouTube Music, system media, Teams, VS Code, Weather, Performance, AI status (Claude Code sessions and Claude/Copilot usage), websites added in Settings, and Settings. Backgrounds draw behind that bar. Each app can be hidden from **Settings → Apps**.
 
@@ -49,6 +49,7 @@ flowchart LR
 |------|-------------|
 | `src/` | Frontend: Svelte 5, Vite, TypeScript |
 | `src-tauri/` | Backend: Rust, Tauri 2 |
+| `apps/astrodeck-gpui/` | Native GPUI desktop app and platform adapters |
 | `plugins/` | Built-in plugin folders and legacy flat manifests |
 | `~/AstroDeck/plugins/` | External user plugin folders loaded at runtime |
 
@@ -65,6 +66,14 @@ flowchart LR
 - **sysinfo** for cross-platform process detection
 - **serde** for JSON (de)serialization
 - Modules: `spotify`, `youtube_music`, `os_media`, `teams_api`, `weather` (via the frontend Open-Meteo client), `detectors`, `mode_engine`, `layout_engine`, `plugin_engine`, `actions`
+
+## GPUI Desktop App
+
+The GPUI application is the default for local development and packaging. It
+uses native Rust views and keeps shared configuration and product data in the
+existing user data locations. The Tauri frontend remains an explicit legacy
+build during the migration; its shader rendering and several platform-specific
+integrations are not yet fully matched.
 
 ## State Management
 
