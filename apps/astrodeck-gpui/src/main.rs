@@ -1178,6 +1178,78 @@ fn setting_button(
     }
 }
 
+fn settings_option_row(
+    light_theme: bool,
+    id: &'static str,
+    title: &str,
+    description: &str,
+    checked: bool,
+    available: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(20.))
+        .px(px(20.))
+        .py(px(16.))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(if light_theme { 0x68717e } else { 0x9a9ca5 }))
+                        .child(description.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .size(px(32.))
+                .flex_none()
+                .rounded(px(7.))
+                .border_1()
+                .border_color(rgb(if checked && available {
+                    0x3b82f6
+                } else if light_theme {
+                    0xb9bec8
+                } else {
+                    0x62646c
+                }))
+                .when(checked && available, |toggle| toggle.bg(rgb(0x3b82f6)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(18.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(0xffffff))
+                .child(if checked && available { "✓" } else { "" }),
+        )
+}
+
+fn astrodeck_icon() -> Option<std::sync::Arc<gpui::RenderImage>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> =
+        std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        media::decode_image(
+            include_bytes!("../../../src-tauri/icons/32x32.png"),
+            Some(48),
+        )
+    })
+    .clone()
+}
+
 fn slider_preview(active: Option<(&'static str, f32)>, id: &'static str) -> Option<f32> {
     active.and_then(|(active_id, value)| (active_id == id).then_some(value))
 }
@@ -1387,6 +1459,9 @@ fn nav_app_icon(name: &str, accent: u32, selected: bool) -> std::sync::Arc<gpui:
         "performance" => "M12 2.5a1.1 1.1 0 0 1 1.1.8l1.3 4.3a3.4 3.4 0 0 0 2.3 2.3l4.3 1.3a1.1 1.1 0 0 1 0 2.2l-4.3 1.3a3.4 3.4 0 0 0-2.3 2.3l-1.3 4.3a1.1 1.1 0 0 1-2.2 0l-1.3-4.3a3.4 3.4 0 0 0-2.3-2.3L3 13.4a1.1 1.1 0 0 1 0-2.2l4.3-1.3a3.4 3.4 0 0 0 2.3-2.3L11 3.3a1.1 1.1 0 0 1 1-.8Z",
         "aiStatus" => "M12 3.2a8.8 8.8 0 0 0-8.6 7.1 1.15 1.15 0 0 0 2.3.4 6.5 6.5 0 0 1 12.6 0 1.15 1.15 0 1 0 2.3-.4A8.8 8.8 0 0 0 12 3.2Zm1 4.5a1.15 1.15 0 0 0-1.5 1.8l2.5 3.5a1.7 1.7 0 1 0 2.6-2.3Z",
         "weather" => "M7.2 16.8h8.4a3.3 3.3 0 0 0 .5-6.55 4.7 4.7 0 0 0-9.1-1.1 3.5 3.5 0 0 0 .2 7.65ZM16.4 6.2a1 1 0 0 1-.3-1.37 4.2 4.2 0 0 1 1.7-1.5 1 1 0 0 1 .8 1.82 2.2 2.2 0 0 0-.9.8 1 1 0 0 1-1.3.25ZM18.9 8.4a1 1 0 0 1 1.2-1.6 4.4 4.4 0 0 1 1.6 1.6 1 1 0 1 1-1.7 1 2.4 2.4 0 0 0-1.1-.9Z",
+        "appearance" => "M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.36-.6-.36-.99A1.5 1.5 0 0 1 14.25 16h1.5A5.25 5.25 0 0 0 21 10.75 9 9 0 0 0 12 3zm-5.25 8.25a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4.5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z",
+        "apps" => "M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 18.5v-13ZM8 8.2h8V6.8H8v1.4Zm0 4.5h8v-1.4H8v1.4Zm0 4.5h5.2v-1.4H8v1.4Z",
+        "updates" => "M12 4a1 1 0 0 1 1 1v5.59l1.3-1.3a1 1 0 1 1 1.4 1.42l-3 3a1 1 0 0 1-1.4 0l-3-3a1 1 0 1 1 1.4-1.42l1.3 1.3V5a1 1 0 0 1 1-1zm-7 9a1 1 0 0 0-1 1 8 8 0 0 0 16 0 1 1 0 1 0-2 0 6 6 0 0 1-12 0 1 1 0 0 0-1-1Z",
         "gear" => "M19.4 13.1a7.7 7.7 0 0 0 .06-1.1 7.7 7.7 0 0 0-.06-1.1l2.02-1.58a.5.5 0 0 0 .12-.64l-1.91-3.3a.5.5 0 0 0-.6-.22l-2.38.96a7.4 7.4 0 0 0-1.9-1.1l-.36-2.53A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.53a7.4 7.4 0 0 0-1.9 1.1l-2.38-.96a.5.5 0 0 0-.6.22l-1.91 3.3a.5.5 0 0 0 .12.64L4.6 10.9c-.04.36-.06.73-.06 1.1s.02.74.06 1.1l-2.02 1.58a.5.5 0 0 0-.12.64l1.91 3.3a.5.5 0 0 0 .6.22l2.38-.96c.58.46 1.22.84 1.9 1.1l.36 2.53a.5.5 0 0 0 .49.42h3.8a.5.5 0 0 0 .49-.42l.36-2.53a7.4 7.4 0 0 0 1.9-1.1l2.38.96a.5.5 0 0 0 .6-.22l1.91-3.3a.5.5 0 0 0-.12-.64L19.4 13.1ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z",
         "game-controller" => "M2.3 7.4c.7-2.3 2.8-3.9 5.2-3.9h9c2.4 0 4.5 1.6 5.2 3.9l1.5 5.5a3.2 3.2 0 0 1-5.4 3l-2.1-2.3h-7l-2.1 2.3a3.2 3.2 0 0 1-5.4-3l1.1-5.5ZM7.8 7v1.8H6v2h1.8v1.8h2v-1.8h1.8v-2H9.8V7h-2Zm8.7 2.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Zm2.7 2.4a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z",
         _ => return custom_app_icon(name),
@@ -5636,7 +5711,7 @@ impl Render for Home {
             .flex_1()
             .min_w(px(0.))
             .h_full()
-            .p(px(28.))
+            .p(px(48.))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -5661,21 +5736,43 @@ impl Render for Home {
             let mut tab = div()
                 .id(gpui::SharedString::from(format!("settings-section-{id}")))
                 .w_full()
-                .px(px(12.))
-                .py(px(8.))
+                .px(px(14.))
+                .py(px(12.))
                 .rounded(px(8.))
                 .bg(rgb(if selected {
                     if settings_light {
-                        0xb9c9dc
+                        0xdce4ee
                     } else {
-                        0x44536a
+                        0x25262c
                     }
                 } else if settings_light {
-                    0xe5e9ef
+                    0xe8ecf2
                 } else {
-                    0x222936
+                    0x171a22
                 }))
                 .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
+                .child(
+                    gpui::img(nav_app_icon(
+                        match id {
+                            "general" => "gear",
+                            "appearance" => "appearance",
+                            "performance" => "performance",
+                            "ai-status" => "aiStatus",
+                            "home" => "clock",
+                            "apps" => "apps",
+                            "updates" => "updates",
+                            "spotify" => "spotify",
+                            "youtube-music" => "youtubeMusic",
+                            "teams" => "teams",
+                            "scenes" => "game-controller",
+                            _ => "media",
+                        },
+                        0xe3e5e9,
+                        true,
+                    ))
+                    .size(px(18.))
+                    .flex_none(),
+                )
                 .child(label);
             if !selected {
                 let section = id.to_string();
@@ -5688,114 +5785,118 @@ impl Render for Home {
             }
             settings_nav = settings_nav.child(tab);
         }
-        settings_view = settings_view.child(div().text_size(px(20.)).child(
-            match self.settings_section.as_str() {
-                "appearance" => "Appearance",
-                "performance" => "Performance",
-                "home" => "Home",
-                "scenes" => "Scenes",
-                "teams" => "Microsoft Teams",
-                "youtube-music" => "YouTube Music",
-                "spotify" => "Spotify",
-                "ai-status" => "AI status",
-                "apps" => "Apps",
-                "updates" => "Updates",
-                _ => "General",
-            },
-        ));
+        settings_view = settings_view.child(
+            div()
+                .text_size(px(24.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(match self.settings_section.as_str() {
+                    "appearance" => "Appearance",
+                    "performance" => "Performance",
+                    "home" => "Home",
+                    "scenes" => "Scenes",
+                    "teams" => "Microsoft Teams",
+                    "youtube-music" => "YouTube Music",
+                    "spotify" => "Spotify",
+                    "ai-status" => "AI status",
+                    "apps" => "Apps",
+                    "updates" => "Updates",
+                    _ => "General",
+                }),
+        );
         if self.settings_section == "general" {
-            if cfg!(windows) {
-                let enabled = self.preferences.start_minimized;
-                settings_view = settings_view.child(setting_button(
-                    cx,
-                    settings_light,
-                    "start-minimized",
-                    format!("Start in tray: {}", if enabled { "On" } else { "Off" }),
-                    settings::Change::StartMinimized(!enabled),
-                    ready,
-                ));
-            }
-            let mut button = div()
-                .id("start-with-sign-in")
-                .px(px(14.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .bg(rgb(if settings_light {
-                    if ready && self.autostart_enabled.is_some() {
-                        0xdce4ee
-                    } else {
-                        0xe5e9ef
-                    }
-                } else if ready && self.autostart_enabled.is_some() {
-                    0x303a4a
-                } else {
-                    0x222936
-                }))
-                .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                .child(format!(
-                    "Start AstroDeck at sign-in: {}",
-                    self.autostart_enabled
-                        .map_or("Unavailable", |enabled| if enabled { "On" } else { "Off" })
-                ));
+            let dark = !settings_light;
+            let mut card = div()
+                .w_full()
+                .rounded(px(10.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(if dark { 0x2b2c33 } else { 0xd9dde4 }))
+                .bg(rgb(if dark { 0x15161b } else { 0xffffff }));
+            let mut rows = Vec::new();
+            let mut start = settings_option_row(
+                settings_light,
+                "start-with-sign-in",
+                "Start when this computer starts",
+                "Launch AstroDeck in the background after you sign in.",
+                self.autostart_enabled == Some(true),
+                ready && self.autostart_enabled.is_some(),
+            );
             if ready {
                 if let Some(enabled) = self.autostart_enabled {
-                    button = button.cursor_pointer().on_click(
+                    start = start.cursor_pointer().on_click(
                         cx.listener(move |this, _, _, cx| this.set_autostart(!enabled, cx)),
                     );
                 }
             }
-            settings_view = settings_view.child(button);
+            rows.push(start);
+            if cfg!(windows) {
+                let enabled = self.preferences.start_minimized;
+                let row = settings_option_row(settings_light, "start-minimized", "Start minimized in the tray", "Stay in the tray until you open AstroDeck yourself. Turn this off to restore the last position, size, and mode when VS Code, Cursor, Teams, Spotify, or a local media player opens.", enabled, ready);
+                rows.push(
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.save_setting(settings::Change::StartMinimized(!enabled), cx)
+                        })),
+                );
+            }
             if cfg!(windows) && self.tray_available {
-                let hidden = self.preferences.hide_taskbar_icon;
-                settings_view = settings_view.child(setting_button(
-                    cx,
+                let enabled = self.preferences.hide_taskbar_icon;
+                let row = settings_option_row(
                     settings_light,
                     "hide-taskbar",
-                    format!("Hide taskbar button: {}", if hidden { "On" } else { "Off" }),
-                    settings::Change::HideTaskbar(!hidden),
+                    "Hide the taskbar icon",
+                    "Keep AstroDeck off the Windows taskbar while the window is open. The tray icon still shows the window, hides it, and quits the app.",
+                    enabled,
                     ready,
-                ));
-            }
-            let fullscreen = self.preferences.start_fullscreen;
-            settings_view = settings_view
-                .child(setting_button(
-                    cx,
-                    settings_light,
-                    "start-fullscreen",
-                    format!(
-                        "Start fullscreen: {}",
-                        if fullscreen { "On" } else { "Off" }
-                    ),
-                    settings::Change::StartFullscreen(!fullscreen),
-                    ready,
-                ))
-                .child(
-                    div()
-                        .id("toggle-fullscreen")
-                        .cursor_pointer()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .rounded(px(8.))
-                        .bg(rgb(if settings_light { 0xdce4ee } else { 0x303a4a }))
-                        .text_color(rgb(if settings_light { 0x19212b } else { 0xf5f5f7 }))
-                        .on_click(|_, window, _| window.toggle_fullscreen())
-                        .child("Toggle fullscreen (F11)"),
                 );
-            settings_view = settings_view.child(setting_button(
-                cx,
+                rows.push(
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.save_setting(settings::Change::HideTaskbar(!enabled), cx)
+                        })),
+                );
+            }
+            let enabled = self.preferences.start_fullscreen;
+            let row = settings_option_row(
+                settings_light,
+                "start-fullscreen",
+                "Fullscreen mode",
+                "Fill this display with no window chrome. The app also starts in the mode selected here. F11 also toggles this. Press F11 or Esc to leave fullscreen.",
+                enabled,
+                ready,
+            );
+            rows.push(
+                row.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.save_setting(settings::Change::StartFullscreen(!enabled), cx)
+                    })),
+            );
+            let enabled = self.preferences.show_settings_terminal;
+            let row = settings_option_row(
                 settings_light,
                 "show-settings-terminal",
-                format!(
-                    "Show activity terminal in Settings: {}",
-                    if self.preferences.show_settings_terminal {
-                        "On"
-                    } else {
-                        "Off"
-                    }
-                ),
-                settings::Change::ShowSettingsTerminal(!self.preferences.show_settings_terminal),
+                "Show activity terminal in Settings",
+                "Show the activity log under Settings. Off by default in the installed app.",
+                enabled,
                 ready,
-            ));
+            );
+            rows.push(
+                row.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.save_setting(settings::Change::ShowSettingsTerminal(!enabled), cx)
+                    })),
+            );
+            for (index, row) in rows.into_iter().enumerate() {
+                if index > 0 {
+                    card = card.child(div().w_full().h(px(1.)).bg(rgb(if dark {
+                        0x2b2c33
+                    } else {
+                        0xe5e7eb
+                    })));
+                }
+                card = card.child(row);
+            }
+            settings_view = settings_view.child(card);
         }
         if self.settings_section == "appearance" {
             settings_view = settings_view
@@ -7179,15 +7280,47 @@ impl Render for Home {
                 .child(terminal);
         }
         let settings_sidebar = div()
-            .w(px(218.))
+            .w(px(280.))
+            .flex_none()
             .h_full()
             .p(px(24.))
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(16.))
             .bg(rgb(if settings_light { 0xe8ecf2 } else { 0x171a22 }))
             .text_color(rgb(if settings_light { 0x202731 } else { 0xf5f5f7 }))
-            .child(div().text_size(px(24.)).child("Settings"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pb(px(12.))
+                    .when_some(astrodeck_icon(), |header, icon| {
+                        header.child(gpui::img(icon).size(px(36.)))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("AstroDeck"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(if settings_light {
+                                        0x68717e
+                                    } else {
+                                        0x9a9ca5
+                                    }))
+                                    .child("Settings"),
+                            ),
+                    ),
+            )
             .child(settings_nav);
         let settings_view = div()
             .id("settings-view")
