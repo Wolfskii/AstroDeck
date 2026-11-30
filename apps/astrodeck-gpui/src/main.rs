@@ -823,12 +823,9 @@ fn home_clock_image(
 
     let font_bytes = clock_font_bytes()?;
     let font = fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).ok()?;
-    let output_width = (font_size * 2.97).ceil() as u32;
     let output_height = (font_size * 1.32).ceil() as u32;
-    let source_width = (output_width as f32 / 1.11).ceil() as u32;
     let source_height = (output_height as f32 / 1.32).ceil() as u32;
     let baseline = font_size * 0.79;
-    let mut source = image::RgbaImage::new(source_width, source_height);
     let mut pen_x = 0.0_f32;
     let mut glyphs = Vec::new();
     for character in label.chars() {
@@ -843,6 +840,9 @@ fn home_clock_image(
         pen_x += metrics.advance_width;
     }
     let stroke_width = outline.map(|(_, width)| f32::from(width)).unwrap_or(0.0);
+    let source_width = (pen_x + stroke_width.ceil() * 2.0 + 2.0).ceil() as u32;
+    let output_width = (source_width as f32 * 1.46).ceil() as u32;
+    let mut source = image::RgbaImage::new(source_width, source_height);
     for (x, y, metrics, bitmap) in &glyphs {
         for gy in 0..metrics.height {
             for gx in 0..metrics.width {
@@ -963,8 +963,8 @@ fn clock_font_bytes() -> Option<Vec<u8>> {
     static FONT: OnceLock<Option<Arc<Vec<u8>>>> = OnceLock::new();
     FONT.get_or_init(|| {
         let candidates = [
-            std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALBD.TTF"),
             std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALNB.TTF"),
+            std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALBD.TTF"),
             std::path::PathBuf::from("/System/Library/Fonts/Supplemental/Arial Narrow Bold.ttf"),
             std::path::PathBuf::from("/Library/Fonts/Arial Narrow Bold.ttf"),
             std::path::PathBuf::from(
