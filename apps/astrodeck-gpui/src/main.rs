@@ -736,6 +736,39 @@ fn scene_particles(style: &str, phase: f32) -> impl IntoElement {
         ))
 }
 
+fn scene_texture_layer(image: std::sync::Arc<gpui::RenderImage>, phase: f32) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .w_full()
+        .h_full()
+        .overflow_hidden()
+        .child(gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let source_size = image.size(0);
+                let source_width = px(source_size.width.0 as f32);
+                let source_height = px(source_size.height.0 as f32);
+                let cover_scale =
+                    (bounds.size.width / source_width).max(bounds.size.height / source_height);
+                let zoom = 1.035 + phase.sin() * 0.006;
+                let draw_width = source_width * cover_scale * zoom;
+                let draw_height = source_height * cover_scale * zoom;
+                let travel_x = (draw_width - bounds.size.width).max(px(0.)) * 0.5;
+                let travel_y = (draw_height - bounds.size.height).max(px(0.)) * 0.5;
+                let x = bounds.origin.x - travel_x * (0.5 + (phase * 0.47).sin() * 0.24);
+                let y = bounds.origin.y - travel_y * (0.5 + (phase * 0.31).cos() * 0.24);
+                let image_bounds = gpui::Bounds {
+                    origin: gpui::point(x, y),
+                    size: gpui::size(draw_width, draw_height),
+                };
+                let _ = window.paint_image(image_bounds, gpui::Corners::default(), image, 0, false);
+            },
+        ))
+        .size_full()
+}
+
 fn custom_app_icon(name: &str) -> std::sync::Arc<gpui::RenderImage> {
     static ICONS: std::sync::OnceLock<
         std::collections::HashMap<&'static str, std::sync::Arc<gpui::RenderImage>>,
@@ -7780,20 +7813,10 @@ impl Render for Home {
             .bg(page_background)
             .font_family("Segoe UI")
             .when_some(scene_texture, |view, image| {
-                view.child(
-                    div()
-                        .absolute()
-                        .top(px(0.))
-                        .left(px(0.))
-                        .w_full()
-                        .h_full()
-                        .child(
-                            gpui::img(image)
-                                .w_full()
-                                .h_full()
-                                .object_fit(gpui::ObjectFit::Cover),
-                        ),
-                )
+                view.child(scene_texture_layer(
+                    image,
+                    Local::now().timestamp_millis() as f32 / 7_000.0,
+                ))
             })
             .child(scene_particles(
                 particles_style,
@@ -8210,8 +8233,22 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                                     || (cfg!(target_os = "linux") && view.webview.is_some())
                                 {
                                     Duration::from_millis(16)
-                                } else if view.preferences.scene_background != "off" {
-                                    Duration::from_millis(120)
+                                } else if view.preferences.scene_background != "off"
+                                    && matches!(
+                                        view.page,
+                                        Page::Home
+                                            | Page::Performance
+                                            | Page::Weather
+                                            | Page::Media
+                                            | Page::Editor
+                                            | Page::Teams
+                                            | Page::YouTube
+                                            | Page::Spotify
+                                            | Page::CustomView(_)
+                                            | Page::Plugin(_)
+                                    )
+                                {
+                                    Duration::from_millis(33)
                                 } else {
                                     Duration::from_secs(1)
                                 }

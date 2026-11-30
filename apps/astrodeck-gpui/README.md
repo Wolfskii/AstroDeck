@@ -53,8 +53,10 @@ Meteocons weather glyphs, and the Home card follows Tauri's spacing and scale.
 The forecast
 view separates current conditions and each forecast day into cards. Scene
 backgrounds can be selected from Settings. The Home mesh preset software-renders
-Tauri's shader composition, luminance compression, and grain into a cached first
-frame. It does not animate after that frame is generated. Other presets use
+Tauri's shader composition, luminance compression, and grain into a cached
+texture, then applies a subtle 30 FPS pan and zoom. It avoids rerunning the
+software shader each frame, though the moving texture is still an approximation
+of Tauri's animated WebGL mesh. Other presets use
 native gradients, cached color fields, and a lightweight starfield for Cosmos
 and Aurora; Spotify and YouTube Music backgrounds are tinted from current cover
 art. The Home mesh uses album colors while music is playing, and the neutral
@@ -117,16 +119,17 @@ minimize to the tray. Release builds attach AstroDeck GPUI installers for
 Windows (MSI), Linux (deb), and macOS (DMG), alongside standalone binaries.
 Release builds now publish only GPUI desktop artifacts. The GPUI updater selects
 the GPUI-named installer.
-Shader effects, several appearance and integration settings, Linux webviews,
-and other visual and interaction details are still missing.
+Several shader effects, appearance and integration settings, and other visual
+and interaction details still differ from Tauri.
 
 ## Windows resource comparison
 
 The current Windows Home process-tree sample is recorded in the
 [migration comparison](../../docs/gpui-migration-measurement.md). Both apps
 showed the same paused track, clock, Overcast weather at 1°C, and transport
-controls. Tauri continues animating its WebGL scene while GPUI shows the cached
-initial mesh frame; GPUI's image generation is outside this steady-state sample.
+controls. Tauri animates its WebGL scene while GPUI gently pans and zooms a
+cached software-rendered mesh texture; GPUI's image generation is outside this
+steady-state sample.
 The playback waveform was idle in this sample and redraws at 60 FPS while music
 plays. The GPU reading is not a renderer-only comparison. The sampler
 can launch release binaries separately or attach to two already-running apps
