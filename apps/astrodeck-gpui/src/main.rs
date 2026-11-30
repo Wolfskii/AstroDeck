@@ -106,6 +106,28 @@ fn x11_webview_parent(window: &Window) -> Option<X11WebViewParent> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn should_use_xwayland(wayland_display: bool, x11_display: bool) -> bool {
+    wayland_display && x11_display
+}
+
+#[cfg(target_os = "linux")]
+fn prefer_xwayland_for_embedded_webviews() -> bool {
+    let wayland_display =
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
+    let x11_display = std::env::var_os("DISPLAY")
+        .filter(|value| !value.is_empty())
+        .is_some_and(|display| x11rb::connect(Some(display.to_string_lossy().as_ref())).is_ok());
+    if should_use_xwayland(wayland_display, x11_display) {
+        // Wry embeds WebKitGTK as an X11 child. When XWayland is available, use
+        // GPUI's X11 backend so that GTK and GPUI share a display connection.
+        std::env::remove_var("WAYLAND_DISPLAY");
+        true
+    } else {
+        false
+    }
+}
+
 struct Home {
     preferences: AppPreferences,
     home_hue: u16,
@@ -8382,6 +8404,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
 
 fn main() {
     log_bus::start();
+    #[cfg(target_os = "linux")]
+    let _using_xwayland = prefer_xwayland_for_embedded_webviews();
     #[cfg(windows)]
     let Some(_instance) = tray::single_instance(&IDENTITY) else {
         if !std::env::args().any(|arg| arg == "--autostart")
@@ -8485,6 +8509,14 @@ mod tests {
         format_home_date, format_home_time, home_shader_palette, parse_color, scene_backdrop_image,
         AppPreferences, Home, Page, X11WebViewParent,
     };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn embedded_webviews_prefer_xwayland_only_when_available() {
+        assert!(!super::should_use_xwayland(false, true));
+        assert!(!super::should_use_xwayland(true, false));
+        assert!(super::should_use_xwayland(true, true));
+    }
 
     #[test]
     fn wry_x11_parent_preserves_the_shared_xcb_window_id() {

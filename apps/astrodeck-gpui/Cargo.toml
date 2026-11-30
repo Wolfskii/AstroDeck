@@ -71,6 +71,7 @@ wry = { version = "0.55.1", default-features = false, features = ["os-webview"] 
 mpris = "2.1.0"
 wry = { version = "0.55.1", default-features = false, features = ["os-webview"] }
 gtk = "0.18"
+x11rb = "0.13.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 media-remote = "0.3"
