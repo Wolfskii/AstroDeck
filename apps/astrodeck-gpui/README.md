@@ -121,10 +121,11 @@ and other visual and interaction details are still missing.
 
 The current Windows Home process-tree sample is recorded in the
 [migration comparison](../../docs/gpui-migration-measurement.md). Both apps
-showed the same active track, clock, Overcast weather at 1°C, waveform, and
-transport controls. Tauri continues animating its WebGL scene while GPUI shows
-the cached initial mesh frame; GPUI's image generation is outside this
-steady-state sample. The GPU reading is not a renderer-only comparison. The sampler
+showed the same paused track, clock, Overcast weather at 1°C, and transport
+controls. Tauri continues animating its WebGL scene while GPUI shows the cached
+initial mesh frame; GPUI's image generation is outside this steady-state sample.
+The playback waveform was idle in this sample and redraws at 60 FPS while music
+plays. The GPU reading is not a renderer-only comparison. The sampler
 can launch release binaries separately or attach to two already-running apps
 after placing them on the same page and workload:
 

@@ -204,6 +204,7 @@ struct Home {
     audio_sender: Option<mpsc::Sender<audio_viz::AudioVizFrame>>,
     audio_frame: Option<audio_viz::AudioVizFrame>,
     audio_capture_active: bool,
+    audio_wave_levels: Vec<f32>,
     custom_view_name_input: Option<gpui::Entity<text_input::TextInput>>,
     custom_view_url_input: Option<gpui::Entity<text_input::TextInput>>,
     custom_view_color_input: Option<gpui::Entity<text_input::TextInput>>,
@@ -3330,12 +3331,25 @@ impl Render for Home {
         let audio_bands = self
             .audio_frame
             .as_ref()
-            .map(|frame| frame.bands.clone())
-            .unwrap_or_default();
+            .filter(|frame| frame.active)
+            .map(|frame| frame.bands.as_slice())
+            .unwrap_or(&[]);
+        let audio_beat = self
+            .audio_frame
+            .as_ref()
+            .filter(|frame| frame.active)
+            .map_or(0.0, |frame| frame.beat);
+        if self.audio_wave_levels.len() != audio_bands.len() {
+            self.audio_wave_levels = vec![0.84; audio_bands.len()];
+        }
+        for (level, band) in self.audio_wave_levels.iter_mut().zip(audio_bands) {
+            let target = (band * 1.1 + audio_beat * 0.25).min(1.0);
+            *level += (target - *level) * if target > *level { 0.5 } else { 0.16 };
+        }
         let home_wave = home_waveform(
             clock_size * 2.86,
-            (now.timestamp_millis() as f64 / 1_000.0 % std::f64::consts::TAU) as f32,
-            audio_bands,
+            (now.timestamp_millis() as f64 / 1_000.0 * 6.6 % std::f64::consts::TAU) as f32,
+            self.audio_wave_levels.clone(),
             parse_color(&self.preferences.clock_digit_color, 0xf3d37a),
         );
         let time_label = format_home_time(now.time());
@@ -8156,9 +8170,24 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         let interval = this
                             .update(cx, |view: &mut Home, cx| {
                                 cx.notify();
+                                let home_wave_active = view.page == Page::Home
+                                    && (view
+                                        .media_snapshot
+                                        .as_ref()
+                                        .is_some_and(|media| media.playing)
+                                        || view
+                                            .youtube_status
+                                            .as_ref()
+                                            .is_some_and(|status| status.is_playing)
+                                        || view
+                                            .spotify_status
+                                            .as_ref()
+                                            .is_some_and(|status| status.is_playing));
                                 if view.audio_capture_active {
                                     Duration::from_millis(33)
-                                } else if cfg!(target_os = "linux") && view.webview.is_some() {
+                                } else if home_wave_active
+                                    || (cfg!(target_os = "linux") && view.webview.is_some())
+                                {
                                     Duration::from_millis(16)
                                 } else if view.preferences.scene_background != "off" {
                                     Duration::from_millis(120)
@@ -8281,6 +8310,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                         audio_sender: None,
                         audio_frame: None,
                         audio_capture_active: false,
+                        audio_wave_levels: vec![0.84; 32],
                         custom_view_name_input: Some(custom_view_name_input),
                         custom_view_url_input: Some(custom_view_url_input),
                         custom_view_color_input: Some(custom_view_color_input),
@@ -8640,6 +8670,7 @@ mod tests {
             audio_sender: None,
             audio_frame: None,
             audio_capture_active: false,
+            audio_wave_levels: vec![0.84; 32],
             custom_view_name_input: None,
             custom_view_url_input: None,
             custom_view_color_input: None,
