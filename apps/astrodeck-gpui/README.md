@@ -49,7 +49,8 @@ GeoJS lookup fails, Windows GPUI asks Windows Location Services for a position;
 macOS and Linux do not yet have a native location fallback. Home now uses Tauri's responsive clock
 scale and date placement, plus the condition, large temperature, and location
 hierarchy in its dark translucent weather card. Home and forecast reuse Tauri's
-Meteocons weather glyphs; weather spacing still differs. The forecast
+Meteocons weather glyphs, and the Home card follows Tauri's spacing and scale.
+The forecast
 view separates current conditions and each forecast day into cards. Scene
 backgrounds can be selected from Settings. The Home mesh preset software-renders
 Tauri's shader composition, luminance compression, and grain into a cached first

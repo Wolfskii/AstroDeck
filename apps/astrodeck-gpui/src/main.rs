@@ -3694,12 +3694,12 @@ impl Render for Home {
             .justify_center()
             .gap(px(0.))
             .pl(px(if self.preferences.clock_weather_card {
-                94.
+                86.4
             } else {
                 0.
             }))
             .pr(px(if self.preferences.clock_weather_card {
-                118.
+                131.2
             } else {
                 0.
             }))
@@ -3709,7 +3709,7 @@ impl Render for Home {
                 0.
             }))
             .pb(px(if self.preferences.clock_weather_card {
-                94.
+                89.6
             } else {
                 0.
             }))
@@ -3723,34 +3723,33 @@ impl Render for Home {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(18.4))
                         .child(weather_glyph(weather.icon, 91.))
                         .child(
                             div()
-                                .text_size(px(40.))
+                                .text_size(px(40.8))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(weather.label),
                         ),
                 )
                 .child(
                     div()
-                        .mt(px(8.))
                         .text_size(px(216.))
-                        .line_height(px(180.))
+                        .line_height(px(194.4))
                         .font_weight(gpui::FontWeight::BOLD)
                         .child(format!("{:.0}°", weather.temperature)),
                 )
                 .child(
                     div()
                         .mt(px(10.))
-                        .text_size(px(28.))
+                        .text_size(px(30.4))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(0x8c8d94))
                         .child(weather.city.clone()),
                 )
             })
             .when(self.weather.is_none(), |view| {
-                view.child(div().text_size(px(16.)).child(self.weather_status.clone()))
+                view.child(div().text_size(px(21.6)).child(self.weather_status.clone()))
             })
             .when(weather_enabled, |view| {
                 view.cursor_pointer()
