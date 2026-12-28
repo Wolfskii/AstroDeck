@@ -422,12 +422,12 @@ fn launch_installer(path: &Path) -> Result<(), String> {
             .arg(path_str)
             .spawn()
             .map_err(|e| format!("Failed to open installer: {e}"))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
     {
-        return Err("No supported Linux installer type found in the release asset".to_string());
+        Err("No supported Linux installer type found in the release asset".to_string())
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]

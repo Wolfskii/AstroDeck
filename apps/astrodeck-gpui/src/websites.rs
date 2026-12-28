@@ -18,6 +18,7 @@ struct Kept {
     /// Since when it is no longer on screen.
     left: Option<Instant>,
     /// The parts that notifications are in front of, in pixels.
+    #[cfg(windows)]
     holes: Vec<[i32; 4]>,
 }
 
@@ -213,6 +214,7 @@ impl Home {
                             view,
                             shown: true,
                             left: None,
+                            #[cfg(windows)]
                             holes: Vec::new(),
                         });
                     }

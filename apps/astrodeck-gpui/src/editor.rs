@@ -1,11 +1,13 @@
 //! VS Code and Cursor shortcuts. The original Tauri action dispatcher has no VS Code handler.
 #[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Shortcut {
     key: u16,
     ctrl: bool,
     shift: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn shortcut(action: &str) -> Option<Shortcut> {
     let (key, ctrl, shift) = match action {
         "vscode.terminal" => (0xc0, true, false),
@@ -26,6 +28,7 @@ fn shortcut(action: &str) -> Option<Shortcut> {
     Some(Shortcut { key, ctrl, shift })
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn matches_editor(executable: &str) -> bool {
     let name = executable.rsplit(['\\', '/']).next().unwrap_or("");
     ["code.exe", "code - insiders.exe", "cursor.exe"]
@@ -33,6 +36,7 @@ fn matches_editor(executable: &str) -> bool {
         .any(|expected| name.eq_ignore_ascii_case(expected))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn matches_target(executable: &str, teams: bool) -> bool {
     if teams {
         let name = executable.rsplit(['\\', '/']).next().unwrap_or("");

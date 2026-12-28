@@ -1,10 +1,11 @@
 //! An OpenGL context without a visible window, and a picture to draw into.
 use glow::HasContext;
+#[cfg(windows)]
+use glutin::prelude::*;
 use glutin::{
     config::ConfigTemplateBuilder,
     context::{ContextApi, ContextAttributesBuilder, PossiblyCurrentContext, Version},
     display::{Display, GlDisplay},
-    prelude::*,
 };
 use std::ffi::CString;
 
@@ -23,6 +24,8 @@ pub struct Canvas {
 struct Host {
     _surface: glutin::surface::Surface<glutin::surface::WindowSurface>,
 }
+#[cfg(not(windows))]
+use glutin::context::NotCurrentContext;
 #[cfg(not(windows))]
 struct Host;
 
@@ -158,7 +161,19 @@ unsafe fn surfaceless(display: Display) -> Result<(Display, PossiblyCurrentConte
         .with_context_api(ContextApi::OpenGl(Some(Version::new(3, 3))))
         .build(None);
     let context = display.create_context(&config, &attributes).map_err(fail)?;
-    let context = context.make_current_surfaceless().map_err(fail)?;
+    let context = match context {
+        #[cfg(target_os = "linux")]
+        NotCurrentContext::Egl(context) => context
+            .make_current_surfaceless()
+            .map(PossiblyCurrentContext::Egl),
+        #[cfg(target_os = "macos")]
+        NotCurrentContext::Cgl(context) => context
+            .make_current_surfaceless()
+            .map(PossiblyCurrentContext::Cgl),
+        #[allow(unreachable_patterns)]
+        _ => return Err("no OpenGL without a window".into()),
+    }
+    .map_err(fail)?;
     Ok((display, context, Host))
 }
 

@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 /// Lets the parity captures use a fixed locale.
 #[cfg(debug_assertions)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub static OVERRIDE: OnceLock<String> = OnceLock::new();
 
 /// The display language, such as "sv-SE".

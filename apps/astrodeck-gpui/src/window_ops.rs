@@ -284,14 +284,6 @@ mod other {
             }))
         }
 
-        pub fn is_visible(self) -> bool {
-            true
-        }
-
-        pub fn is_minimized(self) -> bool {
-            false
-        }
-
         pub fn geometry(self) -> Option<Geometry> {
             Some(self.0)
         }

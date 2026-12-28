@@ -4,6 +4,7 @@ const ENTRY: &str = "AstroDeckGpui";
 #[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn command_for(exe: &str) -> Result<String, String> {
     if exe.is_empty() || exe.contains('"') {
         return Err("Invalid executable path".into());

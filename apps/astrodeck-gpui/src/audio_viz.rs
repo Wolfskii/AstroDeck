@@ -3,9 +3,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 
 const BAND_COUNT: usize = 32;
+#[cfg_attr(not(windows), allow(dead_code))]
 const FFT_SIZE: usize = 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,6 +112,7 @@ fn stop(updates: &Sender<AudioVizFrame>) {
     emit_frame(updates, &AudioVizFrame::inactive(None));
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn set_error(message: String) {
     if let Ok(mut slot) = CAPTURE.lock() {
         if let Some(ctl) = slot.as_mut() {

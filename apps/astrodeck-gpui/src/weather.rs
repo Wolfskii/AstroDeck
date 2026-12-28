@@ -190,6 +190,11 @@ fn parse_place(value: &Value, local: bool) -> Option<Spot> {
     })
 }
 
+#[cfg(not(windows))]
+fn device_location() -> Option<Spot> {
+    None
+}
+
 #[cfg(windows)]
 fn device_location() -> Option<Spot> {
     use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};

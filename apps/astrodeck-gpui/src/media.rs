@@ -160,6 +160,7 @@ fn ignored_source(source: &str) -> bool {
         .any(|name| source.contains(name))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn extrapolate_position(
     position: i64,
     duration: Option<i64>,
@@ -189,6 +190,7 @@ struct ArtworkCache {
     checked_at: std::time::Instant,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
     decode_image(bytes, Some(1024))
 }
@@ -603,10 +605,10 @@ fn mpris_player(spotify: bool) -> Result<Option<mpris::Player>, String> {
     let players = finder.find_all().map_err(|error| error.to_string())?;
     let mut fallback = None;
     for player in players {
-        let source = player.identity().unwrap_or_default();
-        if ignored_source(&source)
+        let source = player.identity();
+        if ignored_source(source)
             || ignored_source(player.bus_name())
-            || is_spotify(&source) != spotify
+            || is_spotify(source) != spotify
         {
             continue;
         }
@@ -624,9 +626,13 @@ fn mpris_player(spotify: bool) -> Result<Option<mpris::Player>, String> {
     Ok(fallback)
 }
 
+/// The address, the picture and when it was looked at.
+#[cfg(target_os = "linux")]
+type CachedArtwork = (String, Option<std::sync::Arc<gpui::RenderImage>>, Instant);
+
 #[cfg(target_os = "linux")]
 thread_local! {
-    static MPRIS_ARTWORK: std::cell::RefCell<Option<(String, Option<std::sync::Arc<gpui::RenderImage>>, Instant)>> = const { std::cell::RefCell::new(None) };
+    static MPRIS_ARTWORK: std::cell::RefCell<Option<CachedArtwork>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(target_os = "linux")]
@@ -744,7 +750,7 @@ fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
 #[cfg(target_os = "linux")]
 fn control(command: Command) -> Result<(), String> {
     let player = mpris_player(false)?.ok_or("No MPRIS media player is available")?;
-    let result = match command {
+    match command {
         Command::Toggle => player.play_pause().map_err(|error| error.to_string()),
         Command::Previous => player.previous().map_err(|error| error.to_string()),
         Command::Next => player.next().map_err(|error| error.to_string()),
@@ -774,8 +780,7 @@ fn control(command: Command) -> Result<(), String> {
                 Err("The current media player does not expose volume control".into())
             }
         }
-    };
-    result
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -820,7 +825,8 @@ fn mac_artwork(cover: &image::DynamicImage) -> Option<std::sync::Arc<gpui::Rende
         cover.clone()
     };
     let mut pixels = resized.into_rgba8();
-    for pixel in pixels.as_mut().as_chunks_mut::<4>().0 {
+    let bytes: &mut [u8] = pixels.as_mut();
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
@@ -830,7 +836,6 @@ fn mac_artwork(cover: &image::DynamicImage) -> Option<std::sync::Arc<gpui::Rende
 
 #[cfg(target_os = "macos")]
 fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
-    use media_remote::prelude::Subscription;
     MAC_NOW_PLAYING.with(|slot| {
         if slot.borrow().is_none() {
             *slot.borrow_mut() = Some(media_remote::prelude::NowPlaying::new());
@@ -875,7 +880,7 @@ fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
 
 #[cfg(target_os = "macos")]
 fn control(command: Command) -> Result<(), String> {
-    use media_remote::prelude::NowPlaying;
+    use media_remote::prelude::{Controller, NowPlaying};
     match command {
         Command::Volume(volume) => set_mac_output_volume(volume),
         Command::Seek(_) => Err("Seek is not available for this macOS media session".into()),
