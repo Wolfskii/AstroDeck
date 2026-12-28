@@ -1,5 +1,5 @@
-//! Notifications that slide in from the top, in front of every page. A click opens the app they
-//! are about.
+//! Notifications that slide in from the top, in front of every page, one at a time. A click opens
+//! the app they are about.
 use super::{glyphs, kit::*, text::*};
 use crate::Home;
 use gpui::{div, prelude::*, px, rgb, AnyElement, Context, SharedString, Window};
@@ -10,9 +10,6 @@ const HEIGHT: f32 = 84.0;
 const WIDTH: f32 = 460.0;
 const TOP: f32 = 18.0;
 pub const RADIUS: f32 = 24.0;
-const GAP: f32 = 10.0;
-/// How many are on screen together. Others wait for their turn.
-const TOGETHER: usize = 3;
 const WAITING: usize = 20;
 /// Old news is not worth showing when the window opens much later.
 const FRESH: Duration = Duration::from_secs(60 * 60);
@@ -35,13 +32,12 @@ struct Shown {
     left: Duration,
     /// 0 above the window, 1 in place.
     slide: Transition,
-    /// The place in the stack, from the top.
-    row: Transition,
     leaving: bool,
 }
 
 pub struct NoticeState {
-    shown: Vec<Shown>,
+    shown: Option<Shown>,
+    /// Each comes in once the one before it is gone.
     waiting: VecDeque<(Instant, Notice)>,
     /// Nothing goes away while the pointer is on it.
     hover: bool,
@@ -51,7 +47,7 @@ pub struct NoticeState {
 
 impl NoticeState {
     pub fn new() -> Self {
-        Self { shown: Vec::new(), waiting: VecDeque::new(), hover: false, stepped: Instant::now(), count: 0 }
+        Self { shown: None, waiting: VecDeque::new(), hover: false, stepped: Instant::now(), count: 0 }
     }
 
     pub fn add(&mut self, notice: Notice) {
@@ -64,56 +60,43 @@ impl NoticeState {
     }
 
     fn close(&mut self, id: usize) {
-        if let Some(shown) = self.shown.iter_mut().find(|shown| shown.id == id) {
+        if let Some(shown) = self.shown.as_mut().filter(|shown| shown.id == id && !shown.leaving) {
             shown.leaving = true;
-            // Whatever moves under the pointer now tells about it again.
             self.hover = false;
             shown.slide.set(0.0, LEAVE);
         }
     }
 
     fn step(&mut self, passed: Duration) {
-        self.shown.retain(|shown| !shown.leaving || shown.slide.active());
         self.waiting.retain(|(at, _)| at.elapsed() < FRESH);
-        if self.shown.is_empty() {
-            self.hover = false;
+        if self.shown.as_ref().is_some_and(|shown| shown.leaving && !shown.slide.active()) {
+            self.shown = None;
         }
-        if !self.hover {
-            let mut over = Vec::new();
-            for shown in self.shown.iter_mut().filter(|shown| !shown.leaving) {
-                shown.left = shown.left.saturating_sub(passed);
-                if shown.left.is_zero() {
-                    over.push(shown.id);
-                }
+        if let Some(shown) = self.shown.as_mut().filter(|_| !self.hover) {
+            shown.left = shown.left.saturating_sub(passed);
+            if shown.left.is_zero() {
+                let id = shown.id;
+                self.close(id);
             }
-            over.into_iter().for_each(|id| self.close(id));
         }
-        while self.shown.len() < TOGETHER {
-            let Some((_, notice)) = self.waiting.pop_front() else { break };
+        if self.shown.is_none() {
+            self.hover = false;
+            let Some((_, notice)) = self.waiting.pop_front() else { return };
             let mut slide = Transition::new(0.0).curve([0.2, 1.25, 0.35, 1.0]);
             slide.set(1.0, SLIDE);
             self.count += 1;
-            let row = Transition::new(0.0).curve([0.2, 0.9, 0.3, 1.0]);
-            self.shown.insert(0, Shown { id: self.count, left: notice.lasts, notice, slide, row, leaving: false });
-        }
-        let mut row = 0.0;
-        for shown in &mut self.shown {
-            shown.row.set(row, SLIDE);
-            if !shown.leaving {
-                row += 1.0;
-            }
+            self.shown = Some(Shown { id: self.count, left: notice.lasts, notice, slide, leaving: false });
         }
     }
 
     fn moving(&self) -> bool {
-        self.shown.iter().any(|shown| shown.slide.active() || shown.row.active())
+        self.shown.as_ref().is_some_and(|shown| shown.slide.active())
     }
 
-    /// Where notifications stand still: left, top, width and height of each.
-    pub fn areas(&self, view: View) -> Vec<[f32; 4]> {
-        let still = self.shown.iter().filter(|shown| !shown.leaving && !shown.slide.active() && !shown.row.active());
-        let width = width(view);
-        still.map(|shown| [left(view), TOP + shown.row.target() * (HEIGHT + GAP), width, HEIGHT]).collect()
+    /// The left, top, width and height of a notification that stands still.
+    pub fn area(&self, view: View) -> Option<[f32; 4]> {
+        let still = self.shown.as_ref().is_some_and(|shown| !shown.leaving && !shown.slide.active());
+        still.then(|| [left(view), TOP, width(view), HEIGHT])
     }
 }
 
@@ -144,20 +127,15 @@ impl Home {
         if state.moving() {
             window.request_animation_frame();
         }
-        if state.shown.is_empty() {
-            return None;
-        }
-        let width = width(view);
-        let cards: Vec<_> = self.ui.notices.shown.iter().rev().map(|shown| self.notice_card(shown, view, width, cx)).collect();
-        Some(div().absolute().top_0().left_0().size_full().children(cards).into_any_element())
+        let card = self.notice_card(self.ui.notices.shown.as_ref()?, view, cx);
+        Some(div().absolute().top_0().left_0().size_full().child(card).into_any_element())
     }
 
-    fn notice_card(&self, shown: &Shown, view: View, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn notice_card(&self, shown: &Shown, view: View, cx: &mut Context<Self>) -> AnyElement {
         let Shown { id, notice, .. } = shown;
         let id = *id;
         let slide = shown.slide.value();
-        let place = TOP + shown.row.value() * (HEIGHT + GAP);
-        let top = if shown.leaving { place - (1.0 - slide) * 24.0 } else { place - (1.0 - slide) * (place + HEIGHT + 30.0) };
+        let top = TOP - (1.0 - slide) * if shown.leaving { 24.0 } else { TOP + HEIGHT + 30.0 };
         let app = notice.app.clone();
         let close = div()
             .id(("close-notice", id))
@@ -194,7 +172,7 @@ impl Home {
             .absolute()
             .left(px(left(view)))
             .top(px(top))
-            .w(px(width))
+            .w(px(width(view)))
             .h(px(HEIGHT))
             .occlude()
             .flex()
@@ -232,23 +210,37 @@ mod tests {
     use super::*;
 
     fn notice(title: &str) -> Notice {
-        let lasts = Duration::from_secs(8);
+        let lasts = Duration::from_secs(5);
         Notice { app: "aiStatus".into(), mark: "", color: 0, title: title.into(), text: String::new(), lasts }
     }
 
-    fn titles(state: &NoticeState) -> Vec<&str> {
-        state.shown.iter().filter(|shown| !shown.leaving).map(|shown| shown.notice.title.as_str()).collect()
+    fn title(state: &NoticeState) -> Option<&str> {
+        state.shown.as_ref().filter(|shown| !shown.leaving).map(|shown| shown.notice.title.as_str())
+    }
+
+    /// As when a movement is over.
+    fn settle(state: &mut NoticeState) {
+        let shown = state.shown.as_mut().unwrap();
+        shown.slide = Transition::new(shown.slide.target());
     }
 
     #[test]
-    fn three_show_together_and_the_newest_is_on_top() {
+    fn the_next_one_waits_until_the_one_before_it_is_gone() {
         let mut state = NoticeState::new();
-        ["a", "b", "b", "c", "d"].iter().for_each(|title| state.add(notice(title)));
+        ["a", "b", "b", "c"].iter().for_each(|title| state.add(notice(title)));
+        for (title_now, waiting) in [("a", 2), ("b", 1), ("c", 0)] {
+            state.step(Duration::ZERO);
+            assert_eq!((title(&state), state.waiting.len()), (Some(title_now), waiting));
+            state.step(Duration::from_secs(4));
+            assert_eq!(title(&state), Some(title_now));
+            state.step(Duration::from_secs(1));
+            // Still on its way out.
+            state.step(Duration::from_secs(1));
+            assert_eq!((title(&state), state.waiting.len()), (None, waiting));
+            settle(&mut state);
+        }
         state.step(Duration::ZERO);
-        assert_eq!(titles(&state), ["c", "b", "a"]);
-        let rows: Vec<_> = state.shown.iter().map(|shown| shown.row.target()).collect();
-        assert_eq!(rows, [0.0, 1.0, 2.0]);
-        assert_eq!(state.waiting.len(), 1);
+        assert!(state.shown.is_none());
     }
 
     #[test]
@@ -258,28 +250,25 @@ mod tests {
         state.step(Duration::ZERO);
         state.hover = true;
         state.step(Duration::from_secs(20));
-        assert_eq!(titles(&state), ["a"]);
+        assert_eq!(title(&state), Some("a"));
         state.hover = false;
-        state.step(Duration::from_secs(7));
-        assert_eq!(titles(&state), ["a"]);
+        state.step(Duration::from_secs(4));
+        assert_eq!(title(&state), Some("a"));
         state.step(Duration::from_secs(1));
-        assert!(titles(&state).is_empty());
+        assert_eq!(title(&state), None);
     }
 
     #[test]
-    fn only_cards_that_stand_still_have_an_area() {
+    fn only_a_card_that_stands_still_has_an_area() {
         let mut state = NoticeState::new();
-        ["a", "b"].iter().for_each(|title| state.add(notice(title)));
+        state.add(notice("a"));
         state.step(Duration::ZERO);
         let (wide, narrow) = (View { w: 1000.0, h: 600.0 }, View { w: 400.0, h: 600.0 });
-        assert!(state.areas(wide).is_empty());
-        for shown in &mut state.shown {
-            shown.slide = Transition::new(1.0);
-            shown.row = Transition::new(shown.row.target());
-        }
-        assert_eq!(state.areas(wide), [[270.0, 18.0, 460.0, 84.0], [270.0, 112.0, 460.0, 84.0]]);
-        assert_eq!(state.areas(narrow)[0], [16.0, 18.0, 368.0, 84.0]);
+        assert_eq!(state.area(wide), None);
+        settle(&mut state);
+        assert_eq!(state.area(wide), Some([270.0, 18.0, 460.0, 84.0]));
+        assert_eq!(state.area(narrow), Some([16.0, 18.0, 368.0, 84.0]));
         state.close(1);
-        assert_eq!(state.areas(wide).len(), 1);
+        assert_eq!(state.area(wide), None);
     }
 }

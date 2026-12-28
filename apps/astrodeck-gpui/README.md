@@ -40,7 +40,8 @@ Pass `-- --show` to open the window even when the app is set to start in the tra
   services with the login that is already there. A new provider goes into
   `PROVIDERS` in `ai_status.rs`, with its sessions in `ai_sessions.rs`.
 - **Notifications.** `Home::notify` slides a card in from the top of the window
-  in front of every page, and a click on it opens the app it names. So far
+  in front of every page, and a click on it opens the app it names. One shows at
+  a time, for five seconds, and the next comes in once it is gone. So far
   `ai_watch.rs` uses it for finished tasks, questions and plan limits.
 
 ## Known differences

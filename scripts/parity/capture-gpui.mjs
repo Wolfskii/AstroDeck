@@ -62,7 +62,6 @@ const EXTRA = [
   { id: "ai-one", nav: "AI status", aiSessions, codexUsage, preferences: { ai_providers: ["codex"] } },
   { id: "ai-none", nav: "AI status", preferences: { ai_providers: [] } },
   { id: "notice", nav: "Home", notices: notices.slice(2) },
-  { id: "notices", nav: "Spotify", notices },
   { id: "notice-settings", nav: "Settings", section: "aiStatus", notices: notices.slice(1, 2), preferences: { settings_theme: "light" } },
   { id: "settings-ai-end", nav: "Settings", section: "aiStatus", scroll: "end", preferences: { settings_theme: "dark" } },
 ];

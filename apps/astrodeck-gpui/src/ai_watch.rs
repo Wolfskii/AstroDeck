@@ -155,9 +155,12 @@ fn length(ms: u64) -> String {
     }
 }
 
-fn notice(provider: &str, title: String, text: String, lasts: u64) -> Notice {
+/// How long a notification stays. Others wait for it, so it is short.
+const LASTS: Duration = Duration::from_secs(5);
+
+fn notice(provider: &str, title: String, text: String) -> Notice {
     let (mark, color) = marks::assistant(provider);
-    Notice { app: "aiStatus".into(), mark, color, title, text, lasts: Duration::from_secs(lasts) }
+    Notice { app: "aiStatus".into(), mark, color, title, text, lasts: LASTS }
 }
 
 fn short_name(provider: &str) -> &str {
@@ -171,7 +174,7 @@ fn session_notice(session: &AiSession, what: What) -> Notice {
         What::Waiting => (format!("{name} needs your answer"), session.name.clone()),
         What::Failed => (format!("{name} stopped with an error"), session.name.clone()),
     };
-    notice(&session.provider, title, text, if what == What::Waiting { 15 } else { 8 })
+    notice(&session.provider, title, text)
 }
 
 fn limit_notice(provider: &str, window: &UsageWindow, limit: Limit, now: i64) -> Notice {
@@ -180,12 +183,12 @@ fn limit_notice(provider: &str, window: &UsageWindow, limit: Limit, now: i64) ->
     let with_reset = |text: String| if reset.is_empty() { text } else { format!("{text} · {reset}") };
     let label = &window.label;
     match limit {
-        Limit::Reached => notice(provider, format!("{name} limit reached"), with_reset(format!("{label} used up")), 15),
+        Limit::Reached => notice(provider, format!("{name} limit reached"), with_reset(format!("{label} used up"))),
         Limit::Nearly => {
             let used = window.percent_used.round();
-            notice(provider, format!("{name} limit almost reached"), with_reset(format!("{label} {used}% used")), 10)
+            notice(provider, format!("{name} limit almost reached"), with_reset(format!("{label} {used}% used")))
         }
-        Limit::Back => notice(provider, format!("{name} is available again"), format!("{label} started over"), 10),
+        Limit::Back => notice(provider, format!("{name} is available again"), format!("{label} started over")),
     }
 }
 

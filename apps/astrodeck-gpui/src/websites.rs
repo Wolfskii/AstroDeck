@@ -90,15 +90,15 @@ impl Home {
         // A web view covers everything the app draws, so it steps aside for the update question.
         let covered = self.update_asked();
         let size = window.viewport_size();
-        let notices = self.ui.notices.areas(View::of(window));
+        let notice = self.ui.notices.area(View::of(window));
         #[cfg(windows)]
         let (holes, corner) = {
             let pixels = |side: f32| (side * window.scale_factor()).round() as i32;
-            let holes = notices.iter().map(|[x, y, w, h]| [x - NAV_WIDTH, *y, *w, *h].map(pixels));
+            let holes = notice.iter().map(|[x, y, w, h]| [x - NAV_WIDTH, *y, *w, *h].map(pixels));
             (holes.collect::<Vec<_>>(), pixels(crate::ui::notices::RADIUS))
         };
         // Elsewhere the website is in front of everything, so it makes room.
-        let lowest = notices.iter().map(|[_, top, _, height]| top + height + 18.0).fold(0.0, f32::max);
+        let lowest = notice.map_or(0.0, |[_, top, _, height]| top + height + 18.0);
         let top = if cfg!(windows) { 0.0 } else { lowest };
         for kept in &mut self.websites.kept {
             let active = shown.as_ref() == Some(&kept.id);
