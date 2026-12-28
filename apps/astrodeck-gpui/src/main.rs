@@ -3,6 +3,7 @@
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod actions;
 mod ai_status;
 mod audio_viz;
 mod autostart;
@@ -10,6 +11,7 @@ mod detection;
 mod editor;
 #[cfg(windows)]
 mod focus;
+mod follow;
 mod icons;
 mod locale;
 mod log_bus;
@@ -155,16 +157,15 @@ struct Home {
     scenes: detection::Scenes,
     /// The scene that is on. Other pages, like Performance, open in front of it.
     scene: String,
-    action_result: Option<Receiver<Result<(), String>>>,
-    action_status: String,
+    actions: (mpsc::Sender<actions::Done>, Receiver<actions::Done>),
     media_job: Option<media::MediaJob>,
     media_snapshot: Option<media::Snapshot>,
-    media_status: String,
+    /// The song that was skipped, ignored until this moment.
+    media_skip: Option<(String, Instant)>,
     plugin_images: std::collections::HashMap<usize, std::sync::Arc<gpui::RenderImage>>,
     plugin_image_updates: Option<Receiver<(usize, Option<std::sync::Arc<gpui::RenderImage>>)>>,
     teams_job: Option<teams::TeamsJob>,
     teams_status: astrodeck_core::teams::TeamsStatus,
-    teams_error: String,
     teams_setup_status: astrodeck_core::teams::TeamsSetupStatus,
     teams_setup_result: Option<Receiver<Result<astrodeck_core::teams::TeamsSetupStatus, String>>>,
     settings_result: Option<Receiver<Result<(), String>>>,
@@ -205,7 +206,7 @@ struct Home {
     spotify_art: Option<std::sync::Arc<gpui::RenderImage>>,
     spotify_palette: Option<Vec<u32>>,
     spotify_message: String,
-    spotify_visible: bool,
+    follow: follow::Follow,
     ai_sessions: Option<ai_status::AiSessions>,
     ai_sessions_result: Option<Receiver<ai_status::AiSessions>>,
     ai_usage: Option<ai_status::AiUsage>,
@@ -613,39 +614,18 @@ impl Home {
         }
     }
     fn send_spotify(&mut self, command: spotify::Command, cx: &mut Context<Self>) {
-        self.log("Spotify", "Spotify action requested");
-        let starts_playback = matches!(
-            command,
-            spotify::Command::PlayPlaylist(_) | spotify::Command::QueuePlay(_, _, _)
-        ) || (matches!(command, spotify::Command::Transport("togglePlay"))
-            && self
-                .spotify_status
-                .as_ref()
-                .is_some_and(|status| !status.is_playing));
-        if starts_playback {
+        use spotify::Command::{PlayPlaylist, QueuePlay, Transport};
+        if matches!(command, Transport(_) | PlayPlaylist(_) | QueuePlay(_, _, _)) {
             if let Some(job) = &self.youtube_job {
-                if self
-                    .youtube_status
-                    .as_ref()
-                    .is_some_and(|status| status.is_playing)
-                {
-                    if let Err(error) = job.send(youtube::Command::Pause) {
-                        self.spotify_message = error;
-                        cx.notify();
-                        return;
-                    }
-                }
+                let _ = job.send(youtube::Command::Pause);
             }
         }
-        self.spotify_message = match self
+        let sent = self
             .spotify_job
             .as_ref()
             .ok_or_else(|| "Spotify is unavailable".to_string())
-            .and_then(|job| job.send(command))
-        {
-            Ok(()) => "Working…".into(),
-            Err(error) => error,
-        };
+            .and_then(|job| job.send(command));
+        self.spotify_message = sent.err().unwrap_or_default();
         cx.notify();
     }
 
@@ -706,8 +686,10 @@ impl Home {
         }
         match page {
             Page::Performance => self.resume_sampling(),
-            Page::Spotify => self.refresh_spotify(),
-            Page::Editor => self.action_status.clear(),
+            Page::Spotify => {
+                self.follow.playlists_asked = false;
+                self.ask_spotify(true);
+            }
             Page::AiStatus => {
                 self.refresh_ai_sessions(cx);
                 self.refresh_ai_usage(false, cx);
@@ -721,21 +703,12 @@ impl Home {
                 }
             }
             Page::Plugin(_) => {
-                self.action_status.clear();
                 self.plugin_images.clear();
                 self.resume_plugin_images();
             }
             _ => {}
         }
         cx.notify();
-    }
-
-    fn refresh_spotify(&mut self) {
-        if let Some(job) = &self.spotify_job {
-            if let Err(error) = job.send(spotify::Command::Refresh) {
-                self.spotify_message = error;
-            }
-        }
     }
 
     fn check_for_updates(&mut self, cx: &mut Context<Self>) {
@@ -954,74 +927,70 @@ impl Home {
             Ok(job) => self.teams_job = Some(job),
             Err(error) => {
                 self.log_error("Teams", format!("Could not connect to Teams: {error}"));
-                self.teams_error = error;
             }
         }
     }
 
-    fn run_teams_action(&mut self, action: &str, cx: &mut Context<Self>) {
-        self.log("Teams", format!("Teams action: {action}"));
-        if matches!(
-            action,
-            "goCalendar"
-                | "goActivity"
-                | "toggleMute"
-                | "toggleCamera"
-                | "shareScreen"
-                | "raiseHand"
-                | "leaveMeeting"
-        ) {
-            self.teams_error = editor::execute(&format!("teams.{action}"))
-                .err()
-                .unwrap_or_default();
-            cx.notify();
-            return;
-        }
-        self.teams_error = self
-            .teams_job
-            .as_ref()
-            .ok_or_else(|| "Teams is not connected".to_string())
-            .and_then(|job| {
-                astrodeck_core::teams::command(&job.state, action.trim_start_matches("teams."))
-            })
-            .err()
-            .unwrap_or_default();
-        cx.notify();
-    }
     fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
-        let action = match command {
-            media::Command::Toggle => "toggle playback",
-            media::Command::Previous => "previous track",
-            media::Command::Next => "next track",
-            media::Command::Seek(_) => "seek track",
-            media::Command::Volume(_) => "change system volume",
-        };
-        self.log("System media", format!("System media action: {action}"));
-        self.media_status.clear();
-        if matches!(
-            command,
-            media::Command::Toggle | media::Command::Next | media::Command::Previous
-        ) && self
-            .youtube_status
-            .as_ref()
-            .is_some_and(|status| status.is_playing)
-        {
+        use media::Command::{Next, Previous, Seek, Toggle, Volume};
+        if matches!(command, Toggle | Next | Previous) {
             if let Some(job) = &self.youtube_job {
-                if let Err(error) = job.send(youtube::Command::Pause) {
-                    self.media_status = error;
-                    cx.notify();
-                    return;
-                }
+                let _ = job.send(youtube::Command::Pause);
+            }
+            if let Some(job) = &self.spotify_job {
+                let _ = job.send(spotify::Command::StopLocal);
             }
         }
-        if self
-            .media_job
-            .as_ref()
-            .is_none_or(|job| job.commands.send(command).is_err())
-        {
-            self.media_status = "System media unavailable.".into();
+        if let (Next | Previous, Some(song)) = (command, &self.media_snapshot) {
+            self.media_skip = Some((song.key(), Instant::now() + Duration::from_secs(4)));
+        }
+        let sent = self.media_job.as_ref().is_some_and(|job| job.commands.send(command).is_ok());
+        if !sent {
+            self.media_done(command, Err("OS media listener is not running".into()));
+        }
+        if let (Seek(ms), Some(song)) = (command, &mut self.media_snapshot) {
+            song.progress_ms = Some(ms);
+        }
+        if let (Volume(volume), Some(song)) = (command, &mut self.media_snapshot) {
+            song.volume = Some(volume);
         }
         cx.notify();
+    }
+
+    fn media_done(&mut self, command: media::Command, result: Result<(), String>) {
+        use media::Command::{Next, Previous, Seek, Toggle, Volume};
+        let Err(error) = result else { return };
+        let name = match command {
+            Toggle => "Play/Pause",
+            Previous => "Previous",
+            Next => "Next",
+            Seek(_) => "Seek",
+            Volume(_) => "Volume",
+        };
+        self.log_error("media window", format!("{name} failed: {error}"));
+        self.ui.player.forget(ui::player::Source::Media, name);
+        if matches!(command, Next | Previous) {
+            self.media_skip = None;
+        }
+    }
+
+    fn media_update(&mut self, update: media::Update) {
+        let snapshot = match update {
+            media::Update::Local(Ok(snapshot)) => snapshot,
+            media::Update::Local(Err(_)) => return,
+            media::Update::Spotify(track) => return self.spotify_system_changed(track),
+            media::Update::Done(command, result) => return self.media_done(command, result),
+        };
+        let playing = snapshot.as_ref().map(|snapshot| snapshot.playing);
+        self.scenes.set_media((playing.is_some(), playing.unwrap_or(false)));
+        // After a skip, players keep reporting the old song for a moment.
+        let old = self.media_skip.as_ref().is_some_and(|(song, until)| {
+            Instant::now() < *until && snapshot.as_ref().is_some_and(|now| now.key() == *song)
+        });
+        if !old {
+            self.media_skip = None;
+            self.media_snapshot = snapshot;
+        }
     }
 
     fn resume_weather(&mut self) {
@@ -1080,17 +1049,6 @@ impl Home {
         self.snapshot = None;
     }
 
-    fn run_editor_action(&mut self, action: String, cx: &mut Context<Self>) {
-        self.log("VS Code", format!("VS Code shortcut: {action}"));
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(editor::execute(&action));
-        });
-        self.action_result = Some(rx);
-        self.action_status = "Sending shortcut…".into();
-        cx.notify();
-    }
-
     fn resume_plugin_images(&mut self) {
         if !self.live {
             return;
@@ -1125,98 +1083,6 @@ impl Home {
         self.plugin_image_updates = Some(rx);
     }
 
-    fn run_plugin_action(&mut self, action: astrodeck_core::ActionSpec, cx: &mut Context<Self>) {
-        self.log("Plugins", "Plugin action requested");
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(plugins::execute(&action));
-        });
-        self.action_result = Some(rx);
-        self.action_status = "Opening…".into();
-        cx.notify();
-    }
-
-    fn run_plugin_action_string(&mut self, action: String, cx: &mut Context<Self>) {
-        let Some((namespace, command)) = action.split_once('.') else {
-            self.action_status = format!("Invalid action: {action}");
-            cx.notify();
-            return;
-        };
-        match namespace {
-            "core" => match command {
-                "settings" => self.open_app("settings", cx),
-                "refresh" => {
-                    self.resume_plugin_images();
-                    self.action_status = "Refreshed".into();
-                    cx.notify();
-                }
-                "plugins" | "info" => {
-                    self.action_status = "Done".into();
-                    cx.notify();
-                }
-                _ => {
-                    self.action_status = format!("Unknown core action: {command}");
-                    cx.notify();
-                }
-            },
-            "teams" => self.run_teams_action(command, cx),
-            "vscode" => self.run_editor_action(action, cx),
-            "spotify" => {
-                let command = match command {
-                    "togglePlay" => spotify::Command::Transport("togglePlay"),
-                    "nextTrack" => spotify::Command::Transport("nextTrack"),
-                    "prevTrack" => spotify::Command::Transport("prevTrack"),
-                    "toggleShuffle" => spotify::Command::Shuffle,
-                    "like" => spotify::Command::Like,
-                    _ => {
-                        self.action_status = format!("Unknown Spotify action: {command}");
-                        cx.notify();
-                        return;
-                    }
-                };
-                self.ensure_spotify();
-                self.send_spotify(command, cx);
-            }
-            "youtubeMusic" => {
-                let command = match command {
-                    "togglePlay" => youtube::Command::Toggle,
-                    "prevTrack" => youtube::Command::Previous,
-                    "nextTrack" => youtube::Command::Next,
-                    "toggleShuffle" => youtube::Command::Shuffle,
-                    "like" => youtube::Command::SetSaved(
-                        !self
-                            .youtube_status
-                            .as_ref()
-                            .is_some_and(|status| status.is_current_track_saved),
-                    ),
-                    _ => {
-                        self.action_status = format!("Unknown YouTube Music action: {command}");
-                        cx.notify();
-                        return;
-                    }
-                };
-                self.ensure_youtube();
-                self.send_youtube(command, cx);
-            }
-            "media" => {
-                let command = match command {
-                    "togglePlay" => media::Command::Toggle,
-                    "prevTrack" => media::Command::Previous,
-                    "nextTrack" => media::Command::Next,
-                    _ => {
-                        self.action_status = format!("Unknown media action: {command}");
-                        cx.notify();
-                        return;
-                    }
-                };
-                self.send_media(command, cx);
-            }
-            _ => {
-                self.action_status = format!("Unknown action namespace: {namespace}");
-                cx.notify();
-            }
-        }
-    }
 }
 
 impl Render for Home {
@@ -1275,38 +1141,15 @@ impl Home {
                 }
             }
         }
-        let spotify_visible = matches!(self.page, Page::Spotify | Page::Settings);
-        if self.spotify_visible != spotify_visible {
-            self.spotify_visible = spotify_visible;
-            if let Some(job) = &self.spotify_job {
-                if let Err(error) = job.send(spotify::Command::SetVisible(spotify_visible)) {
-                    self.spotify_message = error;
-                }
-            }
-        }
+        self.follow_spotify();
         if let Some(rx) = &self.performance {
             while let Ok(snapshot) = rx.try_recv() {
                 self.snapshot = Some(snapshot);
             }
         }
-        if let Some(job) = &self.media_job {
-            while let Ok(update) = job.updates.try_recv() {
-                if let Ok(snapshot) = &update {
-                    let playing = snapshot.as_ref().map(|snapshot| snapshot.playing);
-                    self.scenes.set_media((playing.is_some(), playing.unwrap_or(false)));
-                }
-                match update {
-                    Ok(snapshot) => {
-                        self.media_snapshot = snapshot;
-                        if !self.media_status.starts_with("Action failed:") {
-                            self.media_status.clear();
-                        }
-                    }
-                    Err(error) => {
-                        self.media_status = error;
-                    }
-                }
-            }
+        let updates: Vec<_> = self.media_job.iter().flat_map(|job| job.updates.try_iter()).collect();
+        for update in updates {
+            self.media_update(update);
         }
         if let Some(sessions) = self
             .ai_sessions_result
@@ -1488,45 +1331,15 @@ impl Home {
         {
             for update in updates {
                 match update {
-                    spotify::Update::Status(Ok(status)) => {
-                        if self
-                            .spotify_status
-                            .as_ref()
-                            .and_then(|current| current.current_item_id.as_deref())
-                            != status.current_item_id.as_deref()
-                        {
-                            self.spotify_art_url = None;
-                            self.spotify_art = None;
-                            self.spotify_palette = None;
-                        }
-                        if status.is_authenticated && self.ui.settings.spotify_task.is_none() {
-                            self.ui.settings.spotify_hint = None;
-                        }
-                        if !status.is_authenticated {
-                            self.spotify_playlists = None;
-                        }
-                        self.spotify_status = Some(status.clone());
-                        if let Some(url) = status
-                            .current_cover_art_url
-                            .as_ref()
-                            .filter(|url| self.spotify_art_url.as_deref() != Some(url.as_str()))
-                        {
-                            self.spotify_art_url = Some(url.clone());
-                            self.spotify_art = None;
-                            self.spotify_palette = None;
-                            if let Some(job) = &self.spotify_job {
-                                if let Err(error) =
-                                    job.send(spotify::Command::Artwork(url.clone(), 1024))
-                                {
-                                    self.spotify_message = error;
-                                }
-                            }
-                        }
-                        if self.spotify_message == "Working…" {
-                            self.spotify_message.clear();
-                        }
+                    spotify::Update::Status(Ok(status)) => self.spotify_status_arrived(status),
+                    spotify::Update::Status(Err(error)) => {
+                        self.log_error("Spotify", format!("Failed to fetch Spotify status: {error}"));
+                        self.spotify_message = error;
                     }
-                    spotify::Update::Status(Err(error)) => self.spotify_message = error,
+                    spotify::Update::Preview(song) => self.spotify_preview_arrived(song),
+                    spotify::Update::Player(command, result) => {
+                        self.spotify_player_done(&command, result)
+                    }
                     spotify::Update::Playlists(result) => self.playlists_arrived(result),
                     spotify::Update::Queue(result) => self.queue_arrived(result),
                     spotify::Update::AddPlaylists(track, result) => {
@@ -1693,16 +1506,8 @@ impl Home {
                 }
             }
         }
-        if let Some(result) = self
-            .action_result
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
-        {
-            self.action_status = match result {
-                Ok(()) => String::new(),
-                Err(error) => format!("Action failed: {error}"),
-            };
-            self.action_result = None;
+        while let Ok(done) = self.actions.1.try_recv() {
+            self.action_done(done);
         }
     }
 }
@@ -1819,16 +1624,14 @@ impl Home {
             plugin_refresh: live.then_some(plugin_refresh),
             scenes: detection::Scenes::start(live, settings::path().filter(|_| live)),
             scene: "clock".into(),
-            action_result: None,
-            action_status: String::new(),
+            actions: mpsc::channel(),
             media_job: None,
             media_snapshot: None,
-            media_status: String::new(),
+            media_skip: None,
             plugin_images: std::collections::HashMap::new(),
             plugin_image_updates: None,
             teams_job: None,
             teams_status: astrodeck_core::teams::TeamsStatus::default(),
-            teams_error: String::new(),
             teams_setup_status: if live {
                 astrodeck_core::teams::setup_status()
             } else {
@@ -1875,7 +1678,7 @@ impl Home {
             spotify_art: None,
             spotify_palette: None,
             spotify_message: String::new(),
-            spotify_visible: false,
+            follow: Default::default(),
             location_lookup: None,
             location_matches: Vec::new(),
             location_error: String::new(),
@@ -1903,7 +1706,7 @@ impl Home {
             home.resume_weather();
             home.media_job = Some(media::start());
             home.ensure_spotify();
-            home.refresh_spotify();
+            home.ask_spotify(true);
             home.ensure_youtube();
             home.start_teams();
             home.log("App", "AstroDeck started");

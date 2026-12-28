@@ -188,6 +188,37 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
+    pub fn position(&self, source: Source) -> f64 {
+        self.sources[source as usize].shown_ms
+    }
+
+    /// Shows the song from its start.
+    pub fn restart(&mut self, source: Source) {
+        let state = &mut self.sources[source as usize];
+        state.shown_ms = 0.0;
+        state.seek_hold = Some(0.0);
+    }
+
+    pub fn forget_playing(&mut self, source: Source) {
+        self.sources[source as usize].playing = Expected(None);
+    }
+
+    /// The change was refused, so show again what the service says.
+    pub fn forget(&mut self, source: Source, change: &str) {
+        let state = &mut self.sources[source as usize];
+        match change {
+            "Play/Pause" => state.playing = Expected(None),
+            "Shuffle" => state.shuffle = Expected(None),
+            "Like" => state.saved = Expected(None),
+            "Volume" => state.volume = Expected(None),
+            "Seek" => {
+                state.seek_hold = None;
+                state.reported = None;
+            }
+            _ => {}
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             sources: [SourceState::new(), SourceState::new(), SourceState::new()],
@@ -362,7 +393,7 @@ impl Home {
 
     pub fn player_previous(&mut self, source: Source, cx: &mut Context<Self>) {
         match source {
-            Source::Spotify => self.send_spotify(spotify::Command::Transport("prevTrack"), cx),
+            Source::Spotify => self.skip_spotify(false, cx),
             Source::YouTube => self.send_youtube(youtube::Command::Previous, cx),
             Source::Media => self.send_media(media::Command::Previous, cx),
         }
@@ -370,23 +401,28 @@ impl Home {
 
     pub fn player_next(&mut self, source: Source, cx: &mut Context<Self>) {
         match source {
-            Source::Spotify => self.send_spotify(spotify::Command::Transport("nextTrack"), cx),
+            Source::Spotify => self.skip_spotify(true, cx),
             Source::YouTube => self.send_youtube(youtube::Command::Next, cx),
             Source::Media => self.send_media(media::Command::Next, cx),
         }
     }
 
-    fn player_shuffle(&mut self, source: Source, cx: &mut Context<Self>) {
+    pub fn player_shuffle(&mut self, source: Source, cx: &mut Context<Self>) {
         let shuffle = self.track(source).shuffle;
         match source {
-            Source::Spotify => self.send_spotify(spotify::Command::Shuffle, cx),
+            Source::Spotify => {
+                if let Some(status) = &mut self.spotify_status {
+                    status.next_track_preview = None;
+                }
+                self.send_spotify(spotify::Command::Shuffle, cx);
+            }
             Source::YouTube => self.send_youtube(youtube::Command::Shuffle, cx),
             Source::Media => return,
         }
         self.ui.player.sources[source as usize].shuffle.set(!shuffle);
     }
 
-    fn player_like(&mut self, source: Source, cx: &mut Context<Self>) {
+    pub fn player_like(&mut self, source: Source, cx: &mut Context<Self>) {
         let saved = self.track(source).saved;
         match source {
             Source::Spotify => self.send_spotify(spotify::Command::Like, cx),

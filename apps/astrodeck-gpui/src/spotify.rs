@@ -10,8 +10,10 @@ use std::{
 
 #[derive(Clone)]
 pub enum Command {
-    Refresh,
-    SetVisible(bool),
+    /// `fresh` asks Spotify again even when it answered a moment ago.
+    Status { fresh: bool },
+    /// Drops what is remembered about playback and the queue.
+    Forget,
     Playlists(u32),
     Queue(u32),
     QueuePlay(usize, String, u32),
@@ -22,6 +24,7 @@ pub enum Command {
     PlayPlaylist(String),
     Transport(&'static str),
     Volume(u8),
+    ChangeVolume(i32),
     Seek(u64),
     Shuffle,
     Like,
@@ -46,12 +49,18 @@ pub enum Update {
     AddPlaylists(String, Result<Vec<service::SpotifyAddPlaylist>, String>),
     Artwork(String, Option<Arc<gpui::RenderImage>>),
     Action(Result<(), String>),
+    /// The song a skip leads to.
+    Preview(service::TrackPreview),
+    /// The outcome of a button or slider of the player.
+    Player(Command, Result<(), String>),
     SigningIn(bool),
     ClientConfig(service::SpotifyClientConfigResponse),
 }
 
 pub struct SpotifyJob {
-    commands: mpsc::Sender<Command>,
+    /// Changes happen one after the other, and questions do not hold them up.
+    changes: mpsc::Sender<Command>,
+    questions: mpsc::Sender<Command>,
     pub updates: mpsc::Receiver<Update>,
     pub state: Arc<service::SpotifyState>,
 }
@@ -156,9 +165,31 @@ fn song_lyrics(
     own
 }
 
+/// How messages call a command of the player.
+pub fn name(command: &Command) -> &'static str {
+    match command {
+        Command::Transport("togglePlay") => "Play/Pause",
+        Command::Transport("nextTrack") => "Next",
+        Command::Transport(_) => "Previous",
+        Command::Volume(_) | Command::ChangeVolume(_) => "Volume",
+        Command::Seek(_) => "Seek",
+        Command::Shuffle => "Shuffle",
+        Command::Like => "Like",
+        _ => "Spotify",
+    }
+}
+
 impl SpotifyJob {
     pub fn send(&self, command: Command) -> Result<(), String> {
-        self.commands
+        let worker = match command {
+            Command::Status { .. }
+            | Command::Playlists(_)
+            | Command::Queue(_)
+            | Command::Artwork(_, _)
+            | Command::AddPlaylists(_) => &self.questions,
+            _ => &self.changes,
+        };
+        worker
             .send(command)
             .map_err(|_| "Spotify worker is unavailable".into())
     }
@@ -169,7 +200,8 @@ pub fn start(
     home: Option<PathBuf>,
     preferences: Option<PathBuf>,
 ) -> Result<SpotifyJob, String> {
-    let (commands, rx) = mpsc::channel();
+    let (changes, rx) = mpsc::channel();
+    let (questions, asked) = mpsc::channel();
     let (tx, updates) = mpsc::channel();
     let shared = Arc::new(service::SpotifyState::default());
     let state = shared.clone();
@@ -197,29 +229,12 @@ pub fn start(
                 &state,
             )));
             let signing_in = Arc::new(AtomicBool::new(false));
-            let mut visible = false;
-            loop {
-                let command = match rx.recv_timeout(std::time::Duration::from_secs(2)) {
-                    Ok(command) => command,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if visible {
-                            let _ = tx.send(Update::Status(service::get_status(&state)));
-                        }
-                        continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                };
+            answer(state.clone(), asked, tx.clone());
+            while let Ok(command) = rx.recv() {
                 match command {
-                    Command::SetVisible(value) => visible = value,
-                    Command::Refresh => {
-                        let status = service::get_status(&state);
-                        let authenticated =
-                            status.as_ref().is_ok_and(|status| status.is_authenticated);
-                        let _ = tx.send(Update::Status(status));
-                        if authenticated {
-                            let _ =
-                                tx.send(Update::Playlists(service::list_playlists(&state, 0, 50)));
-                        }
+                    Command::Forget => {
+                        service::invalidate_playback_cache(&state);
+                        service::invalidate_queue_cache(&state);
                     }
                     Command::SaveClientId(client_id) => {
                         let result = service::set_client_id_from_settings(&state, &client_id);
@@ -240,26 +255,6 @@ pub fn start(
                             let _ = tx.send(Update::Status(service::get_status(&state)));
                         }
                         let _ = tx.send(Update::Action(result));
-                    }
-                    Command::Playlists(offset) => {
-                        let _ = tx.send(Update::Playlists(service::list_playlists(
-                            &state, offset, 50,
-                        )));
-                    }
-                    Command::Queue(offset) => {
-                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
-                    }
-                    Command::Artwork(url, max_size) => {
-                        let image = reqwest::blocking::Client::builder()
-                            .timeout(std::time::Duration::from_secs(8))
-                            .build()
-                            .ok()
-                            .and_then(|client| client.get(&url).send().ok())
-                            .filter(|response| response.status().is_success())
-                            .and_then(|response| response.bytes().ok())
-                            .filter(|bytes| bytes.len() <= 4_000_000)
-                            .and_then(|bytes| crate::media::decode_image(&bytes, Some(max_size)));
-                        let _ = tx.send(Update::Artwork(url, image));
                     }
                     Command::QueuePlay(index, id, offset) => {
                         let result = service::play_queue_item(&state, index, &id);
@@ -282,10 +277,6 @@ pub fn start(
                         if failed {
                             let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
                         }
-                    }
-                    Command::AddPlaylists(track) => {
-                        let result = service::list_add_playlists(&state, &track);
-                        let _ = tx.send(Update::AddPlaylists(track, result));
                     }
                     Command::SetPlaylistTrack(playlist, track, add) => {
                         let result = service::set_playlist_track(&state, &playlist, &track, add);
@@ -363,37 +354,18 @@ pub fn start(
                             }
                             Command::Disconnect => service::disconnect(&state),
                             Command::PlayPlaylist(id) => service::play_playlist(&state, &id),
-                            Command::Transport(command) => service::transport(&state, command),
-                            Command::Volume(value) => {
-                                service::set_volume(&state, value, None).map(|_| ())
-                            }
-                            Command::Seek(position) => service::seek(&state, position),
-                            Command::Shuffle => service::toggle_shuffle(&state).map(|_| ()),
-                            Command::Like => {
-                                service::toggle_current_track_saved(&state).map(|_| ())
-                            }
                             Command::StopLocal => {
                                 spotify_desktop::stop(&state);
-                                Ok(())
+                                continue;
                             }
-                            Command::Refresh
-                            | Command::SetVisible(_)
-                            | Command::Playlists(_)
-                            | Command::Queue(_)
-                            | Command::QueuePlay(_, _, _)
-                            | Command::QueueRemove(_, _, _)
-                            | Command::QueueMove(_, _, _, _)
-                            | Command::Artwork(_, _)
-                            | Command::AddPlaylists(_)
-                            | Command::SetPlaylistTrack(_, _, _)
-                            | Command::CreatePlaylistWith(_, _)
-                            | Command::SongLyrics(_, _)
-                            | Command::SaveClientId(_)
-                            | Command::SetAuthMode(_)
-                            | Command::SignIn => unreachable!(),
+                            command => {
+                                let result = play(&state, &command, &tx);
+                                let _ = tx.send(Update::Player(command, result));
+                                continue;
+                            }
                         };
                         if result.is_ok() {
-                            let _ = tx.send(Update::Status(service::get_status(&state)));
+                            let _ = tx.send(Update::Status(service::get_status_fresh(&state)));
                         }
                         let _ = tx.send(Update::Action(result));
                     }
@@ -401,7 +373,69 @@ pub fn start(
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(SpotifyJob { commands, updates, state: shared })
+    Ok(SpotifyJob { changes, questions, updates, state: shared })
+}
+
+/// Does what a button or slider of the player asks.
+fn play(
+    state: &Arc<service::SpotifyState>,
+    command: &Command,
+    updates: &mpsc::Sender<Update>,
+) -> Result<(), String> {
+    match command {
+        Command::Transport(name) => {
+            let direction = match *name {
+                "nextTrack" => Some("next"),
+                "prevTrack" => Some("prev"),
+                _ => None,
+            };
+            let song = direction.and_then(|to| service::apply_optimistic_skip(state, to));
+            if let Some(song) = song {
+                let _ = updates.send(Update::Preview(song));
+            }
+            service::transport(state, name)
+        }
+        Command::Volume(value) => service::set_volume(state, *value, None).map(|_| ()),
+        Command::ChangeVolume(by) => service::adjust_volume(state, *by).map(|_| ()),
+        Command::Seek(position) => service::seek(state, *position),
+        Command::Shuffle => service::toggle_shuffle(state).map(|_| ()),
+        Command::Like => service::toggle_current_track_saved(state).map(|_| ()),
+        _ => Err("Unknown Spotify player command".into()),
+    }
+}
+
+/// Answers questions, in the order they were asked.
+fn answer(
+    state: Arc<service::SpotifyState>,
+    questions: mpsc::Receiver<Command>,
+    updates: mpsc::Sender<Update>,
+) {
+    std::thread::spawn(move || {
+        let covers = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build();
+        while let Ok(question) = questions.recv() {
+            let update = match question {
+                Command::Status { fresh: true } => Update::Status(service::get_status_fresh(&state)),
+                Command::Status { .. } => Update::Status(service::get_status(&state)),
+                Command::Playlists(from) => Update::Playlists(service::list_playlists(&state, from, 50)),
+                Command::Queue(from) => Update::Queue(service::get_queue(&state, from, 50)),
+                Command::AddPlaylists(track) => {
+                    let result = service::list_add_playlists(&state, &track);
+                    Update::AddPlaylists(track, result)
+                }
+                Command::Artwork(url, size) => {
+                    let image =
+                        covers.as_ref().ok().and_then(|client| fetch_artwork(client, &url, size));
+                    Update::Artwork(url, image)
+                }
+                _ => continue,
+            };
+            if updates.send(update).is_err() {
+                break;
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -438,7 +472,7 @@ mod tests {
     fn worker_loads_disconnected_status_without_network() {
         let temp = tempfile::tempdir().unwrap();
         let job = start(temp.path().to_path_buf(), None, None).unwrap();
-        job.send(Command::Refresh).unwrap();
+        job.send(Command::Status { fresh: false }).unwrap();
         let status = next_status(&job).expect("status query should succeed");
         assert!(!status.is_authenticated, "expected disconnected status");
     }
@@ -450,19 +484,5 @@ mod tests {
         job.send(Command::Queue(0)).unwrap();
         let queue = next_queue(&job).expect("queue query should succeed");
         assert!(queue.up_next.is_empty(), "expected empty queue");
-    }
-
-    #[test]
-    fn worker_only_polls_while_visible() {
-        let temp = tempfile::tempdir().unwrap();
-        let job = start(temp.path().to_path_buf(), None, None).unwrap();
-        job.send(Command::SetVisible(true)).unwrap();
-        assert!(next_status(&job).is_ok());
-        job.send(Command::SetVisible(false)).unwrap();
-        assert!(matches!(
-            job.updates
-                .recv_timeout(std::time::Duration::from_millis(2500)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
     }
 }

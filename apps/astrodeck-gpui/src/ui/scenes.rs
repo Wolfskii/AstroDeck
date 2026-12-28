@@ -161,9 +161,9 @@ impl Home {
         let buttons = &crate::teams_plugin().layout.buttons;
         let (reactions, controls): (Vec<_>, Vec<_>) =
             buttons.iter().partition(|button| button.action.starts_with("teams.reaction."));
-        let run = |action: &'static str| {
+        let run = |action: &'static str, label: &'static str| {
             move |home: &mut Home, cx: &mut Context<Home>| {
-                home.run_teams_action(action.trim_start_matches("teams."), cx);
+                home.run_action(action, label, None, cx);
                 if !home.teams_status.is_connected {
                     match action {
                         "teams.toggleMute" => home.ui.scenes.muted ^= true,
@@ -178,7 +178,7 @@ impl Home {
             .map(|button| {
                 let scale = self.button_scale(&button.action, 0.94);
                 let group = SharedString::from(format!("group-{}", button.action));
-                self.deck_button(&button.action, run(&button.action), cx)
+                self.deck_button(&button.action, run(&button.action, &button.label), cx)
                     .group(group.clone())
                     .flex_none()
                     .min_w(px(152.))
@@ -210,7 +210,7 @@ impl Home {
                 let look = self.call_button(&button.action);
                 let name = look.name.map_or_else(|| button.label.clone(), String::from);
                 let group = SharedString::from(format!("group-{}", button.action));
-                self.deck_button(&button.action, run(&button.action), cx)
+                self.deck_button(&button.action, run(&button.action, &button.label), cx)
                     .group(group.clone())
                     .flex_none()
                     .min_w(px(132.))
@@ -325,9 +325,9 @@ impl Home {
                     "vscode.extensions" => 0xc586c0,
                     _ => 0x4fc1ff,
                 };
-                let action = button.action.clone();
+                let (action, name) = (button.action.clone(), button.label.clone());
                 div().flex().flex_none().items_center().justify_center().w(px(width)).h(px(height)).child(
-                    self.deck_button(&button.action, move |home, cx| home.run_editor_action(action.clone(), cx), cx)
+                    self.deck_button(&button.action, move |home, cx| home.run_action(&action, &name, None, cx), cx)
                         .w(px(width * scale))
                         .h(px(height * scale))
                         .gap(px(8. * scale))
@@ -430,10 +430,10 @@ impl Home {
                 let row = at / columns;
                 let top = row.min(rows) as f32 * height + row.saturating_sub(rows) as f32 * 120.0;
                 let height = if row < rows { height } else { 120.0 };
-                let (action, spec) = (button.action.clone(), button.action_spec.clone());
-                let run = move |home: &mut Home, cx: &mut Context<Home>| match &spec {
-                    Some(spec) => home.run_plugin_action(spec.clone(), cx),
-                    None => home.run_plugin_action_string(action.clone(), cx),
+                let (action, name, spec) =
+                    (button.action.clone(), button.label.clone(), button.action_spec.clone());
+                let run = move |home: &mut Home, cx: &mut Context<Home>| {
+                    home.run_action(&action, &name, spec.as_ref(), cx);
                 };
                 let glow = |blur, opacity| shadow(0., blur, alpha(super::ACCENT, opacity));
                 div()

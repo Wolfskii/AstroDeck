@@ -15,6 +15,33 @@ pub struct Snapshot {
     pub artwork: Option<std::sync::Arc<gpui::RenderImage>>,
 }
 
+impl Snapshot {
+    /// Tells songs apart.
+    pub fn key(&self) -> String {
+        format!("{}\0{}\0{}\0{}", self.source, self.title, self.artist, self.album.as_deref().unwrap_or(""))
+    }
+}
+
+/// What Spotify's own app tells the system.
+#[derive(Debug, Clone)]
+pub struct SystemTrack {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub playing: bool,
+    pub progress_ms: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub artwork: Option<std::sync::Arc<gpui::RenderImage>>,
+}
+
+pub enum Update {
+    /// What plays outside of Spotify.
+    Local(Result<Option<Snapshot>, String>),
+    /// Spotify's own app changed song, started, paused or jumped.
+    Spotify(SystemTrack),
+    Done(Command, Result<(), String>),
+}
+
 #[derive(Clone, Copy)]
 pub enum Command {
     Toggle,
@@ -26,7 +53,7 @@ pub enum Command {
 
 pub struct MediaJob {
     pub commands: Sender<Command>,
-    pub updates: Receiver<Result<Option<Snapshot>, String>>,
+    pub updates: Receiver<Update>,
 }
 
 pub fn start() -> MediaJob {
@@ -40,30 +67,67 @@ pub fn start() -> MediaJob {
                 windows::Win32::System::Com::COINIT_MULTITHREADED,
             );
         }
-        let mut next_poll = Instant::now();
+        let mut spotify = Seen::default();
         loop {
-            let now = Instant::now();
-            if now >= next_poll {
-                if tx.send(read()).is_err() {
-                    break;
-                }
-                next_poll = now + Duration::from_secs(2);
+            if tx.send(Update::Local(read(false))).is_err() {
+                break;
             }
-            let wait = next_poll
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(100));
-            match rx.recv_timeout(wait) {
-                Ok(command) => {
-                    if let Err(error) = control(command) {
-                        let _ = tx.send(Err(format!("Action failed: {error}")));
-                    }
+            if let Ok(Some(track)) = read(true) {
+                if spotify.changed(&track, Instant::now()) {
+                    let track = SystemTrack {
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        playing: track.playing,
+                        progress_ms: track.progress_ms,
+                        duration_ms: track.duration_ms,
+                        artwork: track.artwork,
+                    };
+                    let _ = tx.send(Update::Spotify(track));
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            }
+            match rx.recv_timeout(Duration::from_millis(750)) {
+                Ok(command) => {
+                    let _ = tx.send(Update::Done(command, control(command)));
+                    // The player needs a moment before it reports the change.
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
     });
     MediaJob { commands, updates }
+}
+
+/// The last thing passed on, to tell a change from time going by.
+#[derive(Default)]
+struct Seen(Option<(String, bool, bool, i64, Instant)>);
+
+impl Seen {
+    fn changed(&mut self, track: &Snapshot, now: Instant) -> bool {
+        let song = format!("{}\0{}\0{}", track.title, track.artist, track.album.as_deref().unwrap_or(""));
+        let cover = track.artwork.is_some();
+        if let Some((last_song, last_playing, last_cover, last_ms, at)) = &self.0 {
+            let same = *last_song == song && *last_playing == track.playing && *last_cover == cover;
+            let jumped = track.progress_ms.is_some_and(|ms| {
+                let passed = now.duration_since(*at).as_millis() as i64;
+                let delta = ms - (last_ms + if *last_playing { passed } else { 0 });
+                let behind = *last_playing && (-5000..0).contains(&delta);
+                *last_ms >= 2500 && ms <= 1500 || !behind && delta.abs() >= 4000
+            });
+            if same && !jumped {
+                return false;
+            }
+        }
+        self.0 = Some((song, track.playing, cover, track.progress_ms.unwrap_or(0), now));
+        true
+    }
+}
+
+/// Spotify has a page of its own, so system media leaves it out.
+fn is_spotify(source: &str) -> bool {
+    source.to_ascii_lowercase().contains("spotify")
 }
 
 fn ignored_source(source: &str) -> bool {
@@ -97,7 +161,8 @@ fn extrapolate_position(
 #[cfg(windows)]
 thread_local! {
     static MANAGER: std::cell::RefCell<Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager>> = const { std::cell::RefCell::new(None) };
-    static ARTWORK: std::cell::RefCell<Option<ArtworkCache>> = const { std::cell::RefCell::new(None) };
+    /// The last cover of system media and of Spotify.
+    static ARTWORK: [std::cell::RefCell<Option<ArtworkCache>>; 2] = const { [const { std::cell::RefCell::new(None) }; 2] };
 }
 
 #[cfg(windows)]
@@ -315,6 +380,7 @@ fn read_artwork(
 
 #[cfg(windows)]
 fn select_session(
+    spotify: bool,
 ) -> Result<Option<windows::Media::Control::GlobalSystemMediaTransportControlsSession>, String> {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -338,7 +404,8 @@ fn select_session(
         let Ok(source) = session.SourceAppUserModelId() else {
             continue;
         };
-        if ignored_source(&source.to_string()) {
+        let source = source.to_string();
+        if ignored_source(&source) || is_spotify(&source) != spotify {
             continue;
         }
         let playing = session
@@ -357,9 +424,9 @@ fn select_session(
 }
 
 #[cfg(windows)]
-fn read() -> Result<Option<Snapshot>, String> {
+fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
-    let Some(session) = select_session()? else {
+    let Some(session) = select_session(spotify)? else {
         return Ok(None);
     };
     let properties =
@@ -382,7 +449,8 @@ fn read() -> Result<Option<Snapshot>, String> {
         .map(|s| s.to_string())
         .unwrap_or_default();
     let key = (source.clone(), title.clone(), artist.clone(), album.clone());
-    let artwork = ARTWORK.with(|cache| {
+    let artwork = ARTWORK.with(|caches| {
+        let cache = &caches[usize::from(spotify)];
         let cached = cache.borrow();
         if let Some(entry) = cached.as_ref() {
             if entry.key == key && entry.checked_at.elapsed() < Duration::from_secs(60) {
@@ -464,7 +532,7 @@ fn control(command: Command) -> Result<(), String> {
         }
         .map_err(|e| e.to_string());
     }
-    let session = select_session()?.ok_or("No local media session is available")?;
+    let session = select_session(false)?.ok_or("No local media session is available")?;
     let accepted = futures_lite::future::block_on(async {
         match command {
             Command::Toggle => session.TryTogglePlayPauseAsync(),
@@ -510,14 +578,14 @@ fn output_volume() -> Result<u8, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn mpris_player() -> Result<Option<mpris::Player>, String> {
+fn mpris_player(spotify: bool) -> Result<Option<mpris::Player>, String> {
     let mut finder = mpris::PlayerFinder::new().map_err(|error| error.to_string())?;
     finder.set_player_timeout_ms(500);
     let players = finder.find_all().map_err(|error| error.to_string())?;
     let mut fallback = None;
     for player in players {
         let source = player.identity().unwrap_or_default();
-        if ignored_source(&source) || ignored_source(player.bus_name()) {
+        if ignored_source(&source) || ignored_source(player.bus_name()) || is_spotify(&source) != spotify {
             continue;
         }
         if player.get_playback_status().ok() == Some(mpris::PlaybackStatus::Playing) {
@@ -602,8 +670,8 @@ fn mpris_artwork(url: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
 }
 
 #[cfg(target_os = "linux")]
-fn read() -> Result<Option<Snapshot>, String> {
-    let Some(player) = mpris_player()? else {
+fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
+    let Some(player) = mpris_player(spotify)? else {
         return Ok(None);
     };
     let source = player.identity().to_owned();
@@ -650,7 +718,7 @@ fn read() -> Result<Option<Snapshot>, String> {
 
 #[cfg(target_os = "linux")]
 fn control(command: Command) -> Result<(), String> {
-    let player = mpris_player()?.ok_or("No MPRIS media player is available")?;
+    let player = mpris_player(false)?.ok_or("No MPRIS media player is available")?;
     let result = match command {
         Command::Toggle => player.play_pause().map_err(|error| error.to_string()),
         Command::Previous => player.previous().map_err(|error| error.to_string()),
@@ -736,7 +804,7 @@ fn mac_artwork(cover: &image::DynamicImage) -> Option<std::sync::Arc<gpui::Rende
 }
 
 #[cfg(target_os = "macos")]
-fn read() -> Result<Option<Snapshot>, String> {
+fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
     use media_remote::prelude::Subscription;
     MAC_NOW_PLAYING.with(|slot| {
         if slot.borrow().is_none() {
@@ -753,7 +821,7 @@ fn read() -> Result<Option<Snapshot>, String> {
             .clone()
             .or_else(|| info.bundle_name.clone())
             .unwrap_or_default();
-        if ignored_source(&source) {
+        if ignored_source(&source) || is_spotify(&source) != spotify {
             return Ok(None);
         }
         let playing = info.is_playing.unwrap_or(false);
@@ -804,7 +872,7 @@ fn control(command: Command) -> Result<(), String> {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn read() -> Result<Option<Snapshot>, String> {
+fn read(_: bool) -> Result<Option<Snapshot>, String> {
     Err("System media is not available on this platform yet".into())
 }
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -845,6 +913,32 @@ mod tests {
     }
 
     #[test]
+    fn time_going_by_is_no_change_but_a_jump_is() {
+        let track = |title: &str, playing, ms| Snapshot {
+            source: "Spotify.exe".into(),
+            title: title.into(),
+            artist: String::new(),
+            album: None,
+            playing,
+            progress_ms: Some(ms),
+            duration_ms: None,
+            volume: None,
+            artwork: None,
+        };
+        let (mut seen, start) = (Seen::default(), Instant::now());
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(seen.changed(&track("One", true, 10_000), at(0)));
+        assert!(!seen.changed(&track("One", true, 15_000), at(5)));
+        // Reports can lag behind.
+        assert!(!seen.changed(&track("One", true, 10_000), at(4)));
+        assert!(seen.changed(&track("One", true, 60_000), at(6)));
+        assert!(seen.changed(&track("One", false, 60_000), at(6)));
+        assert!(!seen.changed(&track("One", false, 60_000), at(60)));
+        assert!(seen.changed(&track("One", false, 0), at(61)));
+        assert!(seen.changed(&track("Two", false, 0), at(61)));
+    }
+
+    #[test]
     fn extrapolated_position_respects_play_state_and_duration() {
         assert_eq!(extrapolate_position(1000, Some(5000), true, 3000), 4000);
         assert_eq!(extrapolate_position(1000, Some(5000), true, 9000), 5000);
@@ -875,7 +969,7 @@ mod tests {
                 windows::Win32::System::Com::COINIT_MULTITHREADED,
             );
         }
-        assert!(read().is_ok());
+        assert!(read(false).is_ok() && read(true).is_ok());
     }
 
     #[cfg(windows)]

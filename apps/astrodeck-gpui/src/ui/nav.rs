@@ -124,7 +124,7 @@ impl Home {
             self.ui.sheets.close();
             self.show(self.scene_page(&self.scene), cx);
         } else if self.scene == "spotify" {
-            self.refresh_spotify();
+            self.ask_spotify(true);
         }
         let website = match self.page {
             Page::Settings => self.ui.nav.website.is_some(),
