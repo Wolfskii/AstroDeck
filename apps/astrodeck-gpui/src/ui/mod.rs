@@ -135,7 +135,15 @@ impl Home {
             .font_family("Segoe UI")
             .text_size(px(rem(1.0)))
             .text_color(rgb(TEXT))
-            .bg(rgb(background))
+            // On Windows the app is drawn above the website, which shows where nothing is painted.
+            .map(|page| {
+                if self.websites.on_screen() {
+                    let side = div().absolute().top_0().left_0().bottom_0().w(px(NAV_WIDTH));
+                    page.child(side.bg(rgb(background)))
+                } else {
+                    page.bg(rgb(background))
+                }
+            })
             .children(scene)
             .child(
                 div()
@@ -157,7 +165,7 @@ impl Home {
 impl Home {
     /// The website itself is a window of its own on top of this; here is only what went wrong.
     fn website_view(&self) -> AnyElement {
-        div().flex().size_full().pl(px(NAV_WIDTH)).child(centered_note(&self.webview_error)).into_any_element()
+        div().flex().size_full().pl(px(NAV_WIDTH)).child(centered_note(&self.websites.error)).into_any_element()
     }
 }
 

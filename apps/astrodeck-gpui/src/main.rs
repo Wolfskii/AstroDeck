@@ -29,6 +29,7 @@ mod tray;
 mod ui;
 mod updater;
 mod weather;
+mod websites;
 mod window_ops;
 mod youtube;
 
@@ -211,10 +212,7 @@ struct Home {
     audio_sender: Option<mpsc::Sender<audio_viz::AudioVizFrame>>,
     audio_frame: Option<audio_viz::AudioVizFrame>,
     audio_capture_active: bool,
-    #[cfg(any(windows, target_os = "macos"))]
-    webview: Option<wry::WebView>,
-    webview_url: Option<String>,
-    webview_error: String,
+    websites: websites::Websites,
     update_info: Option<updater::AppUpdateInfo>,
     update_check_result: Option<Receiver<Result<updater::AppUpdateInfo, String>>>,
     update_install_result: Option<Receiver<Result<(), String>>>,
@@ -1335,139 +1333,7 @@ impl Home {
     /// Takes in what the background workers reported since the last frame.
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_pending_fullscreen(window);
-        let requested_custom_url = match self.page {
-            Page::CustomView(index) => self
-                .preferences
-                .custom_views
-                .get(index)
-                .map(|view| view.url.clone()),
-            _ => None,
-        };
-        let custom_url =
-            requested_custom_url.and_then(|url| match settings::normalize_custom_url(&url) {
-                Ok(url) => Some(url),
-                Err(error) => {
-                    self.webview_error = error;
-                    None
-                }
-            });
-        #[cfg(any(windows, target_os = "macos"))]
-        {
-            if let Some(url) = custom_url.as_deref() {
-                if self.webview_url.as_deref() != Some(url) {
-                    self.webview = None;
-                    self.webview_url = None;
-                    self.webview_error.clear();
-                    let bounds = window.bounds();
-                    let size = wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
-                        size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 120.0).max(1.0),
-                            f32::from(bounds.size.height).max(1.0),
-                        )
-                        .into(),
-                    };
-                    match wry::WebViewBuilder::new()
-                        .with_url(url)
-                        .with_bounds(size)
-                        .build_as_child(window)
-                    {
-                        Ok(webview) => {
-                            self.webview = Some(webview);
-                            self.webview_url = Some(url.to_string());
-                        }
-                        Err(error) => {
-                            self.webview_error = format!("Could not open website: {error}")
-                        }
-                    }
-                }
-                if let Some(webview) = &self.webview {
-                    let bounds = window.bounds();
-                    let _ = webview.set_bounds(wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
-                        size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 120.0).max(1.0),
-                            f32::from(bounds.size.height).max(1.0),
-                        )
-                        .into(),
-                    });
-                }
-            } else {
-                self.webview = None;
-                self.webview_url = None;
-            }
-        }
-        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-        if custom_url.is_some() {
-            self.webview_error = "Embedded websites are unavailable on this platform.".into();
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(url) = custom_url.as_deref() {
-            let parent = x11_webview_parent(window);
-            if parent.is_none() {
-                self.webview = None;
-                self.webview_url = None;
-                self.webview_error =
-                    "Embedded websites on Linux currently require an X11 session.".into();
-            } else if !gtk::is_initialized_main_thread() {
-                match gtk::init() {
-                    Ok(()) => self.webview_error.clear(),
-                    Err(error) => {
-                        self.webview = None;
-                        self.webview_url = None;
-                        self.webview_error = format!("Could not initialize WebKitGTK: {error}");
-                    }
-                }
-            }
-            if parent.is_some() && gtk::is_initialized_main_thread() {
-                self.webview_error.clear();
-                if self.webview_url.as_deref() != Some(url) {
-                    self.webview = None;
-                    self.webview_url = None;
-                    self.webview_error.clear();
-                    let bounds = window.bounds();
-                    let size = wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
-                        size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 120.0).max(1.0),
-                            f32::from(bounds.size.height).max(1.0),
-                        )
-                        .into(),
-                    };
-                    match wry::WebViewBuilder::new()
-                        .with_url(url)
-                        .with_bounds(size)
-                        .build_as_child(parent.as_ref().expect("X11 parent was validated"))
-                    {
-                        Ok(webview) => {
-                            self.webview = Some(webview);
-                            self.webview_url = Some(url.to_string());
-                        }
-                        Err(error) => {
-                            self.webview_error = format!("Could not open website: {error}")
-                        }
-                    }
-                }
-                if let Some(webview) = &self.webview {
-                    let bounds = window.bounds();
-                    let _ = webview.set_bounds(wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
-                        size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 120.0).max(1.0),
-                            f32::from(bounds.size.height).max(1.0),
-                        )
-                        .into(),
-                    });
-                    let _ = gtk::main_iteration_do(false);
-                }
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if custom_url.is_none() {
-            self.webview = None;
-            self.webview_url = None;
-            self.webview_error.clear();
-        }
+        self.sync_websites(window, cx);
         self.sync_audio_capture(self.page == Page::Home && self.preferences.audio_visualizer);
         if let Some(rx) = &self.audio_updates {
             while let Ok(frame) = rx.try_recv() {
@@ -1985,7 +1851,7 @@ impl Home {
                     if view.audio_capture_active {
                         Duration::from_millis(33)
                     } else if home_wave_active
-                        || (cfg!(target_os = "linux") && view.webview.is_some())
+                        || (cfg!(target_os = "linux") && view.websites.any())
                     {
                         Duration::from_millis(16)
                     } else if view.preferences.scene_background != "off"
@@ -1999,7 +1865,6 @@ impl Home {
                                 | Page::Teams
                                 | Page::YouTube
                                 | Page::Spotify
-                                | Page::CustomView(_)
                                 | Page::Plugin(_)
                         )
                     {
@@ -2147,10 +2012,7 @@ impl Home {
             audio_sender: None,
             audio_frame: None,
             audio_capture_active: false,
-            #[cfg(any(windows, target_os = "macos"))]
-            webview: None,
-            webview_url: None,
-            webview_error: String::new(),
+            websites: Default::default(),
             update_info: None,
             update_check_result: None,
             update_install_result: None,
