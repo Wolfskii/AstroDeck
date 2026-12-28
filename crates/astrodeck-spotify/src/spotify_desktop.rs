@@ -8,8 +8,7 @@ use librespot_core::session::Session;
 use librespot_core::spclient::CLIENT_TOKEN;
 use librespot_core::{SpotifyId, SpotifyUri};
 use librespot_metadata::audio::UniqueFields;
-use librespot_playback::audio_backend;
-use librespot_playback::config::{AudioFormat, PlayerConfig, VolumeCtrl};
+use librespot_playback::config::{PlayerConfig, VolumeCtrl};
 use librespot_playback::mixer::{self, Mixer, MixerConfig};
 use librespot_playback::player::{Player, PlayerEvent};
 use librespot_protocol::playlist4_external::{
@@ -1110,9 +1109,6 @@ fn start_player(
     let mixer = mixer_builder(MixerConfig::default()).map_err(player_start_error)?;
     mixer.set_volume(percent_to_volume(volume_percent));
 
-    let sink_builder = audio_backend::find(None)
-        .ok_or_else(|| player_start_error("audio output is unavailable"))?;
-    let audio_format = AudioFormat::default();
     let mut player_config = PlayerConfig::default();
     player_config.position_update_interval = Some(Duration::from_secs(1));
 
@@ -1120,7 +1116,7 @@ fn start_player(
         player_config,
         session,
         mixer.get_soft_volume(),
-        move || sink_builder(None, audio_format),
+        || Box::new(crate::speaker::Speaker::new(astrodeck_audio::default_output)),
     );
     let mut events = player.get_player_event_channel();
     let playback = spotify.desktop_playback.clone();

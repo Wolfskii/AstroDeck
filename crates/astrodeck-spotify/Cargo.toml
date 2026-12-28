@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+astrodeck-audio = { path = "../astrodeck-audio" }
 base64 = "0.22"
 bytes = "1"
 futures-util = "0.3"

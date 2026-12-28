@@ -1,5 +1,6 @@
+use astrodeck_audio::{Output, Pick, CHECK_EVERY};
 use rand::Rng;
-use rodio::{Decoder, OutputStreamBuilder, Sink};
+use rodio::{Decoder, Sink, Source};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::sync::{
@@ -145,71 +146,106 @@ fn ensure_audio_worker(state: &YouTubeMusicState) -> Result<Sender<AudioCommand>
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new()
         .name("youtube-audio".to_string())
-        .spawn(move || audio_worker(receiver))
+        .spawn(move || audio_worker(receiver, astrodeck_audio::default_output))
         .map_err(|error| format!("Audio worker could not start: {error}"))?;
     *guard = Some(sender.clone());
     Ok(sender)
 }
 
-fn audio_worker(receiver: mpsc::Receiver<AudioCommand>) {
-    let Ok(output_stream) = OutputStreamBuilder::open_default_stream() else {
-        while let Ok(command) = receiver.recv() {
-            match command {
-                AudioCommand::Play { result, .. } | AudioCommand::Seek { result, .. } => {
-                    let _ = result.send(Err("Audio output could not be opened.".to_string()));
-                }
-                _ => {}
+/// The song that is loaded, and enough to start it again on another output.
+struct Loaded {
+    bytes: Arc<[u8]>,
+    sink: Sink,
+    /// Where `sink` began in the song.
+    from: Duration,
+}
+
+impl Loaded {
+    fn new(bytes: Arc<[u8]>, from: Duration, volume: f32, output: &Output) -> Result<Self, String> {
+        let mut source = Decoder::try_from(Cursor::new(bytes.clone()))
+            .map_err(|error| format!("YouTube Music audio could not be decoded: {error}"))?;
+        if !from.is_zero() {
+            source
+                .try_seek(from)
+                .map_err(|error| format!("Could not seek YouTube Music audio: {error}"))?;
+        }
+        let sink = Sink::connect_new(output.mixer());
+        sink.set_volume(volume);
+        sink.append(source);
+        Ok(Self { bytes, sink, from })
+    }
+
+    /// Goes on where it was, on another output.
+    fn moved(&self, output: &Output) -> Result<Self, String> {
+        let next = Self::new(
+            self.bytes.clone(),
+            self.from + self.sink.get_pos(),
+            self.sink.volume(),
+            output,
+        )?;
+        if self.sink.is_paused() {
+            next.sink.pause();
+        }
+        Ok(next)
+    }
+}
+
+fn audio_worker(receiver: mpsc::Receiver<AudioCommand>, pick: Pick) {
+    let mut output: Option<Output> = None;
+    let mut song: Option<Loaded> = None;
+    loop {
+        let command = match receiver.recv_timeout(CHECK_EVERY) {
+            Ok(command) => Some(command),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        // Another output became the default, or this one went away.
+        if output.as_mut().is_some_and(Output::moved) {
+            if let Ok(next) = Output::open(pick) {
+                song = song
+                    .filter(|song| !song.sink.empty())
+                    .and_then(|song| song.moved(&next).ok());
+                output = Some(next);
             }
         }
-        return;
-    };
-    let mut sink: Option<Sink> = None;
-    while let Ok(command) = receiver.recv() {
         match command {
-            AudioCommand::Play {
-                bytes,
-                volume,
-                result,
-            } => {
-                let decoded = Decoder::try_from(Cursor::new(bytes))
-                    .map_err(|error| format!("YouTube Music audio could not be decoded: {error}"));
-                match decoded {
-                    Ok(source) => {
-                        let player = Sink::connect_new(output_stream.mixer());
-                        player.set_volume(f32::from(volume) / 100.0);
-                        player.append(source);
-                        player.play();
-                        sink = Some(player);
-                        let _ = result.send(Ok(()));
-                    }
-                    Err(error) => {
-                        let _ = result.send(Err(error));
-                    }
+            None => {}
+            Some(AudioCommand::Play { bytes, volume, result }) => {
+                let opened = match output.take() {
+                    Some(output) => Ok(output),
+                    None => Output::open(pick),
+                };
+                let loaded = opened.and_then(|opened| {
+                    let output = output.insert(opened);
+                    Loaded::new(bytes.into(), Duration::ZERO, f32::from(volume) / 100.0, output)
+                });
+                let _ = result.send(loaded.map(|loaded| song = Some(loaded)));
+            }
+            Some(AudioCommand::Pause) => {
+                if let Some(song) = &song {
+                    song.sink.pause();
                 }
             }
-            AudioCommand::Pause => {
-                if let Some(player) = sink.as_ref() {
-                    player.pause();
+            Some(AudioCommand::Resume) => {
+                if let Some(song) = &song {
+                    song.sink.play();
                 }
             }
-            AudioCommand::Resume => {
-                if let Some(player) = sink.as_ref() {
-                    player.play();
+            Some(AudioCommand::Volume(volume)) => {
+                if let Some(song) = &song {
+                    song.sink.set_volume(f32::from(volume) / 100.0);
                 }
             }
-            AudioCommand::Volume(volume) => {
-                if let Some(player) = sink.as_ref() {
-                    player.set_volume(f32::from(volume) / 100.0);
-                }
-            }
-            AudioCommand::Seek { position, result } => {
-                let outcome = sink
-                    .as_ref()
+            Some(AudioCommand::Seek { position, result }) => {
+                let outcome = song
+                    .as_mut()
                     .ok_or_else(|| "YouTube Music has no active audio.".to_string())
-                    .and_then(|player| {
-                        player
+                    .and_then(|song| {
+                        song.sink
                             .try_seek(position)
-                            .map_err(|error| format!("Could not seek YouTube Music audio: {error}"))
+                            .map_err(|error| format!("Could not seek YouTube Music audio: {error}"))?;
+                        song.from = Duration::ZERO;
+                        Ok(())
                     });
                 let _ = result.send(outcome);
             }
@@ -1015,5 +1051,26 @@ mod tests {
             serde_json::from_str(r#"{"profileName":"Guest","savedTracks":[],"playlists":[]}"#)
                 .unwrap();
         assert!(library.playlist_tracks.is_empty());
+    }
+
+    #[test]
+    #[ignore = "needs the internet and two audio outputs"]
+    fn a_song_goes_on_where_it_was_on_another_output() {
+        use rodio::cpal::{self, traits::HostTrait};
+        let first = || cpal::default_host().output_devices().ok()?.next();
+        let second = || cpal::default_host().output_devices().ok()?.nth(1);
+        let state = YouTubeMusicState::default();
+        let song = search(&state, "Never Gonna Give You Up").unwrap().remove(0);
+        let (_, bytes) = runtime().block_on(state.api.load_audio(&song.video_id)).unwrap();
+        let output = Output::open(first).unwrap();
+        let song = Loaded::new(bytes.into(), Duration::from_secs(30), 0.0, &output).unwrap();
+        thread::sleep(Duration::from_secs(1));
+        let other = Output::open(second).unwrap();
+        let moved = song.moved(&other).unwrap();
+        drop((song, output));
+        assert!((30.5..32.0).contains(&moved.from.as_secs_f64()), "{:?}", moved.from);
+        thread::sleep(Duration::from_secs(1));
+        assert!((0.5..1.5).contains(&moved.sink.get_pos().as_secs_f64()), "{:?}", moved.sink.get_pos());
+        assert!(!moved.sink.empty() && !moved.sink.is_paused());
     }
 }

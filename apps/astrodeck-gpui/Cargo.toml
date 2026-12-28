@@ -57,6 +57,8 @@ astrodeck-spotify = { path = "../../crates/astrodeck-spotify" }
 fontdue = "0.9.5"
 glow = "0.16"
 glutin = "0.32"
+log = "0.4"
+env_logger = "0.11"
 
 [dev-dependencies]
 gpui = { version = "0.2.2", features = ["test-support"] }

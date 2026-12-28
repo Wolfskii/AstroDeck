@@ -231,6 +231,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "astrodeck-audio"
+version = "0.2.7"
+dependencies = [
+ "log",
+ "rodio",
+]
+
+[[package]]
 name = "astrodeck-core"
 version = "0.2.7"
 dependencies = [
@@ -250,6 +258,7 @@ dependencies = [
 name = "astrodeck-spotify"
 version = "0.2.7"
 dependencies = [
+ "astrodeck-audio",
  "base64 0.22.1",
  "bytes",
  "futures-util",
@@ -273,6 +282,7 @@ dependencies = [
 name = "astrodeck-youtube"
 version = "0.2.7"
 dependencies = [
+ "astrodeck-audio",
  "rand 0.8.5",
  "rodio",
  "serde",

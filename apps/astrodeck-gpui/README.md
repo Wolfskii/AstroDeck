@@ -27,7 +27,8 @@ Pass `-- --show` to open the window even when the app is set to start in the tra
   text field does, and leaving the field gives the focus back.
 - **Players.** Buttons answer at once and fall back when a service refuses the
   change. Spotify's own app is followed through the system's media session, so a
-  song change shows before Spotify's web API reports it.
+  song change shows before Spotify's web API reports it. Music that AstroDeck plays
+  itself moves along when another audio output becomes the system's default.
 - **Websites.** Each opens in a web view inside the window and stays loaded for
   five minutes after leaving it.
 

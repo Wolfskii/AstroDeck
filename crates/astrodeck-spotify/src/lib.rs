@@ -2,3 +2,4 @@
 
 pub mod spotify;
 pub mod spotify_desktop;
+mod speaker;
