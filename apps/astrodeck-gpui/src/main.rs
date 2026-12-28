@@ -8,6 +8,8 @@ mod audio_viz;
 mod autostart;
 mod detection;
 mod editor;
+#[cfg(windows)]
+mod focus;
 mod icons;
 mod locale;
 mod log_bus;
@@ -150,8 +152,9 @@ struct Home {
     weather_status: String,
     plugins: Vec<astrodeck_core::PluginConfig>,
     plugin_refresh: Option<Receiver<Vec<astrodeck_core::PluginConfig>>>,
-    auto_scene_updates: Option<Receiver<Option<String>>>,
-    media_presence: Option<mpsc::SyncSender<(bool, bool)>>,
+    scenes: detection::Scenes,
+    /// The scene that is on. Other pages, like Performance, open in front of it.
+    scene: String,
     action_result: Option<Receiver<Result<(), String>>>,
     action_status: String,
     media_job: Option<media::MediaJob>,
@@ -171,7 +174,11 @@ struct Home {
     autostart_result: Option<Receiver<Result<bool, String>>>,
     focus: Option<gpui::FocusHandle>,
     tray_available: bool,
-    pending_fullscreen: bool,
+    /// False while the window is in the tray.
+    shown: bool,
+    /// What `keep_window` should do with the window next.
+    wish: Option<Wish>,
+    geometry: Option<window_ops::Geometry>,
     youtube_job: Option<youtube::YouTubeJob>,
     youtube_status: Option<astrodeck_youtube::YouTubeStatus>,
     youtube_lyrics_provider_order: Vec<String>,
@@ -222,6 +229,15 @@ struct Home {
     location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
     location_matches: Vec<weather::Place>,
     location_error: String,
+}
+
+/// Showing and hiding wait until nothing holds on to the app, see `window_ops`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wish {
+    Show,
+    Hide,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Quit,
 }
 
 struct WeatherJob {
@@ -527,16 +543,6 @@ impl Home {
         }
         cx.notify();
     }
-    fn show_youtube(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened YouTube Music");
-        self.page = Page::YouTube;
-        self.pause_teams();
-        self.pause_sampling();
-        self.plugin_image_updates = None;
-        self.ensure_youtube();
-        cx.notify();
-    }
-
     fn ensure_youtube(&mut self) {
         if !self.live {
             return;
@@ -595,7 +601,10 @@ impl Home {
             let preferences = settings::path();
             if let Some(base) = preferences.as_ref().and_then(|path| path.parent()) {
                 match spotify::start(base.to_path_buf(), dirs::home_dir(), preferences.clone()) {
-                    Ok(job) => self.spotify_job = Some(job),
+                    Ok(job) => {
+                        self.scenes.set_spotify(job.state.clone());
+                        self.spotify_job = Some(job);
+                    }
                     Err(error) => self.spotify_message = error,
                 }
             } else {
@@ -603,21 +612,6 @@ impl Home {
             }
         }
     }
-    fn show_spotify(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened Spotify");
-        self.page = Page::Spotify;
-        self.pause_teams();
-        self.pause_sampling();
-        self.plugin_image_updates = None;
-        self.resume_media();
-        self.ensure_spotify();
-        if self.spotify_job.is_some() {
-            self.send_spotify(spotify::Command::Refresh, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
     fn send_spotify(&mut self, command: spotify::Command, cx: &mut Context<Self>) {
         self.log("Spotify", "Spotify action requested");
         let starts_playback = matches!(
@@ -655,14 +649,6 @@ impl Home {
         cx.notify();
     }
 
-    fn apply_pending_fullscreen(&mut self, window: &Window) {
-        if self.pending_fullscreen && window_ops::is_visible(window) {
-            self.pending_fullscreen = false;
-            if !window.is_fullscreen() {
-                window.toggle_fullscreen();
-            }
-        }
-    }
     fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.autostart_result.is_some() {
             return;
@@ -680,45 +666,76 @@ impl Home {
     /// Switches fullscreen and remembers it for the next start.
     fn set_fullscreen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_fullscreen() != on {
+            self.remember_place(window);
             window.toggle_fullscreen();
         }
         self.save_setting(settings::Change::StartFullscreen(on), cx);
     }
 
-    fn show_settings(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened Settings");
-        self.page = Page::Settings;
-        self.ensure_spotify();
-        self.teams_setup_status = astrodeck_core::teams::setup_status();
-        self.pause_teams();
-        self.pause_sampling();
+    /// Notes where the window is, unless it covers the whole screen.
+    fn remember_place(&mut self, window: &Window) {
+        if self.shown && !window.is_fullscreen() {
+            self.geometry = window_ops::NativeWindow::of(window)
+                .and_then(|native| native.geometry())
+                .or(self.geometry);
+        }
+    }
+
+    fn save_place(&mut self, window: &Window) {
+        self.remember_place(window);
+        if let Some(geometry) = &self.geometry {
+            geometry.save();
+        }
+    }
+
+    fn quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_place(window);
+        if cfg!(windows) {
+            self.wish = Some(Wish::Quit);
+        } else {
+            cx.quit();
+        }
+    }
+
+    /// Opens a page. Which scene is on stays the same; see `select_scene` for that.
+    fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
         self.plugin_image_updates = None;
-        if self.autostart_result.is_none() {
-            self.autostart_enabled = autostart::is_enabled().ok();
+        if page != Page::Performance {
+            self.pause_sampling();
+        }
+        match page {
+            Page::Performance => self.resume_sampling(),
+            Page::Spotify => self.refresh_spotify(),
+            Page::Editor => self.action_status.clear(),
+            Page::AiStatus => {
+                self.refresh_ai_sessions(cx);
+                self.refresh_ai_usage(false, cx);
+            }
+            Page::Settings => {
+                if self.live {
+                    self.teams_setup_status = astrodeck_core::teams::setup_status();
+                    if self.autostart_result.is_none() {
+                        self.autostart_enabled = autostart::is_enabled().ok();
+                    }
+                }
+            }
+            Page::Plugin(_) => {
+                self.action_status.clear();
+                self.plugin_images.clear();
+                self.resume_plugin_images();
+            }
+            _ => {}
         }
         cx.notify();
     }
 
-    fn show_ai_status(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened AI status");
-        self.page = Page::AiStatus;
-        self.pause_teams();
-        self.pause_sampling();
-        self.plugin_image_updates = None;
-        self.refresh_ai_sessions(cx);
-        self.refresh_ai_usage(false, cx);
-        cx.notify();
-    }
-
-    fn show_custom_view(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index >= self.preferences.custom_views.len() {
-            return;
+    fn refresh_spotify(&mut self) {
+        if let Some(job) = &self.spotify_job {
+            if let Err(error) = job.send(spotify::Command::Refresh) {
+                self.spotify_message = error;
+            }
         }
-        self.page = Page::CustomView(index);
-        self.pause_teams();
-        self.pause_sampling();
-        self.plugin_image_updates = None;
-        cx.notify();
     }
 
     fn check_for_updates(&mut self, cx: &mut Context<Self>) {
@@ -932,36 +949,14 @@ impl Home {
         self.save_setting(settings::Change::ClockLocation(place), cx);
     }
 
-    fn resume_teams(&mut self) {
-        if !self.live {
-            return;
-        }
-        if self.page != Page::Teams || self.teams_job.is_some() {
-            return;
-        }
+    fn start_teams(&mut self) {
         match teams::start() {
-            Ok(job) => {
-                self.teams_job = Some(job);
-                self.teams_error.clear();
-            }
+            Ok(job) => self.teams_job = Some(job),
             Err(error) => {
+                self.log_error("Teams", format!("Could not connect to Teams: {error}"));
                 self.teams_error = error;
             }
         }
-    }
-
-    fn pause_teams(&mut self) {
-        self.teams_job = None;
-        self.teams_status = astrodeck_core::teams::TeamsStatus::default();
-    }
-
-    fn show_teams(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened Microsoft Teams");
-        self.page = Page::Teams;
-        self.plugin_image_updates = None;
-        self.pause_sampling();
-        self.resume_teams();
-        cx.notify();
     }
 
     fn run_teams_action(&mut self, action: &str, cx: &mut Context<Self>) {
@@ -993,20 +988,6 @@ impl Home {
             .unwrap_or_default();
         cx.notify();
     }
-    fn resume_media(&mut self) {
-        if !self.live {
-            return;
-        }
-        if self.media_job.is_none() {
-            self.media_job = Some(media::start());
-        }
-    }
-
-    fn pause_media(&mut self) {
-        self.media_job = None;
-        self.media_snapshot = None;
-    }
-
     fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
         let action = match command {
             media::Command::Toggle => "toggle playback",
@@ -1074,15 +1055,6 @@ impl Home {
         self.weather_job = None;
     }
 
-    fn show_performance(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened performance stats");
-        self.page = Page::Performance;
-        self.pause_teams();
-        self.plugin_image_updates = None;
-        self.resume_sampling();
-        cx.notify();
-    }
-
     fn resume_sampling(&mut self) {
         if !self.live {
             return;
@@ -1108,43 +1080,6 @@ impl Home {
         self.snapshot = None;
     }
 
-    fn show_home(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened Home");
-        self.page = Page::Home;
-        self.pause_teams();
-        self.plugin_image_updates = None;
-        self.pause_sampling();
-        cx.notify();
-    }
-
-    fn show_weather(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened Weather");
-        self.page = Page::Weather;
-        self.pause_teams();
-        self.plugin_image_updates = None;
-        self.pause_sampling();
-        cx.notify();
-    }
-
-    fn show_media(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened system media");
-        self.page = Page::Media;
-        self.pause_teams();
-        self.plugin_image_updates = None;
-        self.pause_sampling();
-        cx.notify();
-    }
-
-    fn show_editor(&mut self, cx: &mut Context<Self>) {
-        self.log("Scenes", "Opened VS Code shortcuts");
-        self.page = Page::Editor;
-        self.pause_teams();
-        self.action_status.clear();
-        self.plugin_image_updates = None;
-        self.pause_sampling();
-        cx.notify();
-    }
-
     fn run_editor_action(&mut self, action: String, cx: &mut Context<Self>) {
         self.log("VS Code", format!("VS Code shortcut: {action}"));
         let (tx, rx) = mpsc::channel();
@@ -1153,21 +1088,6 @@ impl Home {
         });
         self.action_result = Some(rx);
         self.action_status = "Sending shortcut…".into();
-        cx.notify();
-    }
-
-    fn show_plugin(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(plugin) = self.plugins.get(index) {
-            let name = plugin.name.clone();
-            self.log("Scenes", format!("Opened plugin: {name}"));
-        }
-        self.page = Page::Plugin(index);
-        self.pause_teams();
-        self.action_status.clear();
-        self.pause_sampling();
-        self.plugin_images.clear();
-        self.plugin_image_updates = None;
-        self.resume_plugin_images();
         cx.notify();
     }
 
@@ -1224,7 +1144,7 @@ impl Home {
         };
         match namespace {
             "core" => match command {
-                "settings" => self.show_settings(cx),
+                "settings" => self.open_app("settings", cx),
                 "refresh" => {
                     self.resume_plugin_images();
                     self.action_status = "Refreshed".into();
@@ -1239,10 +1159,7 @@ impl Home {
                     cx.notify();
                 }
             },
-            "teams" => {
-                self.show_teams(cx);
-                self.run_teams_action(command, cx);
-            }
+            "teams" => self.run_teams_action(command, cx),
             "vscode" => self.run_editor_action(action, cx),
             "spotify" => {
                 let command = match command {
@@ -1292,7 +1209,6 @@ impl Home {
                         return;
                     }
                 };
-                self.show_media(cx);
                 self.send_media(command, cx);
             }
             _ => {
@@ -1332,9 +1248,10 @@ impl Render for Home {
 impl Home {
     /// Takes in what the background workers reported since the last frame.
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.apply_pending_fullscreen(window);
         self.sync_websites(window, cx);
-        self.sync_audio_capture(self.page == Page::Home && self.preferences.audio_visualizer);
+        self.sync_audio_capture(
+            self.shown && self.page == Page::Home && self.preferences.audio_visualizer,
+        );
         if let Some(rx) = &self.audio_updates {
             while let Ok(frame) = rx.try_recv() {
                 self.audio_frame = Some(frame);
@@ -1349,7 +1266,7 @@ impl Home {
             self.speed_progress = None;
         }
         let youtube_visible =
-            self.youtube_job.is_some() && matches!(self.page, Page::YouTube | Page::Home);
+            self.shown && self.youtube_job.is_some() && matches!(self.page, Page::YouTube | Page::Home);
         if self.youtube_visible != youtube_visible {
             self.youtube_visible = youtube_visible;
             if let Some(job) = &self.youtube_job {
@@ -1374,12 +1291,9 @@ impl Home {
         }
         if let Some(job) = &self.media_job {
             while let Ok(update) = job.updates.try_recv() {
-                if let (Ok(snapshot), Some(media_presence)) = (&update, &self.media_presence) {
-                    let state = match snapshot {
-                        Some(snapshot) => (true, snapshot.playing),
-                        None => (false, false),
-                    };
-                    let _ = media_presence.try_send(state);
+                if let Ok(snapshot) = &update {
+                    let playing = snapshot.as_ref().map(|snapshot| snapshot.playing);
+                    self.scenes.set_media((playing.is_some(), playing.unwrap_or(false)));
                 }
                 match update {
                     Ok(snapshot) => {
@@ -1445,6 +1359,9 @@ impl Home {
                         self.update_prompt = std::mem::take(&mut self.update_ask)
                             && self.preferences.show_update_popups
                             && self.preferences.skipped_update_version.as_ref() != Some(version);
+                        if self.update_prompt {
+                            self.wish = Some(Wish::Show);
+                        }
                     }
                     self.update_info = Some(info);
                 }
@@ -1462,7 +1379,7 @@ impl Home {
         {
             self.update_install_result = None;
             match result {
-                Ok(()) => cx.quit(),
+                Ok(()) => self.quit(window, cx),
                 Err(error) => {
                     self.log_error("Updater", format!("Update install failed: {error}"));
                     self.ui.settings.update_error = Some(error);
@@ -1757,29 +1674,9 @@ impl Home {
                 }
             }
         }
-        if let Some(rx) = &self.auto_scene_updates {
-            let mut latest = None;
-            while let Ok(scene) = rx.try_recv() {
-                latest = Some(scene);
-            }
-            if let Some(scene) = latest {
-                match scene.as_deref() {
-                    Some("teams") if self.page != Page::Teams => self.show_teams(cx),
-                    Some("spotify") if self.page != Page::Spotify => self.show_spotify(cx),
-                    Some("media") if self.page != Page::Media => self.show_media(cx),
-                    Some("vscode") if self.page != Page::Editor => self.show_editor(cx),
-                    Some(id) => {
-                        if let Some(index) = self.plugins.iter().position(|plugin| plugin.id == id)
-                        {
-                            if self.page != Page::Plugin(index) {
-                                self.show_plugin(index, cx);
-                            }
-                        }
-                    }
-                    None if self.page != Page::Home => self.show_home(cx),
-                    _ => {}
-                }
-            }
+        let scene = self.scenes.lock().active.clone();
+        if scene != self.scene {
+            self.scene_changed(scene, cx);
         }
         if let Some(job) = &self.weather_job {
             while let Ok(update) = job.updates.try_recv() {
@@ -1810,24 +1707,6 @@ impl Home {
     }
 }
 
-#[cfg(windows)]
-fn set_window_visible(window: &Window, visible: bool) -> bool {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return false;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return false;
-    };
-    let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
-    unsafe {
-        let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
-    }
-    true
-}
-
 impl Home {
     /// Draws again as often as what is on screen needs.
     fn redraw(cx: &mut Context<Self>) {
@@ -1848,7 +1727,9 @@ impl Home {
                                 .spotify_status
                                 .as_ref()
                                 .is_some_and(|status| status.is_playing));
-                    if view.audio_capture_active {
+                    if !view.shown {
+                        Duration::from_secs(1)
+                    } else if view.audio_capture_active {
                         Duration::from_millis(33)
                     } else if home_wave_active
                         || (cfg!(target_os = "linux") && view.websites.any())
@@ -1918,10 +1799,7 @@ impl Home {
                 }
             });
         }
-        let (scene_tx, auto_scene_updates) = mpsc::sync_channel(4);
-        let (media_presence_tx, media_presence_rx) = mpsc::sync_channel(1);
         if live {
-            detection::start(settings::path(), scene_tx, media_presence_rx);
             Self::redraw(cx);
         }
         let mut home = Home {
@@ -1939,8 +1817,8 @@ impl Home {
             weather_status: "Finding location…".into(),
             plugins: if live { plugins::load_external() } else { Vec::new() },
             plugin_refresh: live.then_some(plugin_refresh),
-            auto_scene_updates: live.then_some(auto_scene_updates),
-            media_presence: live.then_some(media_presence_tx),
+            scenes: detection::Scenes::start(live, settings::path().filter(|_| live)),
+            scene: "clock".into(),
             action_result: None,
             action_status: String::new(),
             media_job: None,
@@ -1964,7 +1842,9 @@ impl Home {
             autostart_result: None,
             focus: Some(cx.focus_handle()),
             tray_available,
-            pending_fullscreen: false,
+            shown: !live || !tray_available,
+            wish: None,
+            geometry: None,
             youtube_job: None,
             youtube_status: None,
             youtube_lyrics_provider_order: if live {
@@ -2021,8 +1901,13 @@ impl Home {
         };
         if live {
             home.resume_weather();
-            home.resume_media();
+            home.media_job = Some(media::start());
+            home.ensure_spotify();
+            home.refresh_spotify();
+            home.ensure_youtube();
+            home.start_teams();
             home.log("App", "AstroDeck started");
+            home.log("Scenes", "Active scene: clock");
             let place = home.preferences.clock_location.clone();
             home.ui.settings.location.update(cx, |input, cx| input.set_text(&place, cx));
             home.update_ask = true;
@@ -2032,91 +1917,190 @@ impl Home {
     }
 }
 
+/// With a tray icon the window starts hidden, and `keep_window` shows it.
 fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
     let preferences = existing_preferences();
-    let hide_taskbar = tray_available && preferences.hide_taskbar_icon;
-    let saved_window = window_ops::SavedWindowState::load();
-    let start_fullscreen = saved_window
-        .map(|state| state.fullscreen)
-        .unwrap_or(preferences.start_fullscreen);
-    let decorated = saved_window
-        .map(|state| state.decorated)
-        .unwrap_or(!start_fullscreen);
-    let default_bounds = Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.)));
-    let bounds = if cfg!(windows) {
-        default_bounds
+    let geometry = window_ops::Geometry::load();
+    let bounds = geometry.filter(|_| cfg!(not(windows))).map_or(
+        Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.))),
+        |place| {
+            Bounds::new(
+                point(px(place.x as f32), px(place.y as f32)),
+                size(px(place.width as f32), px(place.height as f32)),
+            )
+        },
+    );
+    let window_bounds = if cfg!(not(windows)) && preferences.start_fullscreen {
+        WindowBounds::Fullscreen(bounds)
     } else {
-        saved_window
-            .map(|state| {
-                Bounds::new(
-                    point(px(state.x as f32), px(state.y as f32)),
-                    size(px(state.width as f32), px(state.height as f32)),
-                )
-            })
-            .unwrap_or(default_bounds)
+        WindowBounds::Windowed(bounds)
     };
-    let handle = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: decorated.then_some(gpui::TitlebarOptions {
-                    title: Some("AstroDeck".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| {
-                if let Some(state) = saved_window {
-                    window_ops::restore_geometry(window, state);
+    let options = WindowOptions {
+        window_bounds: Some(window_bounds),
+        titlebar: Some(gpui::TitlebarOptions {
+            title: Some("AstroDeck".into()),
+            ..Default::default()
+        }),
+        show: cfg!(not(windows)),
+        focus: cfg!(not(windows)),
+        ..Default::default()
+    };
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| {
+            let mut home = Home::new(preferences, tray_available, true, cx);
+            home.geometry = geometry;
+            home
+        });
+        if let Some(focus) = view.read(cx).focus.as_ref() {
+            window.focus(focus);
+        }
+        let home = view.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let hides = home.update(cx, |home, _| {
+                home.save_place(window);
+                if home.tray_available {
+                    home.wish = Some(Wish::Hide);
                 }
-                let view = cx.new(|cx| {
-                    let mut home = Home::new(preferences, tray_available, true, cx);
-                    home.pending_fullscreen = start_fullscreen;
-                    home
-                });
-                if let Some(focus) = view.read(cx).focus.as_ref() {
-                    window.focus(focus);
+                home.tray_available
+            });
+            !hides.unwrap_or(false)
+        });
+        view
+    })
+    .expect("open GPUI window")
+}
+
+/// Shows and hides the window, for as long as the app runs. This is separate from the interface
+/// because that does not draw while hidden, and because the system may only be asked to change the
+/// window while nothing holds on to the app.
+#[cfg(windows)]
+async fn keep_window(
+    handle: gpui::WindowHandle<Home>,
+    events: Receiver<tray::Event>,
+    force_show: bool,
+    cx: &mut gpui::AsyncApp,
+) -> gpui::Result<()> {
+    let native = handle.update(cx, |home, window, _| {
+        if force_show || !home.tray_available {
+            home.wish = Some(Wish::Show);
+        } else {
+            home.sync_presence();
+        }
+        window_ops::NativeWindow::of(window).expect("a window on Windows")
+    })?;
+    let saved = handle.read_with(cx, |home, _| home.geometry)?;
+    if window_ops::quiet() {
+        native.cloak();
+    }
+    native.place(saved);
+    focus::install(native.key());
+    let mut maximize = saved.is_some_and(|place| place.maximized);
+    let mut first = true;
+    let mut button_hidden = None;
+    let mut shown_at = None::<Instant>;
+    for tick in 0u64.. {
+        cx.background_executor().timer(Duration::from_millis(if tick == 0 { 0 } else { 100 })).await;
+        let slow = tick % 10 == 0;
+        let news = handle.update(cx, |home, window, cx| {
+            while let Ok(event) = events.try_recv() {
+                home.tray_event(event, window, cx);
+            }
+            // The interface only looks for news when it draws.
+            if slow && (!native.is_visible() || native.is_minimized()) {
+                home.poll(window, cx);
+            }
+            let wish = home.wish.take();
+            match wish {
+                Some(Wish::Show) => {
+                    home.shown = true;
+                    home.ui.backdrop.hidden = false;
+                    home.resume_sampling();
+                    cx.notify();
                 }
-                if hide_taskbar {
-                    let _ = window_ops::set_taskbar_hidden(window, true);
+                Some(Wish::Hide) => {
+                    home.save_place(window);
+                    home.shown = false;
+                    home.ui.backdrop.hidden = true;
+                    home.pause_sampling();
                 }
-                #[cfg(windows)]
-                {
-                    let view = view.downgrade();
-                    let decorated = decorated;
-                    window.on_window_should_close(cx, move |window, cx| {
-                        window_ops::save_geometry(window, window.is_fullscreen(), decorated);
-                        if !tray_available {
-                            return true;
+                Some(Wish::Quit) | None => {}
+            }
+            let hide_button = home.tray_available && home.preferences.hide_taskbar_icon;
+            (wish, text_input::typing(window), home.websites.any(), hide_button)
+        });
+        // Fails while a dialog of the system waits inside the app.
+        let Ok((wish, typing, websites, hide_button)) = news else { continue };
+        focus::set_typing(typing);
+        if slow && websites {
+            focus::cover(native.key());
+        }
+        match wish {
+            Some(Wish::Show) => {
+                native.show(std::mem::take(&mut maximize));
+                if std::mem::take(&mut first) {
+                    let _ = handle.update(cx, |home, window, _| {
+                        if home.preferences.start_fullscreen {
+                            home.remember_place(window);
+                            window.toggle_fullscreen();
                         }
-                        if !set_window_visible(window, false) {
-                            return true;
-                        }
-                        let _ = view.update(cx, |view, cx| {
-                            view.ui.backdrop.hidden = true;
-                            view.pause_sampling();
-                            view.pause_weather();
-                            view.pause_media();
-                            view.pause_teams();
-                            view.plugin_image_updates = None;
-                            cx.notify();
-                        });
-                        false
                     });
                 }
-                #[cfg(not(windows))]
-                {
-                    let decorated = decorated;
-                    window.on_window_should_close(cx, move |window, _cx| {
-                        window_ops::save_geometry(window, window.is_fullscreen(), decorated);
-                        true
-                    });
-                }
-                view
-            },
-        )
-        .expect("open GPUI window");
-    handle
+                shown_at = Some(Instant::now());
+            }
+            Some(Wish::Hide) => native.hide(),
+            Some(Wish::Quit) => return Ok(()),
+            None => {}
+        }
+        tray::WINDOW_SHOWN.store(native.is_visible(), std::sync::atomic::Ordering::Relaxed);
+        // Windows puts the taskbar button back a moment after showing.
+        let settled = shown_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(400));
+        if settled {
+            shown_at = None;
+        }
+        if button_hidden != Some(hide_button) || settled || wish == Some(Wish::Show) {
+            button_hidden = Some(hide_button);
+            native.set_taskbar_hidden(hide_button);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+impl Home {
+    fn tray_event(&mut self, event: tray::Event, window: &mut Window, cx: &mut Context<Self>) {
+        use tray::{Entry, Event};
+        match event {
+            Event::Click if self.shown => {}
+            Event::Click => {
+                self.log("Tray", "Tray icon clicked: showing window");
+                self.show_from_tray(cx);
+            }
+            Event::Action(action) if action == "show" => self.show_from_tray(cx),
+            Event::Action(_) => {}
+            Event::Menu(Entry::Toggle) if self.shown => {
+                self.log("Tray", "Hid AstroDeck window from tray menu");
+                self.wish = Some(Wish::Hide);
+            }
+            Event::Menu(Entry::Toggle) => self.show_from_tray(cx),
+            Event::Menu(Entry::Settings) => {
+                self.log("Tray", "Settings requested from tray menu");
+                self.open_app("settings", cx);
+                self.wish = Some(Wish::Show);
+            }
+            Event::Menu(Entry::Quit) => {
+                self.log("Tray", "Quit requested from tray menu");
+                self.quit(window, cx);
+            }
+        }
+    }
+
+    fn show_from_tray(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Settings {
+            self.leave_settings(cx);
+        }
+        self.wish = Some(Wish::Show);
+        self.log("Tray", format!("Showed AstroDeck window from tray ({})", self.scene));
+    }
 }
 
 fn main() {
@@ -2136,86 +2120,22 @@ fn main() {
         }
         return;
     };
-
-    #[cfg(windows)]
-    let force_show_window = std::env::args().any(|argument| argument == "--show");
     Application::new().with_assets(ui::kit::InlineSvgs).run(move |cx: &mut App| {
         text_input::bind_keys(cx);
         #[cfg(windows)]
         {
-            use std::{cell::RefCell, rc::Rc};
-            let (tx, rx) = mpsc::channel();
-            match tray::start(&IDENTITY, &["Open AstroDeck", "Quit"], tx) {
-                Ok(tray) => {
-                    let window = Rc::new(RefCell::new(None::<gpui::WindowHandle<Home>>));
-                    if force_show_window || !existing_preferences().start_minimized {
-                        *window.borrow_mut() = Some(open_window(cx, true));
-                        cx.activate(true);
-                    }
-                    cx.spawn(async move |cx| {
-                        let _tray = tray;
-                        loop {
-                            while let Ok(event) = rx.try_recv() {
-                                match event {
-                                    event
-                                        if event == tray::Event::Menu(0)
-                                            || event == tray::Event::Action("show".into()) =>
-                                    {
-                                        let window = window.clone();
-                                        let _ = cx.update(|cx| {
-                                            let active =
-                                                window.borrow().as_ref().is_some_and(|handle| {
-                                                    handle
-                                                        .update(cx, |view, window, cx| {
-                                                            set_window_visible(window, true);
-                                                            view.ui.backdrop.hidden = false;
-                                                            view.apply_pending_fullscreen(window);
-                                                            if view.tray_available
-                                                                && view
-                                                                    .preferences
-                                                                    .hide_taskbar_icon
-                                                            {
-                                                                let _ =
-                                                                    window_ops::set_taskbar_hidden(
-                                                                        window, true,
-                                                                    );
-                                                            }
-                                                            view.resume_sampling();
-                                                            view.resume_weather();
-                                                            view.resume_media();
-                                                            view.resume_teams();
-                                                            view.resume_plugin_images();
-                                                            cx.notify();
-                                                            window.activate_window()
-                                                        })
-                                                        .is_ok()
-                                                });
-                                            if !active {
-                                                *window.borrow_mut() = Some(open_window(cx, true));
-                                            }
-                                            cx.activate(true);
-                                        });
-                                    }
-                                    tray::Event::Menu(1) => {
-                                        let _ = cx.update(|cx| cx.quit());
-                                        return;
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            cx.background_executor()
-                                .timer(Duration::from_millis(100))
-                                .await;
-                        }
-                    })
-                    .detach();
-                }
-                Err(error) => {
-                    eprintln!("Could not start tray: {error}");
-                    open_window(cx, false);
-                    cx.activate(true);
-                }
-            }
+            let (tx, events) = mpsc::channel();
+            let tray = tray::start(&IDENTITY, tx)
+                .map_err(|error| eprintln!("Could not start tray: {error}"))
+                .ok();
+            let window = open_window(cx, tray.is_some());
+            let force_show = std::env::args().any(|argument| argument == "--show");
+            cx.spawn(async move |cx| {
+                let _ = keep_window(window, events, force_show, cx).await;
+                drop(tray);
+                let _ = cx.update(|cx| cx.quit());
+            })
+            .detach();
         }
         #[cfg(not(windows))]
         {

@@ -37,6 +37,21 @@ pub enum InputEvent {
 
 impl gpui::EventEmitter<InputEvent> for TextInput {}
 
+thread_local! {
+    static TYPING_IN: std::cell::RefCell<Option<FocusHandle>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the user clicked in a text field and has not left it since.
+#[cfg(windows)]
+pub fn typing(window: &Window) -> bool {
+    TYPING_IN.with_borrow_mut(|field| {
+        if field.as_ref().is_some_and(|field| !field.is_focused(window)) {
+            *field = None;
+        }
+        field.is_some()
+    })
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -80,8 +95,10 @@ impl TextInput {
             self.placeholder = text.to_string().into();
         }
     }
+    /// For a click on the field or what belongs to it: puts the cursor in it, ready to type.
     pub fn focus(&self, window: &mut Window) {
         window.focus(&self.focus_handle);
+        TYPING_IN.set(Some(self.focus_handle.clone()));
     }
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(InputEvent::Submitted);
@@ -187,7 +204,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle);
+        self.focus(window);
         self.is_selecting = true;
 
         if event.modifiers.shift {
@@ -647,6 +664,10 @@ impl Element for TextElement {
         );
         let line = prepaint.line.take().unwrap();
         let focused = focus_handle.is_focused(window);
+        // Another field can get the cursor through the keyboard.
+        if focused && TYPING_IN.with_borrow(Option::is_some) {
+            TYPING_IN.set(Some(focus_handle));
+        }
         let mask = gpui::ContentMask { bounds };
         window.with_content_mask(Some(mask), |window| {
             if let Some(selection) = prepaint.selection.take().filter(|_| focused) {

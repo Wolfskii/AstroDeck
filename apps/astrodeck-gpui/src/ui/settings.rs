@@ -1,6 +1,6 @@
 //! Settings: the section list on the left and one page of cards on the right.
 use super::{glyphs, kit::*, pickers::*, scroll, text::*, SIDE_INSET};
-use crate::{settings::Change, text_input::{InputEvent, TextInput}, Home, Page};
+use crate::{settings::Change, text_input::{InputEvent, TextInput}, Home};
 use gpui::{
     div, prelude::*, px, relative, rgb, AnyElement, Context, Div, Entity, Hsla, RenderImage, ScrollHandle, SharedString,
     Stateful, Window,
@@ -683,14 +683,6 @@ impl Home {
         self.ui.settings.settle = 3;
     }
 
-    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
-        let back = self.ui.nav.last_app.clone();
-        self.open_app(&back, cx);
-        if self.page == Page::Settings {
-            self.show_home(cx);
-        }
-    }
-
     pub fn settings_view(&mut self, view: View, height: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look(window);
         let narrow = view.w <= 720.;
@@ -900,15 +892,8 @@ impl Home {
                 false,
                 window,
                 cx,
-                |home, on, window, cx| {
+                |home, on, _, cx| {
                     home.save_setting(Change::HideTaskbar(on), cx);
-                    if home.tray_available {
-                        if let Err(error) = crate::window_ops::set_taskbar_hidden(window, on) {
-                            home.log_error("Settings", format!("Failed to update taskbar icon: {error}"));
-                            home.ui.settings.error = Some(error);
-                            return;
-                        }
-                    }
                     home.log("Settings", if on {
                         "AstroDeck stays off the Windows taskbar while the window is open"
                     } else {

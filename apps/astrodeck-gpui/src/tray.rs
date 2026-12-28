@@ -2,6 +2,7 @@
 //! first and exits) and a tray icon with a menu. A hidden window on a thread of its own owns both;
 //! what happens in it reaches the app through a channel.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 
@@ -19,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow, TrackPopupMenu,
-    TranslateMessage, IDI_APPLICATION, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+    TranslateMessage, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_LBUTTONUP, WM_NULL,
     WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
@@ -30,23 +31,43 @@ use crate::Identity;
 /// What the tray thread tells the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A second launch asked for this (`--action=create-vial`).
+    /// A second launch asked for this.
     Action(String),
-    /// The tray menu entry with this index (in the order the app gave the labels) was chosen.
-    Menu(usize),
+    /// The icon was clicked.
+    Click,
+    /// This entry of the icon's menu was chosen.
+    Menu(Entry),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    Toggle,
+    Settings,
+    Quit,
+}
+
+/// Whether the window is open, which decides what the first menu entry says.
+pub static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
 const TRAY_MESSAGE: u32 = WM_APP + 1;
-/// Menu command ids start here so that 0 (nothing chosen) is never an entry.
-const FIRST_COMMAND: usize = 100;
+/// The menu; `None` is a line between entries. Command ids are positions plus one, as 0 means that
+/// nothing was chosen.
+const MENU: [Option<Entry>; 4] =
+    [Some(Entry::Toggle), Some(Entry::Settings), None, Some(Entry::Quit)];
+
+fn label(entry: Entry, shown: bool) -> PCWSTR {
+    match entry {
+        Entry::Toggle if shown => w!("Hide AstroDeck"),
+        Entry::Toggle => w!("Show AstroDeck"),
+        Entry::Settings => w!("Settings"),
+        Entry::Quit => w!("Quit AstroDeck"),
+    }
+}
 
 struct State {
     sink: Mutex<Sender<Event>>,
-    labels: Vec<String>,
     tag: usize,
     taskbar_created: u32,
-    /// False when another program (the Desqu shell) shows the icon: this one only receives actions.
-    show_icon: bool,
 }
 
 static STATE: OnceLock<State> = OnceLock::new();
@@ -114,6 +135,7 @@ pub fn forward_action(id: &Identity, action: &str) -> bool {
 
 pub struct Tray {
     hwnd: isize,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Tray {
@@ -127,10 +149,15 @@ impl Drop for Tray {
                 LPARAM(0),
             );
         }
+        // Without waiting, the app can be gone before its icon is.
+        let _ = self.thread.take().map(std::thread::JoinHandle::join);
     }
 }
 
 fn add_icon(hwnd: HWND, tooltip: &str) -> bool {
+    if crate::window_ops::quiet() {
+        return true;
+    }
     // SAFETY: plain shell calls with a fully initialised structure.
     unsafe {
         let mut nid = NOTIFYICONDATAW {
@@ -169,14 +196,17 @@ fn remove_icon(hwnd: HWND) {
     }
 }
 
-fn show_menu(hwnd: HWND, labels: &[String]) {
+fn show_menu(hwnd: HWND) {
     // SAFETY: a popup menu used and destroyed here; the window is brought forward first so that the
     // menu closes when the user clicks elsewhere (documented Shell_NotifyIcon behaviour).
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        for (i, label) in labels.iter().enumerate() {
-            let text = HSTRING::from(label.as_str());
-            let _ = AppendMenuW(menu, MF_STRING, FIRST_COMMAND + i, PCWSTR(text.as_ptr()));
+        let shown = WINDOW_SHOWN.load(Ordering::Relaxed);
+        for (i, entry) in MENU.iter().enumerate() {
+            let _ = match entry {
+                Some(entry) => AppendMenuW(menu, MF_STRING, i + 1, label(*entry, shown)),
+                None => AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()),
+            };
         }
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -192,9 +222,9 @@ fn show_menu(hwnd: HWND, labels: &[String]) {
         );
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        let chosen = cmd.0 as usize;
-        if chosen >= FIRST_COMMAND && chosen < FIRST_COMMAND + labels.len() {
-            send(Event::Menu(chosen - FIRST_COMMAND));
+        let chosen = (cmd.0 as usize).checked_sub(1).and_then(|at| MENU.get(at).copied().flatten());
+        if let Some(entry) = chosen {
+            send(Event::Menu(entry));
         }
     }
 }
@@ -204,12 +234,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     match msg {
         TRAY_MESSAGE => {
             match lparam.0 as u32 {
-                WM_LBUTTONUP => send(Event::Action("show".into())),
-                WM_RBUTTONUP => {
-                    if let Some(state) = state {
-                        show_menu(hwnd, &state.labels);
-                    }
-                }
+                WM_LBUTTONUP => send(Event::Click),
+                WM_RBUTTONUP => show_menu(hwnd),
                 _ => {}
             }
             LRESULT(0)
@@ -234,7 +260,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
-        m if state.is_some_and(|s| s.show_icon && s.taskbar_created == m) => {
+        m if state.is_some_and(|s| s.taskbar_created == m) => {
             // Explorer restarted: its tray is empty again.
             let _ = add_icon(hwnd, TOOLTIP.get().map_or("AstroDeck", String::as_str));
             LRESULT(0)
@@ -246,18 +272,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
 
 static TOOLTIP: OnceLock<String> = OnceLock::new();
 
-/// Starts the tray icon (tooltip = the app's name, menu = `labels`) and the window that receives
-/// actions from second launches.
-pub fn start(id: &Identity, labels: &[&str], events: Sender<Event>) -> Result<Tray, String> {
-    start_with(id, labels, events, true)
-}
-
-fn start_with(
-    id: &Identity,
-    labels: &[&str],
-    events: Sender<Event>,
-    show_icon: bool,
-) -> Result<Tray, String> {
+/// Starts the tray icon (tooltip = the app's name) and the window that receives actions from
+/// second launches.
+pub fn start(id: &Identity, events: Sender<Event>) -> Result<Tray, String> {
     let class = id.window_class();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<isize, String>>();
     let _ = TOOLTIP.set(id.name.to_string());
@@ -266,12 +283,10 @@ fn start_with(
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let _ = STATE.set(State {
         sink: Mutex::new(events),
-        labels: labels.iter().map(|l| l.to_string()).collect(),
         tag: id.data_tag(),
         taskbar_created,
-        show_icon,
     });
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("tray".into())
         .spawn(move || {
             let class = HSTRING::from(class);
@@ -306,7 +321,7 @@ fn start_with(
                         return;
                     }
                 };
-                if show_icon && !add_icon(hwnd, &tooltip) {
+                if !add_icon(hwnd, &tooltip) {
                     let _ = ready_tx.send(Err("Windows did not accept the tray icon".into()));
                     return;
                 }
@@ -320,5 +335,5 @@ fn start_with(
         })
         .map_err(|e| e.to_string())?;
     let hwnd = ready_rx.recv().map_err(|e| e.to_string())??;
-    Ok(Tray { hwnd })
+    Ok(Tray { hwnd, thread: Some(thread) })
 }

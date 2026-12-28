@@ -25,13 +25,13 @@ pub fn view_icon(id: &str) -> &'static str {
 pub struct NavState {
     open: Transition,
     pub scroll: gpui::ScrollHandle,
-    /// The app that was open before Settings.
-    pub last_app: String,
+    /// The website that was open before Settings.
+    pub website: Option<String>,
 }
 
 impl NavState {
     pub fn new() -> Self {
-        Self { open: Transition::new(0.0), scroll: gpui::ScrollHandle::new(), last_app: "clock".into() }
+        Self { open: Transition::new(0.0), scroll: gpui::ScrollHandle::new(), website: None }
     }
 }
 
@@ -66,29 +66,110 @@ impl Home {
         }
     }
 
+    /// The page of a scene.
+    fn scene_page(&self, id: &str) -> Page {
+        match id {
+            "spotify" => Page::Spotify,
+            "youtubeMusic" => Page::YouTube,
+            "media" => Page::Media,
+            "teams" => Page::Teams,
+            "vscode" => Page::Editor,
+            _ => self.plugins.iter().position(|p| p.id == id).map_or(Page::Home, Page::Plugin),
+        }
+    }
+
+    /// Opens what the user chose, from the side menu or elsewhere.
     pub fn open_app(&mut self, id: &str, cx: &mut Context<Self>) {
         self.ui.sheets.close();
-        if id == "settings" && self.page != Page::Settings {
-            self.ui.nav.last_app = self.active_app();
-        }
-        match id {
-            "clock" => self.show_home(cx),
-            "spotify" => self.show_spotify(cx),
-            "youtubeMusic" => self.show_youtube(cx),
-            "media" => self.show_media(cx),
-            "performance" => self.show_performance(cx),
-            "aiStatus" => self.show_ai_status(cx),
-            "teams" => self.show_teams(cx),
-            "vscode" => self.show_editor(cx),
-            "weather" => self.show_weather(cx),
-            "settings" => self.show_settings(cx),
-            _ => {
-                if let Some(index) = self.preferences.custom_views.iter().position(|v| v.id == id) {
-                    self.show_custom_view(index, cx);
-                } else if let Some(index) = self.plugins.iter().position(|p| p.id == id) {
-                    self.show_plugin(index, cx);
+        let website = self.preferences.custom_views.iter().position(|view| view.id == id);
+        match (id, website) {
+            ("settings", _) => {
+                if self.page != Page::Settings {
+                    let open = self.active_app();
+                    self.ui.nav.website = matches!(self.page, Page::CustomView(_)).then_some(open);
                 }
+                self.show(Page::Settings, cx);
             }
+            ("performance", _) => self.show(Page::Performance, cx),
+            ("aiStatus", _) => self.show(Page::AiStatus, cx),
+            ("weather", _) => self.show(Page::Weather, cx),
+            ("clock", _) if self.scene == "clock" => self.show(Page::Home, cx),
+            (_, Some(index)) if self.app_enabled(id) => self.show(Page::CustomView(index), cx),
+            (_, Some(_)) => {}
+            (_, None) => self.select_scene(id, cx),
+        }
+    }
+
+    /// Switches the scene by hand, which holds until the programs with a scene are gone.
+    fn select_scene(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.app_enabled(id) {
+            return;
+        }
+        self.scenes.lock().pick(id);
+        self.log("Settings window", format!("Manually selected scene: {id}"));
+        self.log("Scenes", format!("Scene changed to: {id}"));
+        self.scene = id.into();
+        self.show(self.scene_page(id), cx);
+    }
+
+    /// The scene changed by itself. Pages in front of it stay open.
+    pub fn scene_changed(&mut self, id: String, cx: &mut Context<Self>) {
+        self.log("Scenes", format!("Scene changed to: {id}"));
+        self.scene = id;
+        let in_front = matches!(
+            self.page,
+            Page::Settings | Page::Performance | Page::AiStatus | Page::Weather | Page::CustomView(_)
+        );
+        if !in_front {
+            self.ui.sheets.close();
+            self.show(self.scene_page(&self.scene), cx);
+        } else if self.scene == "spotify" {
+            self.refresh_spotify();
+        }
+        let website = match self.page {
+            Page::Settings => self.ui.nav.website.is_some(),
+            page => matches!(page, Page::CustomView(_)),
+        };
+        if !website {
+            if !self.shown && self.page == Page::Settings && !self.preferences.start_minimized {
+                self.leave_settings(cx);
+            }
+            self.sync_presence();
+        }
+        if !website && self.page != Page::Weather {
+            self.leave_disabled_app(cx);
+        }
+    }
+
+    /// Takes the window out of the tray for the scene, unless the user wants to do that.
+    pub fn sync_presence(&mut self) {
+        if !self.shown && !self.preferences.start_minimized {
+            self.wish = Some(crate::Wish::Show);
+            self.log("Scenes", format!("Opened AstroDeck for {}", self.scene));
+        }
+    }
+
+    /// Goes elsewhere when the app on screen is turned off.
+    fn leave_disabled_app(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Settings || self.app_enabled(&self.active_app()) {
+            return;
+        }
+        if self.app_enabled(&self.scene) {
+            self.show(self.scene_page(&self.scene), cx);
+        } else if self.app_enabled("clock") {
+            self.select_scene("clock", cx);
+        } else {
+            self.show(Page::Settings, cx);
+        }
+    }
+
+    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let website = self.ui.nav.website.take();
+        let website = self.preferences.custom_views.iter().position(|view| Some(&view.id) == website.as_ref());
+        self.show(website.map_or_else(|| self.scene_page(&self.scene), Page::CustomView), cx);
+        // With Home turned off too, this would lead straight back to Settings.
+        if self.app_enabled("clock") {
+            self.leave_disabled_app(cx);
         }
     }
 

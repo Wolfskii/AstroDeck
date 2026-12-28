@@ -53,6 +53,7 @@ pub enum Update {
 pub struct SpotifyJob {
     commands: mpsc::Sender<Command>,
     pub updates: mpsc::Receiver<Update>,
+    pub state: Arc<service::SpotifyState>,
 }
 
 pub struct ArtworkLoader {
@@ -170,10 +171,11 @@ pub fn start(
 ) -> Result<SpotifyJob, String> {
     let (commands, rx) = mpsc::channel();
     let (tx, updates) = mpsc::channel();
+    let shared = Arc::new(service::SpotifyState::default());
+    let state = shared.clone();
     std::thread::Builder::new()
         .name("spotify-gpui".into())
         .spawn(move || {
-            let state = Arc::new(service::SpotifyState::default());
             let status_tx = tx.clone();
             let hooks = service::SpotifyHooks {
                 publish_status: Box::new(move |status| {
@@ -399,7 +401,7 @@ pub fn start(
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(SpotifyJob { commands, updates })
+    Ok(SpotifyJob { commands, updates, state: shared })
 }
 
 #[cfg(test)]
