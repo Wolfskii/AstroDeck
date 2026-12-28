@@ -16,7 +16,7 @@ use sysinfo::{ProcessesToUpdate, System};
 const USAGE_TTL: Duration = Duration::from_secs(60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeSession {
     pub pid: u32,
@@ -32,7 +32,7 @@ pub struct ClaudeSession {
     pub updated_at: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSessions {
     pub claude_sessions: Vec<ClaudeSession>,
@@ -42,7 +42,7 @@ pub struct AiSessions {
     pub now_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
     pub label: String,
@@ -53,7 +53,7 @@ pub struct UsageWindow {
     pub resets_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
     pub plan: Option<String>,
@@ -61,7 +61,7 @@ pub struct UsageReport {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsage {
     pub claude: UsageReport,

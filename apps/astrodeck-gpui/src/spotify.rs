@@ -29,6 +29,12 @@ pub enum Command {
     Artwork(String, u32),
     CreatePlaylist(String),
     AddCurrentToPlaylist(String),
+    /// The user's own playlists, and whether each has this track.
+    AddPlaylists(String),
+    SetPlaylistTrack(String, String, bool),
+    CreatePlaylistWith(String, Option<String>),
+    /// Spotify's lyrics, or those of another provider when Spotify has none.
+    SongLyrics(crate::ui::player::Song, Vec<String>),
     StopLocal,
     SaveClientId(String),
     SetAuthMode(service::SpotifyAuthMode),
@@ -40,6 +46,8 @@ pub enum Update {
     Playlists(Result<service::SpotifyPlaylistPage, String>),
     Queue(Result<service::SpotifyQueueView, String>),
     Lyrics(Result<service::SpotifyTrackLyrics, String>),
+    SongLyrics(String, Result<crate::lyrics::LyricsDocument, String>),
+    AddPlaylists(String, Result<Vec<service::SpotifyAddPlaylist>, String>),
     Artwork(String, Option<Arc<gpui::RenderImage>>),
     Action(Result<(), String>),
     SigningIn(bool),
@@ -111,6 +119,44 @@ fn fetch_artwork(
         .and_then(|response| response.bytes().ok())
         .filter(|bytes| bytes.len() <= 4_000_000)
         .and_then(|bytes| crate::media::decode_image(&bytes, Some(max_size)))
+}
+
+/// Spotify's own lyrics first. When it has none, look the song up elsewhere, which only counts
+/// when title, artist and length all match closely.
+fn song_lyrics(
+    state: &service::SpotifyState,
+    song: &crate::ui::player::Song,
+    providers: &[String],
+) -> Result<crate::lyrics::LyricsDocument, String> {
+    use crate::lyrics::{LyricLine, LyricsDocument};
+    let own = service::get_track_lyrics(state, &song.id).map(|lyrics| LyricsDocument {
+        track_id: lyrics.track_id,
+        provider: "spotify".into(),
+        sync_type: lyrics.sync_type,
+        available: lyrics.available,
+        lines: lyrics
+            .lines
+            .into_iter()
+            .map(|line| LyricLine { start_time_ms: line.start_time_ms, words: line.words })
+            .collect(),
+    });
+    let has_own = own.as_ref().is_ok_and(|lyrics| lyrics.available);
+    if !has_own && !song.title.is_empty() && !song.artist.is_empty() {
+        let other = crate::lyrics::fetch(
+            providers,
+            &song.id,
+            &song.title,
+            &song.artist,
+            song.album.as_deref(),
+            song.duration_ms,
+        );
+        if let Ok(other) = other {
+            if other.available {
+                return Ok(other);
+            }
+        }
+    }
+    own
 }
 
 impl SpotifyJob {
@@ -258,15 +304,49 @@ pub fn start(
                         let _ = tx.send(Update::Action(result));
                         let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
                     }
+                    // The list on screen already shows the change; reload it only when it failed.
                     Command::QueueRemove(index, id, offset) => {
                         let result = service::remove_queue_item(&state, index, &id);
+                        let failed = result.is_err();
                         let _ = tx.send(Update::Action(result));
-                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                        if failed {
+                            let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                        }
                     }
                     Command::QueueMove(from, to, id, offset) => {
                         let result = service::move_queue_item(&state, from, to, &id);
+                        let failed = result.is_err();
                         let _ = tx.send(Update::Action(result));
-                        let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                        if failed {
+                            let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
+                        }
+                    }
+                    Command::AddPlaylists(track) => {
+                        let result = service::list_add_playlists(&state, &track);
+                        let _ = tx.send(Update::AddPlaylists(track, result));
+                    }
+                    Command::SetPlaylistTrack(playlist, track, add) => {
+                        let result = service::set_playlist_track(&state, &playlist, &track, add);
+                        let _ = tx.send(Update::AddPlaylists(track, result));
+                        let _ = tx.send(Update::Status(service::get_status(&state)));
+                    }
+                    Command::CreatePlaylistWith(name, track) => {
+                        let result = service::create_owned_playlist(&state, &name, track.as_deref());
+                        let _ = tx.send(Update::AddPlaylists(track.unwrap_or_default(), result));
+                        let _ = tx.send(Update::Playlists(service::list_playlists(&state, 0, 50)));
+                    }
+                    Command::SongLyrics(song, providers) => {
+                        let (state, lyrics_tx) = (state.clone(), tx.clone());
+                        let id = song.id.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("spotify-lyrics".into())
+                            .spawn(move || {
+                                let result = song_lyrics(&state, &song, &providers);
+                                let _ = lyrics_tx.send(Update::SongLyrics(song.id, result));
+                            });
+                        if let Err(error) = spawned {
+                            let _ = tx.send(Update::SongLyrics(id, Err(error.to_string())));
+                        }
                     }
                     Command::SignIn => {
                         if signing_in.swap(true, Ordering::SeqCst) {
@@ -345,6 +425,10 @@ pub fn start(
                             | Command::Artwork(_, _)
                             | Command::CreatePlaylist(_)
                             | Command::AddCurrentToPlaylist(_)
+                            | Command::AddPlaylists(_)
+                            | Command::SetPlaylistTrack(_, _, _)
+                            | Command::CreatePlaylistWith(_, _)
+                            | Command::SongLyrics(_, _)
                             | Command::SaveClientId(_)
                             | Command::SetAuthMode(_)
                             | Command::SignIn => unreachable!(),

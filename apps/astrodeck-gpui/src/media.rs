@@ -7,6 +7,7 @@ pub struct Snapshot {
     pub source: String,
     pub title: String,
     pub artist: String,
+    pub album: Option<String>,
     pub playing: bool,
     pub progress_ms: Option<i64>,
     pub duration_ms: Option<i64>,
@@ -107,7 +108,7 @@ struct ArtworkCache {
 }
 
 pub(crate) fn decode_artwork(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
-    decode_image(bytes, Some(512))
+    decode_image(bytes, Some(1024))
 }
 
 pub(crate) fn decode_image(
@@ -141,17 +142,56 @@ pub(crate) fn decode_image(
     ])))
 }
 
+/// The picture at 64 by 64 with exactly the pixels a web canvas would have: two bilinear steps, the
+/// first one to the last power of two above the target. The palette depends on those pixels.
+fn shrink(source: &image::RgbaImage) -> image::RgbaImage {
+    let halved = |side: u32| {
+        let mut side = side;
+        while side >= 128 {
+            side = side.div_ceil(2);
+        }
+        side.max(1)
+    };
+    let step = bilinear(source, halved(source.width()), halved(source.height()));
+    bilinear(&step, 64, 64)
+}
+
+/// Mixes the four nearest pixels, without averaging the ones in between.
+fn bilinear(source: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
+    let place = |at: u32, target: u32, side: u32| {
+        let at = (at as f32 + 0.5) * side as f32 / target as f32 - 0.5;
+        let low = at.floor();
+        let clamp = |at: f32| (at.max(0.0) as u32).min(side - 1);
+        (clamp(low), clamp(low + 1.0), at - low)
+    };
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let (left, right, across) = place(x, width, source.width());
+        let (top, bottom, down) = place(y, height, source.height());
+        image::Rgba(std::array::from_fn(|part| {
+            let value = |x, y| f32::from(source.get_pixel(x, y).0[part]);
+            let upper = value(left, top) * (1.0 - across) + value(right, top) * across;
+            let lower = value(left, bottom) * (1.0 - across) + value(right, bottom) * across;
+            (upper * (1.0 - down) + lower * down).round() as u8
+        }))
+    })
+}
+
 /// Extract the same cover-driven colors used by the Tauri shader backgrounds.
 /// GPUI stores rendered artwork in BGRA order, so swap red/blue while sampling.
-pub(crate) fn album_palette(image: &gpui::RenderImage) -> Vec<u32> {
-    use std::collections::BTreeMap;
-
-    let Some(bytes) = image.as_bytes(0) else {
+/// Up to six cover colors, the most common one first. Samples a 64×64 copy.
+pub(crate) fn album_colors(image: &gpui::RenderImage) -> Vec<u32> {
+    let size = image.size(0);
+    let Some(source) = image.as_bytes(0).and_then(|bytes| {
+        image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes.to_vec())
+    }) else {
         return Vec::new();
     };
-    let mut buckets = BTreeMap::<u16, (u32, u8)>::new();
-    for pixel in bytes.as_chunks::<4>().0 {
-        let [b, g, r, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+    let small = shrink(&source);
+    // Buckets stay in the order they were found, which decides ties.
+    let mut order: Vec<(u16, u32, u8)> = Vec::new();
+    let mut index = std::collections::HashMap::<u16, usize>::new();
+    for pixel in small.pixels() {
+        let [b, g, r, a] = pixel.0;
         if a < 128 {
             continue;
         }
@@ -161,62 +201,66 @@ pub(crate) fn album_palette(image: &gpui::RenderImage) -> Vec<u32> {
         }
         let chroma = r.max(g).max(b) - r.min(g).min(b);
         let key = (u16::from(r >> 4) << 8) | (u16::from(g >> 4) << 4) | u16::from(b >> 4);
-        let entry = buckets.entry(key).or_default();
-        entry.0 += 1;
-        entry.1 = entry.1.max(chroma);
+        let at = *index.entry(key).or_insert_with(|| {
+            order.push((key, 0, 0));
+            order.len() - 1
+        });
+        order[at].1 += 1;
+        order[at].2 = order[at].2.max(chroma);
     }
-    if buckets.is_empty() {
+    // `max_by_key` would take the last of equals.
+    let mut common = None::<(u16, u32)>;
+    for &(key, count, _) in &order {
+        if common.is_none_or(|(_, most)| count > most) {
+            common = Some((key, count));
+        }
+    }
+    let Some((first, _)) = common else {
         return Vec::new();
+    };
+    let vividness = |count: u32, chroma: u8| {
+        (f32::from(chroma) / 255.0).powf(1.45) * (count as f32).sqrt()
+    };
+    order.sort_by(|a, b| vividness(b.1, b.2).total_cmp(&vividness(a.1, a.2)));
+    let mut keys = vec![first];
+    let mut remaining: Vec<_> = order.into_iter().filter(|(key, ..)| *key != first).collect();
+    while keys.len() < 6 && !remaining.is_empty() {
+        let (mut best, mut best_score) = (0, -1.0);
+        for (at, &(key, _, chroma)) in remaining.iter().enumerate() {
+            let hue = palette_hue(palette_rgb(key));
+            let distance = keys
+                .iter()
+                .map(|picked| {
+                    let delta = (hue - palette_hue(palette_rgb(*picked))).abs() % 360.0;
+                    delta.min(360.0 - delta)
+                })
+                .fold(360.0_f32, f32::min);
+            let score = f32::from(chroma) / 255.0 * 1.15 + distance / 180.0 * 1.55;
+            if score > best_score {
+                (best, best_score) = (at, score);
+            }
+        }
+        keys.push(remaining.remove(best).0);
     }
-
-    let mut by_count: Vec<_> = buckets
-        .iter()
-        .map(|(&key, &(count, _))| (key, count))
-        .collect();
-    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut by_vivid: Vec<_> = buckets
-        .iter()
-        .map(|(&key, &(count, chroma))| {
-            let vividness = (f32::from(chroma) / 255.0).powf(1.45) * (count as f32).sqrt();
-            (key, vividness)
-        })
-        .collect();
-    by_vivid.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let mut keys = vec![by_count[0].0];
-    while keys.len() < 6 {
-        let next = by_vivid
-            .iter()
-            .filter(|(key, _)| !keys.contains(key))
-            .map(|(key, _)| {
-                let (_, chroma) = buckets[key];
-                let hue = palette_hue(palette_rgb(*key));
-                let minimum_hue_delta = keys
-                    .iter()
-                    .map(|picked| palette_hue(palette_rgb(*picked)))
-                    .map(|picked| {
-                        let delta = (hue - picked).abs() % 360.0;
-                        delta.min(360.0 - delta)
-                    })
-                    .fold(360.0_f32, f32::min);
-                let score = f32::from(chroma) / 255.0 * 1.15 + minimum_hue_delta / 180.0 * 1.55;
-                (*key, score)
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
-        let Some((key, _)) = next else {
-            break;
-        };
-        keys.push(key);
-    }
-
     keys.into_iter()
-        .take(5)
         .map(|key| {
             let (r, g, b) = palette_rgb(key);
-            let darken = |channel: u8| (f32::from(channel) * 0.82).round() as u32;
-            (darken(r) << 16) | (darken(g) << 8) | darken(b)
+            (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
         })
         .collect()
+}
+
+/// Cover colors for the backgrounds: slightly darkened, four or five of them.
+pub(crate) fn album_palette(image: &gpui::RenderImage) -> Vec<u32> {
+    let mut colors: Vec<_> = album_colors(image)
+        .into_iter()
+        .map(|color| crate::ui::kit::mix(color, 0, 0.18))
+        .collect();
+    while !colors.is_empty() && colors.len() < 4 {
+        colors.push(colors[colors.len() - 1]);
+    }
+    colors.truncate(5);
+    colors
 }
 
 fn palette_rgb(key: u16) -> (u8, u8, u8) {
@@ -337,7 +381,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         .SourceAppUserModelId()
         .map(|s| s.to_string())
         .unwrap_or_default();
-    let key = (source.clone(), title.clone(), artist.clone(), album);
+    let key = (source.clone(), title.clone(), artist.clone(), album.clone());
     let artwork = ARTWORK.with(|cache| {
         let cached = cache.borrow();
         if let Some(entry) = cached.as_ref() {
@@ -401,6 +445,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         source,
         title,
         artist,
+        album: Some(album).filter(|album| !album.is_empty()),
         playing,
         progress_ms,
         duration_ms,
@@ -594,6 +639,7 @@ fn read() -> Result<Option<Snapshot>, String> {
         source,
         title,
         artist,
+        album: metadata.album_name().map(str::to_string).filter(|album| !album.is_empty()),
         playing,
         progress_ms,
         duration_ms,
@@ -719,6 +765,7 @@ fn read() -> Result<Option<Snapshot>, String> {
             source,
             title,
             artist: info.artist.clone().unwrap_or_default(),
+            album: info.album.clone().filter(|album| !album.is_empty()),
             playing,
             progress_ms: info
                 .elapsed_time
@@ -768,6 +815,27 @@ fn control(_: Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Colors a web canvas gave for the same picture: a circle and a square on a plain cover.
+    #[test]
+    fn palette_matches_the_web_canvas() {
+        let cover = image::RgbaImage::from_fn(640, 640, |x, y| {
+            let color = if (320..560).contains(&x) && (330..570).contains(&y) {
+                [246, 178, 60]
+            } else if (x as f32 - 250.0).hypot(y as f32 - 270.0) < 190.0 {
+                [224, 69, 123]
+            } else {
+                [27, 42, 107]
+            };
+            // Blue first, like gpui.
+            image::Rgba([color[2], color[1], color[0], 255])
+        });
+        let small = super::shrink(&cover);
+        assert_eq!(small.dimensions(), (64, 64));
+        // Two edges, one on a pixel border of the first step and one inside it.
+        assert_eq!(small.get_pixel(32, 45).0, [60, 178, 246, 255]);
+        assert_eq!(small.get_pixel(40, 32).0, [115, 83, 227, 255]);
+    }
+
     #[test]
     fn excludes_only_own_and_shell_sessions() {
         assert!(!ignored_source("Spotify.exe"));

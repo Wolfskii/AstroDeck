@@ -135,6 +135,35 @@
     "plugin:resources|close": () => null,
   };
 
+  // The animated backgrounds run on a clock of their own: 50 ms per frame, and each stops drawing
+  // after 160 frames, so every capture shows the same moment (8 seconds in).
+  const STEPS = 160;
+  let step = 0;
+  const nextFrame = window.requestAnimationFrame.bind(window);
+  performance.now = () => step * 50;
+  window.requestAnimationFrame = (callback) => nextFrame(() => callback(step * 50));
+  const tick = () => {
+    step += 1;
+    nextFrame(tick);
+  };
+  nextFrame(tick);
+  const started = new Map();
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    const context = getContext.call(this, kind, ...rest);
+    if (context && kind.startsWith("webgl") && !started.has(context)) {
+      started.set(context, step);
+      for (const name of ["clear", "drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+        const draw = context[name].bind(context);
+        context[name] = (...values) => {
+          if (step - started.get(context) <= STEPS) draw(...values);
+        };
+      }
+    }
+    return context;
+  };
+  window.__PARITY_SCENES_DONE__ = () => [...started].every(([, at]) => step - at > STEPS);
+
   window.__PARITY_UNKNOWN__ = [];
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   window.__TAURI_INTERNALS__ = {

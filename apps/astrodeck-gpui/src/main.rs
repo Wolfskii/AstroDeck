@@ -9,12 +9,16 @@ mod autostart;
 mod detection;
 mod editor;
 mod icons;
+mod locale;
 mod log_bus;
 #[rustfmt::skip]
 #[path = "../../../src-tauri/src/lyrics.rs"]
 mod lyrics;
 mod media;
+#[cfg(all(windows, debug_assertions))]
+mod parity;
 mod plugins;
+mod scene;
 mod settings;
 mod speed_test;
 mod spotify;
@@ -22,6 +26,7 @@ mod teams;
 mod text_input;
 #[cfg(windows)]
 mod tray;
+mod ui;
 mod updater;
 mod weather;
 mod window_ops;
@@ -129,6 +134,9 @@ fn prefer_xwayland_for_embedded_webviews() -> bool {
 }
 
 struct Home {
+    ui: ui::UiState,
+    /// False for captures: no background workers and nothing read from the system.
+    live: bool,
     preferences: AppPreferences,
     home_hue: u16,
     home_hue_changed: Instant,
@@ -1784,6 +1792,9 @@ impl Home {
     }
 
     fn ensure_youtube(&mut self) {
+        if !self.live {
+            return;
+        }
         if self.youtube_job.is_none() {
             let base =
                 settings::path().and_then(|path| path.parent().map(std::path::Path::to_path_buf));
@@ -1828,6 +1839,9 @@ impl Home {
         cx.notify();
     }
     fn ensure_spotify(&mut self) {
+        if !self.live {
+            return;
+        }
         if self.spotify_artwork_loader.is_none() {
             self.spotify_artwork_loader = Some(spotify::ArtworkLoader::start());
         }
@@ -2058,6 +2072,9 @@ impl Home {
     }
 
     fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if !self.live {
+            return;
+        }
         if self.update_check_result.is_some() || self.update_install_result.is_some() {
             return;
         }
@@ -2093,6 +2110,9 @@ impl Home {
     }
 
     fn refresh_ai_sessions(&mut self, cx: &mut Context<Self>) {
+        if !self.live {
+            return;
+        }
         if self.ai_sessions_result.is_some() {
             return;
         }
@@ -2105,7 +2125,7 @@ impl Home {
     }
 
     fn refresh_ai_usage(&mut self, force: bool, cx: &mut Context<Self>) {
-        if self.ai_usage_busy {
+        if !self.live || self.ai_usage_busy {
             return;
         }
         let token = self.preferences.copilot_token.clone();
@@ -2240,6 +2260,9 @@ impl Home {
         }
     }
     fn resume_teams(&mut self) {
+        if !self.live {
+            return;
+        }
         if self.page != Page::Teams || self.teams_job.is_some() {
             return;
         }
@@ -2298,6 +2321,9 @@ impl Home {
         cx.notify();
     }
     fn resume_media(&mut self) {
+        if !self.live {
+            return;
+        }
         if self.media_job.is_none() {
             self.media_job = Some(media::start());
         }
@@ -2345,6 +2371,9 @@ impl Home {
     }
 
     fn resume_weather(&mut self) {
+        if !self.live {
+            return;
+        }
         if self.weather_job.is_some() {
             return;
         }
@@ -2379,6 +2408,9 @@ impl Home {
     }
 
     fn resume_sampling(&mut self) {
+        if !self.live {
+            return;
+        }
         if self.page != Page::Performance {
             return;
         }
@@ -2463,6 +2495,9 @@ impl Home {
     }
 
     fn resume_plugin_images(&mut self) {
+        if !self.live {
+            return;
+        }
         let Page::Plugin(index) = self.page else {
             return;
         };
@@ -2593,8 +2628,42 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.poll(window, cx);
+        let ported = matches!(
+            self.page,
+            Page::Home | Page::Spotify | Page::YouTube | Page::Media
+        );
+        let content = if ported {
+            self.view(window, cx)
+        } else {
+            self.old_view(window, cx).into_any_element()
+        };
+        div()
+            .id("astrodeck-root")
+            .size_full()
+            .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.is_held {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" if this.ui.sheets.open.is_some() => this.ui.sheets.close(),
+                    "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
+                    "f11" => window.toggle_fullscreen(),
+                    _ => return,
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }))
+            .child(ui::press_tracker(cx))
+            .child(content)
+    }
+}
+
+impl Home {
+    /// Takes in what the background workers reported since the last frame.
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_pending_fullscreen(window);
-        let media_controls_overlay = controls_overlay(&self.preferences);
         let requested_custom_url = match self.page {
             Page::CustomView(index) => self
                 .preferences
@@ -2620,9 +2689,9 @@ impl Render for Home {
                     self.webview_error.clear();
                     let bounds = window.bounds();
                     let size = wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
                         size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            (f32::from(bounds.size.width) - 120.0).max(1.0),
                             f32::from(bounds.size.height).max(1.0),
                         )
                         .into(),
@@ -2644,9 +2713,9 @@ impl Render for Home {
                 if let Some(webview) = &self.webview {
                     let bounds = window.bounds();
                     let _ = webview.set_bounds(wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
                         size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            (f32::from(bounds.size.width) - 120.0).max(1.0),
                             f32::from(bounds.size.height).max(1.0),
                         )
                         .into(),
@@ -2687,9 +2756,9 @@ impl Render for Home {
                     self.webview_error.clear();
                     let bounds = window.bounds();
                     let size = wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
                         size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            (f32::from(bounds.size.width) - 120.0).max(1.0),
                             f32::from(bounds.size.height).max(1.0),
                         )
                         .into(),
@@ -2711,9 +2780,9 @@ impl Render for Home {
                 if let Some(webview) = &self.webview {
                     let bounds = window.bounds();
                     let _ = webview.set_bounds(wry::Rect {
-                        position: wry::dpi::LogicalPosition::new(112.0, 0.0).into(),
+                        position: wry::dpi::LogicalPosition::new(120.0, 0.0).into(),
                         size: wry::dpi::LogicalSize::new(
-                            (f32::from(bounds.size.width) - 112.0).max(1.0),
+                            (f32::from(bounds.size.width) - 120.0).max(1.0),
                             f32::from(bounds.size.height).max(1.0),
                         )
                         .into(),
@@ -2864,8 +2933,13 @@ impl Render for Home {
         }
         let mut youtube_art_request = None;
         let mut youtube_lyrics_request = None;
-        if let Some(job) = &self.youtube_job {
-            while let Ok(update) = job.updates.try_recv() {
+        let updates: Vec<_> = self
+            .youtube_job
+            .iter()
+            .flat_map(|job| job.updates.try_iter())
+            .collect();
+        {
+            for update in updates {
                 match update {
                     youtube::Update::Status(status) => {
                         if self
@@ -2949,6 +3023,7 @@ impl Render for Home {
                         }
                     },
                     youtube::Update::Action(result) => {
+                        self.youtube_action_done(&result, cx);
                         if let Err(error) = result {
                             self.youtube_message = error;
                         } else if !self.youtube_searching {
@@ -2962,6 +3037,8 @@ impl Render for Home {
                         }
                     }
                     youtube::Update::Lyrics(result) => {
+                        let id = result.as_ref().ok().map(|lyrics| lyrics.track_id.clone());
+                        self.lyrics_arrived(id.as_deref(), result.clone());
                         self.youtube_lyrics_busy = false;
                         match result {
                             Ok(document) => self.youtube_lyrics = Some(document),
@@ -2987,8 +3064,13 @@ impl Render for Home {
                 cx,
             );
         }
-        if let Some(job) = &self.spotify_job {
-            while let Ok(update) = job.updates.try_recv() {
+        let updates: Vec<_> = self
+            .spotify_job
+            .iter()
+            .flat_map(|job| job.updates.try_iter())
+            .collect();
+        {
+            for update in updates {
                 match update {
                     spotify::Update::Status(Ok(status)) => {
                         if self
@@ -3018,7 +3100,7 @@ impl Render for Home {
                             self.spotify_palette = None;
                             if let Some(job) = &self.spotify_job {
                                 if let Err(error) =
-                                    job.send(spotify::Command::Artwork(url.clone(), 512))
+                                    job.send(spotify::Command::Artwork(url.clone(), 1024))
                                 {
                                     self.spotify_message = error;
                                 }
@@ -3029,39 +3111,14 @@ impl Render for Home {
                         }
                     }
                     spotify::Update::Status(Err(error)) => self.spotify_message = error,
-                    spotify::Update::Playlists(Ok(playlists)) => {
-                        if let Some(loader) = &self.spotify_artwork_loader {
-                            for url in playlists
-                                .items
-                                .iter()
-                                .filter_map(|playlist| playlist.image_url.as_ref())
-                                .filter(|url| {
-                                    self.spotify_playlist_art_requested.insert((*url).clone())
-                                })
-                            {
-                                if let Err(error) = loader.request(url.clone(), 192) {
-                                    self.spotify_message = error;
-                                    break;
-                                }
-                            }
-                        }
-                        self.spotify_playlists = Some(playlists);
-                        self.spotify_message.clear();
-                        if self.spotify_playlist_creating {
-                            self.spotify_playlist_creating = false;
-                            if let Some(input) = &self.spotify_playlist_name {
-                                input.update(cx, |input, cx| input.clear(cx));
-                            }
-                        }
+                    spotify::Update::Playlists(result) => self.playlists_arrived(result),
+                    spotify::Update::Queue(result) => self.queue_arrived(result),
+                    spotify::Update::AddPlaylists(track, result) => {
+                        self.add_playlists_arrived(track, result)
                     }
-                    spotify::Update::Playlists(Err(error)) => self.spotify_message = error,
-                    spotify::Update::Queue(Ok(queue)) => {
-                        self.spotify_queue = Some(queue);
-                        if self.spotify_message == "Working…" {
-                            self.spotify_message.clear();
-                        }
+                    spotify::Update::SongLyrics(id, result) => {
+                        self.lyrics_arrived(Some(&id), result)
                     }
-                    spotify::Update::Queue(Err(error)) => self.spotify_message = error,
                     spotify::Update::Lyrics(Ok(lyrics)) => self.spotify_lyrics = Some(lyrics),
                     spotify::Update::Lyrics(Err(error)) => self.spotify_message = error,
                     spotify::Update::Artwork(url, image) => {
@@ -3074,6 +3131,7 @@ impl Render for Home {
                         }
                     }
                     spotify::Update::Action(Ok(())) => {
+                        self.sheet_action_done(&Ok(()), cx);
                         self.spotify_config_busy = false;
                         self.spotify_message.clear();
                         if self.spotify_playlist_creating {
@@ -3084,6 +3142,7 @@ impl Render for Home {
                         }
                     }
                     spotify::Update::Action(Err(error)) => {
+                        self.sheet_action_done(&Err(error.clone()), cx);
                         self.spotify_config_busy = false;
                         self.spotify_playlist_creating = false;
                         self.spotify_message = error;
@@ -3314,6 +3373,10 @@ impl Render for Home {
             };
             self.action_result = None;
         }
+    }
+
+    fn old_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let media_controls_overlay = controls_overlay(&self.preferences);
         let now = Local::now();
         let home_playing = self
             .media_snapshot
@@ -7766,47 +7829,6 @@ impl Render for Home {
                     .child("Later"),
             );
         div()
-            .id("astrodeck-root")
-            .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if !event.is_held
-                    && ((event.keystroke.key == "escape" && window.is_fullscreen())
-                        || event.keystroke.key == "f11")
-                {
-                    window.toggle_fullscreen();
-                    cx.stop_propagation();
-                } else if !event.is_held
-                    && event.keystroke.key == "enter"
-                    && this.page == Page::YouTube
-                    && this
-                        .youtube_search
-                        .as_ref()
-                        .is_some_and(|input| input.read(cx).is_focused(window))
-                {
-                    this.search_youtube(cx);
-                    cx.stop_propagation();
-                } else if !event.is_held
-                    && event.keystroke.key == "enter"
-                    && this.page == Page::YouTube
-                    && this
-                        .youtube_playlist_name
-                        .as_ref()
-                        .is_some_and(|input| input.read(cx).is_focused(window))
-                {
-                    this.create_youtube_playlist(cx);
-                    cx.stop_propagation();
-                } else if !event.is_held
-                    && event.keystroke.key == "enter"
-                    && this.page == Page::Spotify
-                    && this
-                        .spotify_playlist_name
-                        .as_ref()
-                        .is_some_and(|input| input.read(cx).is_focused(window))
-                {
-                    this.create_spotify_playlist(cx);
-                    cx.stop_propagation();
-                }
-            }))
             .size_full()
             .relative()
             .flex()
@@ -8117,9 +8139,291 @@ fn set_window_visible(window: &Window, visible: bool) -> bool {
     true
 }
 
+impl Home {
+    /// Draws again as often as what is on screen needs.
+    fn redraw(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let interval = this
+                .update(cx, |view: &mut Home, cx| {
+                    cx.notify();
+                    let home_wave_active = view.page == Page::Home
+                        && (view
+                            .media_snapshot
+                            .as_ref()
+                            .is_some_and(|media| media.playing)
+                            || view
+                                .youtube_status
+                                .as_ref()
+                                .is_some_and(|status| status.is_playing)
+                            || view
+                                .spotify_status
+                                .as_ref()
+                                .is_some_and(|status| status.is_playing));
+                    if view.audio_capture_active {
+                        Duration::from_millis(33)
+                    } else if home_wave_active
+                        || (cfg!(target_os = "linux") && view.webview.is_some())
+                    {
+                        Duration::from_millis(16)
+                    } else if view.preferences.scene_background != "off"
+                        && matches!(
+                            view.page,
+                            Page::Home
+                                | Page::Performance
+                                | Page::Weather
+                                | Page::Media
+                                | Page::Editor
+                                | Page::Teams
+                                | Page::YouTube
+                                | Page::Spotify
+                                | Page::CustomView(_)
+                                | Page::Plugin(_)
+                        )
+                    {
+                        Duration::from_millis(33)
+                    } else {
+                        Duration::from_secs(1)
+                    }
+                })
+                .unwrap_or(Duration::from_secs(1));
+            cx.background_executor().timer(interval).await;
+            if this.update(cx, |_, _| ()).is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// `live` starts the background workers. Without it nothing on the system is read, which the
+    /// screenshots for the comparison with the Tauri app rely on.
+    fn new(
+        preferences: AppPreferences,
+        tray_available: bool,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let home_hue = Local::now().timestamp_millis().unsigned_abs() as u16 % 360;
+        let youtube_search =
+            cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
+        let youtube_playlist_name =
+            cx.new(|cx| text_input::TextInput::new("New local playlist", cx));
+        cx.subscribe(&youtube_search, |home: &mut Home, input, event, cx| {
+            if matches!(event, text_input::InputEvent::Submitted) && !input.read(cx).text().trim().is_empty() {
+                home.search_youtube(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&youtube_playlist_name, |home: &mut Home, input, event, cx| {
+            if matches!(event, text_input::InputEvent::Submitted) && !input.read(cx).text().trim().is_empty() {
+                home.create_youtube_playlist(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let spotify_client_input =
+            cx.new(|cx| text_input::TextInput::new("Spotify Web API Client ID", cx));
+        let copilot_token_input =
+            cx.new(|cx| text_input::TextInput::new("GitHub token (optional)", cx));
+        let custom_view_name_input =
+            cx.new(|cx| text_input::TextInput::new("Website app name", cx));
+        let custom_view_url_input =
+            cx.new(|cx| text_input::TextInput::new("https://example.com", cx));
+        let custom_view_color_input =
+            cx.new(|cx| text_input::TextInput::with_text("#38bdf8", "#38bdf8", cx));
+        let custom_view_icon_input =
+            cx.new(|cx| text_input::TextInput::with_text("Icon", "globe", cx));
+        let location_value = preferences.clock_location.clone();
+        let location_input = cx.new(|cx| {
+            text_input::TextInput::with_text("City or region", &location_value, cx)
+        });
+        let clock_color_value = preferences.clock_digit_color.clone();
+        let clock_color_input = cx.new(|cx| {
+            text_input::TextInput::with_text("#f3d37a", &clock_color_value, cx)
+        });
+        let clock_border_color_value = preferences.clock_digit_border_color.clone();
+        let clock_border_color_input = cx.new(|cx| {
+            text_input::TextInput::with_text("#111111", &clock_border_color_value, cx)
+        });
+        let clock_background_value = preferences.clock_bg_color.clone();
+        let clock_background_input = cx.new(|cx| {
+            text_input::TextInput::with_text("#3b82f6", &clock_background_value, cx)
+        });
+        let weather_card_color_value = preferences.clock_weather_card_color.clone();
+        let weather_card_color_input = cx.new(|cx| {
+            text_input::TextInput::with_text("#c5dbe8", &weather_card_color_value, cx)
+        });
+        let controls_overlay_color_value = preferences.controls_overlay_color.clone();
+        let controls_overlay_color_input = cx.new(|cx| {
+            text_input::TextInput::with_text(
+                "#000000",
+                &controls_overlay_color_value,
+                cx,
+            )
+        });
+        let (plugin_tx, plugin_refresh) = mpsc::sync_channel(1);
+        if live {
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(3));
+                if plugin_tx.send(plugins::load_external()).is_err() {
+                    break;
+                }
+            });
+        }
+        let (scene_tx, auto_scene_updates) = mpsc::sync_channel(4);
+        let (media_presence_tx, media_presence_rx) = mpsc::sync_channel(1);
+        if live {
+            detection::start(settings::path(), scene_tx, media_presence_rx);
+            Self::redraw(cx);
+        }
+        let mut home = Home {
+            ui: ui::UiState::new(cx),
+            live,
+            preferences,
+            home_hue,
+            home_hue_changed: Instant::now(),
+            page: Page::Home,
+            settings_section: "general".into(),
+            performance: None,
+            snapshot: None,
+            weather_job: None,
+            weather: None,
+            weather_status: "Finding location…".into(),
+            plugins: if live { plugins::load_external() } else { Vec::new() },
+            plugin_refresh: live.then_some(plugin_refresh),
+            auto_scene_updates: live.then_some(auto_scene_updates),
+            media_presence: live.then_some(media_presence_tx),
+            action_result: None,
+            action_status: String::new(),
+            media_job: None,
+            media_snapshot: None,
+            media_status: String::new(),
+            plugin_images: std::collections::HashMap::new(),
+            plugin_image_updates: None,
+            teams_job: None,
+            teams_status: astrodeck_core::teams::TeamsStatus::default(),
+            teams_error: String::new(),
+            teams_setup_status: if live {
+                astrodeck_core::teams::setup_status()
+            } else {
+                Default::default()
+            },
+            teams_setup_result: None,
+            settings_result: None,
+            settings_status: String::new(),
+            activity_log: vec![format!(
+                "[{}] GPUI session started",
+                Local::now().format("%H:%M:%S")
+            )],
+            autostart_enabled: live.then(|| autostart::is_enabled().ok()).flatten(),
+            autostart_result: None,
+            focus: Some(cx.focus_handle()),
+            tray_available,
+            pending_fullscreen: false,
+            youtube_job: None,
+            youtube_status: None,
+            youtube_lyrics: None,
+            youtube_lyrics_busy: false,
+            youtube_lyrics_open: false,
+            youtube_lyrics_provider_order: settings::path()
+                .filter(|_| live)
+                .as_deref()
+                .map(settings::load_lyrics_provider_order)
+                .unwrap_or_else(default_lyrics_provider_order),
+            youtube_library: None,
+            youtube_message: String::new(),
+            youtube_search: Some(youtube_search),
+            youtube_results: Vec::new(),
+            youtube_results_heading: String::new(),
+            youtube_searching: false,
+            youtube_playlist_name: Some(youtube_playlist_name),
+            youtube_playlist_id: None,
+            youtube_add_track: None,
+            youtube_playlist_creating: false,
+            youtube_scroll: gpui::ScrollHandle::new(),
+            youtube_visible: false,
+            youtube_art_url: None,
+            youtube_art: None,
+            youtube_palette: None,
+            scene_texture_key: None,
+            scene_texture: None,
+            spotify_job: None,
+            spotify_status: None,
+            spotify_client_config: None,
+            spotify_playlists: None,
+            spotify_playlists_visible: false,
+            spotify_artwork_loader: None,
+            spotify_playlist_art: std::collections::HashMap::new(),
+            spotify_playlist_art_requested: std::collections::HashSet::new(),
+            spotify_queue: None,
+            spotify_lyrics: None,
+            spotify_art_url: None,
+            spotify_art: None,
+            spotify_palette: None,
+            spotify_message: String::new(),
+            spotify_config_busy: false,
+            spotify_signing_in: false,
+            spotify_visible: false,
+            location_input: Some(location_input),
+            copilot_token_input: Some(copilot_token_input),
+            spotify_client_input: Some(spotify_client_input),
+            clock_color_input: Some(clock_color_input),
+            clock_border_color_input: Some(clock_border_color_input),
+            clock_background_input: Some(clock_background_input),
+            weather_card_color_input: Some(weather_card_color_input),
+            controls_overlay_color_input: Some(controls_overlay_color_input),
+            location_lookup: None,
+            location_matches: Vec::new(),
+            location_status: String::new(),
+            active_slider: None,
+            slider_value: None,
+            slider_last_update: None,
+            ai_sessions: None,
+            ai_sessions_result: None,
+            ai_usage: None,
+            ai_usage_result: None,
+            ai_usage_error: String::new(),
+            ai_usage_busy: false,
+            speed_updates: None,
+            speed_stop: None,
+            speed_progress: None,
+            audio_updates: None,
+            audio_sender: None,
+            audio_frame: None,
+            audio_capture_active: false,
+            audio_wave_levels: vec![0.84; 32],
+            custom_view_name_input: Some(custom_view_name_input),
+            custom_view_url_input: Some(custom_view_url_input),
+            custom_view_color_input: Some(custom_view_color_input),
+            custom_view_icon_input: Some(custom_view_icon_input),
+            editing_custom_view: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
+            webview_url: None,
+            webview_error: String::new(),
+            update_info: None,
+            update_check_result: None,
+            update_install_result: None,
+            update_status: String::new(),
+            update_prompt: false,
+            spotify_playlist_name: Some(
+                cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
+            ),
+            spotify_playlist_creating: false,
+        };
+        if live {
+            home.resume_weather();
+            home.resume_media();
+            if home.preferences.show_update_popups {
+                home.check_for_updates(cx);
+            }
+        }
+        home
+    }
+}
+
 fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
     let preferences = existing_preferences();
-    let home_hue = Local::now().timestamp_millis().unsigned_abs() as u16 % 360;
     let hide_taskbar = tray_available && preferences.hide_taskbar_icon;
     let saved_window = window_ops::SavedWindowState::load();
     let start_fullscreen = saved_window
@@ -8156,243 +8460,8 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                     window_ops::restore_geometry(window, state);
                 }
                 let view = cx.new(|cx| {
-                    let youtube_search =
-                        cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
-                    let youtube_playlist_name =
-                        cx.new(|cx| text_input::TextInput::new("New playlist name", cx));
-                    let spotify_client_input =
-                        cx.new(|cx| text_input::TextInput::new("Spotify Web API Client ID", cx));
-                    let copilot_token_input =
-                        cx.new(|cx| text_input::TextInput::new("GitHub token (optional)", cx));
-                    let custom_view_name_input =
-                        cx.new(|cx| text_input::TextInput::new("Website app name", cx));
-                    let custom_view_url_input =
-                        cx.new(|cx| text_input::TextInput::new("https://example.com", cx));
-                    let custom_view_color_input =
-                        cx.new(|cx| text_input::TextInput::with_text("#38bdf8", "#38bdf8", cx));
-                    let custom_view_icon_input =
-                        cx.new(|cx| text_input::TextInput::with_text("Icon", "globe", cx));
-                    let location_value = preferences.clock_location.clone();
-                    let location_input = cx.new(|cx| {
-                        text_input::TextInput::with_text("City or region", &location_value, cx)
-                    });
-                    let clock_color_value = preferences.clock_digit_color.clone();
-                    let clock_color_input = cx.new(|cx| {
-                        text_input::TextInput::with_text("#f3d37a", &clock_color_value, cx)
-                    });
-                    let clock_border_color_value = preferences.clock_digit_border_color.clone();
-                    let clock_border_color_input = cx.new(|cx| {
-                        text_input::TextInput::with_text("#111111", &clock_border_color_value, cx)
-                    });
-                    let clock_background_value = preferences.clock_bg_color.clone();
-                    let clock_background_input = cx.new(|cx| {
-                        text_input::TextInput::with_text("#3b82f6", &clock_background_value, cx)
-                    });
-                    let weather_card_color_value = preferences.clock_weather_card_color.clone();
-                    let weather_card_color_input = cx.new(|cx| {
-                        text_input::TextInput::with_text("#c5dbe8", &weather_card_color_value, cx)
-                    });
-                    let controls_overlay_color_value = preferences.controls_overlay_color.clone();
-                    let controls_overlay_color_input = cx.new(|cx| {
-                        text_input::TextInput::with_text(
-                            "#000000",
-                            &controls_overlay_color_value,
-                            cx,
-                        )
-                    });
-                    let (plugin_tx, plugin_refresh) = mpsc::sync_channel(1);
-                    std::thread::spawn(move || loop {
-                        std::thread::sleep(Duration::from_secs(3));
-                        if plugin_tx.send(plugins::load_external()).is_err() {
-                            break;
-                        }
-                    });
-                    let (scene_tx, auto_scene_updates) = mpsc::sync_channel(4);
-                    let (media_presence_tx, media_presence_rx) = mpsc::sync_channel(1);
-                    detection::start(settings::path(), scene_tx, media_presence_rx);
-                    cx.spawn(async move |this, cx| loop {
-                        let interval = this
-                            .update(cx, |view: &mut Home, cx| {
-                                cx.notify();
-                                let home_wave_active = view.page == Page::Home
-                                    && (view
-                                        .media_snapshot
-                                        .as_ref()
-                                        .is_some_and(|media| media.playing)
-                                        || view
-                                            .youtube_status
-                                            .as_ref()
-                                            .is_some_and(|status| status.is_playing)
-                                        || view
-                                            .spotify_status
-                                            .as_ref()
-                                            .is_some_and(|status| status.is_playing));
-                                if view.audio_capture_active {
-                                    Duration::from_millis(33)
-                                } else if home_wave_active
-                                    || (cfg!(target_os = "linux") && view.webview.is_some())
-                                {
-                                    Duration::from_millis(16)
-                                } else if view.preferences.scene_background != "off"
-                                    && matches!(
-                                        view.page,
-                                        Page::Home
-                                            | Page::Performance
-                                            | Page::Weather
-                                            | Page::Media
-                                            | Page::Editor
-                                            | Page::Teams
-                                            | Page::YouTube
-                                            | Page::Spotify
-                                            | Page::CustomView(_)
-                                            | Page::Plugin(_)
-                                    )
-                                {
-                                    Duration::from_millis(33)
-                                } else {
-                                    Duration::from_secs(1)
-                                }
-                            })
-                            .unwrap_or(Duration::from_secs(1));
-                        cx.background_executor().timer(interval).await;
-                        if this.update(cx, |_, _| ()).is_err() {
-                            break;
-                        }
-                    })
-                    .detach();
-                    let mut home = Home {
-                        preferences,
-                        home_hue,
-                        home_hue_changed: Instant::now(),
-                        page: Page::Home,
-                        settings_section: "general".into(),
-                        performance: None,
-                        snapshot: None,
-                        weather_job: None,
-                        weather: None,
-                        weather_status: "Finding location…".into(),
-                        plugins: plugins::load_external(),
-                        plugin_refresh: Some(plugin_refresh),
-                        auto_scene_updates: Some(auto_scene_updates),
-                        media_presence: Some(media_presence_tx),
-                        action_result: None,
-                        action_status: String::new(),
-                        media_job: None,
-                        media_snapshot: None,
-                        media_status: String::new(),
-                        plugin_images: std::collections::HashMap::new(),
-                        plugin_image_updates: None,
-                        teams_job: None,
-                        teams_status: astrodeck_core::teams::TeamsStatus::default(),
-                        teams_error: String::new(),
-                        teams_setup_status: astrodeck_core::teams::setup_status(),
-                        teams_setup_result: None,
-                        settings_result: None,
-                        settings_status: String::new(),
-                        activity_log: vec![format!(
-                            "[{}] GPUI session started",
-                            Local::now().format("%H:%M:%S")
-                        )],
-                        autostart_enabled: autostart::is_enabled().ok(),
-                        autostart_result: None,
-                        focus: Some(cx.focus_handle()),
-                        tray_available,
-                        pending_fullscreen: start_fullscreen,
-                        youtube_job: None,
-                        youtube_status: None,
-                        youtube_lyrics: None,
-                        youtube_lyrics_busy: false,
-                        youtube_lyrics_open: false,
-                        youtube_lyrics_provider_order: settings::path()
-                            .as_deref()
-                            .map(settings::load_lyrics_provider_order)
-                            .unwrap_or_else(default_lyrics_provider_order),
-                        youtube_library: None,
-                        youtube_message: String::new(),
-                        youtube_search: Some(youtube_search),
-                        youtube_results: Vec::new(),
-                        youtube_results_heading: String::new(),
-                        youtube_searching: false,
-                        youtube_playlist_name: Some(youtube_playlist_name),
-                        youtube_playlist_id: None,
-                        youtube_add_track: None,
-                        youtube_playlist_creating: false,
-                        youtube_scroll: gpui::ScrollHandle::new(),
-                        youtube_visible: false,
-                        youtube_art_url: None,
-                        youtube_art: None,
-                        youtube_palette: None,
-                        scene_texture_key: None,
-                        scene_texture: None,
-                        spotify_job: None,
-                        spotify_status: None,
-                        spotify_client_config: None,
-                        spotify_playlists: None,
-                        spotify_playlists_visible: false,
-                        spotify_artwork_loader: None,
-                        spotify_playlist_art: std::collections::HashMap::new(),
-                        spotify_playlist_art_requested: std::collections::HashSet::new(),
-                        spotify_queue: None,
-                        spotify_lyrics: None,
-                        spotify_art_url: None,
-                        spotify_art: None,
-                        spotify_palette: None,
-                        spotify_message: String::new(),
-                        spotify_config_busy: false,
-                        spotify_signing_in: false,
-                        spotify_visible: false,
-                        location_input: Some(location_input),
-                        copilot_token_input: Some(copilot_token_input),
-                        spotify_client_input: Some(spotify_client_input),
-                        clock_color_input: Some(clock_color_input),
-                        clock_border_color_input: Some(clock_border_color_input),
-                        clock_background_input: Some(clock_background_input),
-                        weather_card_color_input: Some(weather_card_color_input),
-                        controls_overlay_color_input: Some(controls_overlay_color_input),
-                        location_lookup: None,
-                        location_matches: Vec::new(),
-                        location_status: String::new(),
-                        active_slider: None,
-                        slider_value: None,
-                        slider_last_update: None,
-                        ai_sessions: None,
-                        ai_sessions_result: None,
-                        ai_usage: None,
-                        ai_usage_result: None,
-                        ai_usage_error: String::new(),
-                        ai_usage_busy: false,
-                        speed_updates: None,
-                        speed_stop: None,
-                        speed_progress: None,
-                        audio_updates: None,
-                        audio_sender: None,
-                        audio_frame: None,
-                        audio_capture_active: false,
-                        audio_wave_levels: vec![0.84; 32],
-                        custom_view_name_input: Some(custom_view_name_input),
-                        custom_view_url_input: Some(custom_view_url_input),
-                        custom_view_color_input: Some(custom_view_color_input),
-                        custom_view_icon_input: Some(custom_view_icon_input),
-                        editing_custom_view: None,
-                        #[cfg(any(windows, target_os = "macos"))]
-                        webview: None,
-                        webview_url: None,
-                        webview_error: String::new(),
-                        update_info: None,
-                        update_check_result: None,
-                        update_install_result: None,
-                        update_status: String::new(),
-                        update_prompt: false,
-                        spotify_playlist_name: Some(
-                            cx.new(|cx| text_input::TextInput::new("New Spotify playlist", cx)),
-                        ),
-                        spotify_playlist_creating: false,
-                    };
-                    home.resume_weather();
-                    home.resume_media();
-                    if home.preferences.show_update_popups {
-                        home.check_for_updates(cx);
-                    }
+                    let mut home = Home::new(preferences, tray_available, true, cx);
+                    home.pending_fullscreen = start_fullscreen;
                     home
                 });
                 if let Some(focus) = view.read(cx).focus.as_ref() {
@@ -8414,6 +8483,7 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
                             return true;
                         }
                         let _ = view.update(cx, |view, cx| {
+                            view.ui.backdrop.hidden = true;
                             view.pause_sampling();
                             view.pause_weather();
                             view.pause_media();
@@ -8440,6 +8510,10 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
 }
 
 fn main() {
+    #[cfg(all(windows, debug_assertions))]
+    if let Some(plan) = parity::plan() {
+        return parity::run(plan);
+    }
     log_bus::start();
     #[cfg(target_os = "linux")]
     let _using_xwayland = prefer_xwayland_for_embedded_webviews();
@@ -8455,7 +8529,7 @@ fn main() {
 
     #[cfg(windows)]
     let force_show_window = std::env::args().any(|argument| argument == "--show");
-    Application::new().run(move |cx: &mut App| {
+    Application::new().with_assets(ui::kit::InlineSvgs).run(move |cx: &mut App| {
         text_input::bind_keys(cx);
         #[cfg(windows)]
         {
@@ -8484,6 +8558,7 @@ fn main() {
                                                     handle
                                                         .update(cx, |view, window, cx| {
                                                             set_window_visible(window, true);
+                                                            view.ui.backdrop.hidden = false;
                                                             view.apply_pending_fullscreen(window);
                                                             if view.tray_available
                                                                 && view
@@ -8542,6 +8617,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use gpui::AppContext;
+
     use super::{
         format_home_date, format_home_time, home_shader_palette, parse_color, scene_backdrop_image,
         AppPreferences, Home, Page, X11WebViewParent,
@@ -8631,138 +8708,20 @@ mod tests {
         assert!(scene_backdrop_image("off", None).is_none());
     }
 
-    #[test]
-    fn sampling_can_pause_and_resume_without_losing_selected_view() {
-        let mut view = Home {
-            preferences: AppPreferences::default(),
-            home_hue: 45,
-            home_hue_changed: std::time::Instant::now(),
-            page: Page::Performance,
-            settings_section: "general".into(),
-            performance: None,
-            snapshot: None,
-            weather_job: None,
-            weather: None,
-            weather_status: String::new(),
-            plugins: Vec::new(),
-            plugin_refresh: None,
-            auto_scene_updates: None,
-            media_presence: None,
-            action_result: None,
-            action_status: String::new(),
-            media_job: None,
-            media_snapshot: None,
-            media_status: String::new(),
-            plugin_images: std::collections::HashMap::new(),
-            plugin_image_updates: None,
-            teams_job: None,
-            teams_status: astrodeck_core::teams::TeamsStatus::default(),
-            teams_error: String::new(),
-            teams_setup_status: astrodeck_core::teams::setup_status(),
-            teams_setup_result: None,
-            settings_result: None,
-            settings_status: String::new(),
-            activity_log: Vec::new(),
-            autostart_enabled: None,
-            autostart_result: None,
-            focus: None,
-            tray_available: false,
-            pending_fullscreen: false,
-            youtube_job: None,
-            youtube_status: None,
-            youtube_lyrics: None,
-            youtube_lyrics_busy: false,
-            youtube_lyrics_open: false,
-            youtube_lyrics_provider_order: super::settings::DEFAULT_LYRICS_PROVIDER_ORDER
-                .iter()
-                .map(|provider| (*provider).to_string())
-                .collect(),
-            youtube_library: None,
-            youtube_message: String::new(),
-            youtube_search: None,
-            youtube_results: Vec::new(),
-            youtube_results_heading: String::new(),
-            youtube_searching: false,
-            youtube_playlist_name: None,
-            youtube_playlist_id: None,
-            youtube_add_track: None,
-            youtube_playlist_creating: false,
-            youtube_scroll: gpui::ScrollHandle::new(),
-            youtube_visible: false,
-            youtube_art_url: None,
-            youtube_art: None,
-            youtube_palette: None,
-            scene_texture_key: None,
-            scene_texture: None,
-            spotify_job: None,
-            spotify_status: None,
-            spotify_client_config: None,
-            spotify_playlists: None,
-            spotify_playlists_visible: false,
-            spotify_artwork_loader: None,
-            spotify_playlist_art: std::collections::HashMap::new(),
-            spotify_playlist_art_requested: std::collections::HashSet::new(),
-            spotify_queue: None,
-            spotify_lyrics: None,
-            spotify_art_url: None,
-            spotify_art: None,
-            spotify_palette: None,
-            spotify_message: String::new(),
-            spotify_config_busy: false,
-            spotify_signing_in: false,
-            spotify_visible: false,
-            location_input: None,
-            copilot_token_input: None,
-            spotify_client_input: None,
-            clock_color_input: None,
-            clock_border_color_input: None,
-            clock_background_input: None,
-            weather_card_color_input: None,
-            controls_overlay_color_input: None,
-            location_lookup: None,
-            location_matches: Vec::new(),
-            location_status: String::new(),
-            active_slider: None,
-            slider_value: None,
-            slider_last_update: None,
-            ai_sessions: None,
-            ai_sessions_result: None,
-            ai_usage: None,
-            ai_usage_result: None,
-            ai_usage_error: String::new(),
-            ai_usage_busy: false,
-            speed_updates: None,
-            speed_stop: None,
-            speed_progress: None,
-            audio_updates: None,
-            audio_sender: None,
-            audio_frame: None,
-            audio_capture_active: false,
-            audio_wave_levels: vec![0.84; 32],
-            custom_view_name_input: None,
-            custom_view_url_input: None,
-            custom_view_color_input: None,
-            custom_view_icon_input: None,
-            editing_custom_view: None,
-            #[cfg(any(windows, target_os = "macos"))]
-            webview: None,
-            webview_url: None,
-            webview_error: String::new(),
-            update_info: None,
-            update_check_result: None,
-            update_install_result: None,
-            update_status: String::new(),
-            update_prompt: false,
-            spotify_playlist_name: None,
-            spotify_playlist_creating: false,
-        };
-        view.resume_sampling();
-        assert!(view.performance.is_some());
-        view.pause_sampling();
-        assert!(view.performance.is_none());
-        assert!(view.page == Page::Performance);
-        view.resume_sampling();
-        assert!(view.performance.is_some());
-        view.pause_sampling();
+    #[gpui::test]
+    fn sampling_can_pause_and_resume_without_losing_selected_view(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(|cx| Home::new(AppPreferences::default(), false, false, cx));
+        view.update(cx, |view, _| {
+            view.live = true;
+            view.page = Page::Performance;
+            view.resume_sampling();
+            assert!(view.performance.is_some());
+            view.pause_sampling();
+            assert!(view.performance.is_none());
+            assert!(view.page == Page::Performance);
+            view.resume_sampling();
+            assert!(view.performance.is_some());
+            view.pause_sampling();
+        });
     }
 }

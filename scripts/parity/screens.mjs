@@ -13,6 +13,12 @@ const settings = (theme) =>
     preferences: { settings_theme: theme },
   }));
 
+const SCENES = [
+  "mesh-gradient", "dithering", "neuro-noise", "grain-gradient", "metaballs", "pulsing-border", "fluted-glass",
+  "water", "liquid-gradient", "aurora", "cosmos", "warp", "prism", "horizon", "spectrum", "bokeh", "ripple",
+  "helix", "plasma", "kaleido", "silk", "vortex", "mosaic", "rain", "embers", "lattice",
+];
+
 export const SCREENS = [
   { id: "home", nav: "Home" },
   { id: "home-idle", nav: "Home", noMedia: true, noSpotify: true, noYouTube: true },
@@ -30,6 +36,7 @@ export const SCREENS = [
   { id: "youtube", nav: "YouTube" },
   { id: "youtube-empty", nav: "YouTube", noYouTube: true },
   { id: "youtube-explore", nav: "YouTube", click: ['[aria-label="Search YouTube Music"]'] },
+  { id: "youtube-results", nav: "YouTube", click: ['[aria-label="Search YouTube Music"]', ".youtube-discovery-trigger", ".youtube-discovery-menu button:first-child"] },
   { id: "youtube-library", nav: "YouTube", click: ['[aria-label="Saved YouTube Music"]'] },
   { id: "youtube-add", nav: "YouTube", click: ['.car-controls-row > button:first-child'] },
   { id: "media", nav: "System media" },
@@ -42,6 +49,7 @@ export const SCREENS = [
   { id: "weather", nav: "Weather" },
   { id: "update-popup", nav: "Home", update: true },
   { id: "settings-terminal", nav: "Settings", section: "general", preferences: { show_settings_terminal: true } },
+  ...SCENES.map((style) => ({ id: `scene-${style}`, nav: "System media", preferences: { scene_background: style } })),
   ...settings("dark"),
   ...settings("light"),
 ];

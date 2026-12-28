@@ -15,6 +15,8 @@ pub enum Command {
     Discover(String),
     Save(YouTubeSearchTrack),
     CreatePlaylist(String),
+    /// Creates a playlist and puts this track in it.
+    CreatePlaylistWith(String, Option<YouTubeSearchTrack>),
     RenamePlaylist(String, String),
     DeletePlaylist(String),
     AddToPlaylist(String, YouTubeSearchTrack),
@@ -174,6 +176,21 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             &state, name,
                         )));
                     }
+                    Command::CreatePlaylistWith(name, track) => {
+                        let result = service::create_playlist(&state, name).and_then(|library| {
+                            match (library.playlists.last().map(|list| list.id.clone()), track) {
+                                (Some(playlist), Some(track)) => {
+                                    service::add_track_with_metadata(&state, playlist, track)
+                                }
+                                _ => Ok(library),
+                            }
+                        });
+                        let done = result.as_ref().map(|_| ()).map_err(Clone::clone);
+                        if result.is_ok() {
+                            let _ = tx.send(Update::Library(result));
+                        }
+                        let _ = tx.send(Update::Action(done));
+                    }
                     Command::RenamePlaylist(id, name) => {
                         match service::rename_playlist(&state, id, name) {
                             Ok(library) => {
@@ -283,6 +300,7 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             | Command::Discover(_)
                             | Command::Save(_)
                             | Command::CreatePlaylist(_)
+                            | Command::CreatePlaylistWith(_, _)
                             | Command::RenamePlaylist(_, _)
                             | Command::DeletePlaylist(_)
                             | Command::AddToPlaylist(_, _)

@@ -81,7 +81,7 @@ struct ApiRateLimitState {
     playlists_until: Option<SystemTime>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyQueueView {
     pub context_uri: Option<String>,
@@ -103,7 +103,7 @@ pub(crate) struct RecentPlay {
     pub played_at_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct TrackPreview {
     #[serde(rename = "itemId")]
     pub item_id: String,
@@ -566,7 +566,7 @@ struct SpotifyClientFile {
     client_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyClientConfigResponse {
     pub auth_mode: SpotifyAuthMode,
@@ -585,7 +585,7 @@ pub struct SpotifyTokens {
     pub client_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyPlaylist {
     pub id: String,
@@ -597,7 +597,7 @@ pub struct SpotifyPlaylist {
     pub owned: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyAddPlaylist {
     pub id: String,
@@ -609,7 +609,7 @@ pub struct SpotifyAddPlaylist {
     pub is_current: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyPlaylistPage {
     pub items: Vec<SpotifyPlaylist>,
@@ -658,7 +658,7 @@ struct PlayContextBody {
     context_uri: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct SpotifyStatus {
     #[serde(rename = "isConfigured")]
     pub is_configured: bool,
@@ -709,14 +709,14 @@ pub struct SpotifyStatus {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyLyricLine {
     pub start_time_ms: u64,
     pub words: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyTrackLyrics {
     pub track_id: String,

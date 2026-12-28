@@ -252,7 +252,7 @@ pub fn search_places(query: &str) -> Result<Vec<Place>, String> {
         .collect())
 }
 
-fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
+pub(crate) fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
     let current = value.get("current").ok_or("Weather unavailable.")?;
     let temperature = coordinate(
         current

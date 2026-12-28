@@ -33,7 +33,7 @@ const plugins = readdirSync(join(root, "plugins")).map((id) =>
 const outDir = join(root, ".artifacts/parity/web");
 if (!args.includes("--no-build")) await build({ root, logLevel: "error", build: { outDir, emptyOutDir: true } });
 const server = await preview({ root, logLevel: "error", build: { outDir }, preview: { port: 4179, strictPort: true } });
-const browser = await chromium.launch({ args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] });
+const browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] });
 
 async function capture(size, screen) {
   const context = await browser.newContext({
@@ -75,6 +75,7 @@ async function capture(size, screen) {
   await page.waitForTimeout(500);
   for (const selector of screen.click ?? []) await click(selector);
   await page.waitForTimeout(screen.click ? 900 : 1200);
+  await page.waitForFunction(() => window.__PARITY_SCENES_DONE__(), null, { timeout: 20_000 });
   await page.screenshot({ path: join(out, size.name, `${screen.id}.png`) });
   const unknown = await page.evaluate(() => [...new Set(window.__PARITY_UNKNOWN__)]);
   if (unknown.length) console.error(`${screen.id}: unmocked ${unknown.join(", ")}`);

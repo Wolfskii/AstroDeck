@@ -1,0 +1,154 @@
+//! The interface. Layout, sizes and colors follow the Svelte app; see `scripts/parity`.
+pub mod backdrop;
+pub mod glyphs;
+pub mod home;
+pub mod kit;
+pub mod nav;
+pub mod pointer;
+pub mod player;
+pub mod scroll;
+pub mod sheets;
+pub mod text;
+
+use crate::{Home, Page};
+use gpui::{
+    canvas, div, prelude::*, px, rgb, AnyElement, Context, DispatchPhase, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
+};
+use kit::{rem, View};
+use std::time::Instant;
+use text::txt;
+
+pub const TEXT: u32 = 0xe8e8f0;
+pub const TEXT_DIM: u32 = 0x8888a0;
+pub const ACCENT: u32 = 0x6366f1;
+/// Content keeps this distance from the left window edge, clear of the side menu.
+pub const SIDE_INSET: f32 = 144.0;
+pub const NAV_WIDTH: f32 = 120.0;
+
+/// Interface state that is not part of the app's data.
+pub struct UiState {
+    pub backdrop: backdrop::BackdropState,
+    pub nav: nav::NavState,
+    pub player: player::PlayerState,
+    pub sheets: sheets::SheetState,
+    /// The source that played last, which Home keeps showing after a pause.
+    pub home_source: Option<player::Source>,
+    /// Wave line on Home: phase and smoothed loudness per point.
+    pub wave_phase: f32,
+    pub wave_levels: Vec<f32>,
+    pub wave_frame: Instant,
+    /// The scrollbar being dragged and where on its thumb it was grabbed.
+    pub scroll_drag: Option<(&'static str, f32)>,
+    /// A fixed clock for captures.
+    pub now: Option<chrono::NaiveDateTime>,
+}
+
+impl UiState {
+    pub fn new(cx: &mut Context<Home>) -> Self {
+        Self {
+            backdrop: backdrop::BackdropState::new(),
+            nav: nav::NavState::new(),
+            player: player::PlayerState::new(),
+            sheets: sheets::SheetState::new(cx),
+            home_source: None,
+            wave_phase: 0.0,
+            wave_levels: vec![0.84; home::WAVE_POINTS],
+            wave_frame: Instant::now(),
+            scroll_drag: None,
+            now: None,
+        }
+    }
+
+    pub fn now(&self) -> chrono::NaiveDateTime {
+        self.now.unwrap_or_else(|| chrono::Local::now().naive_local())
+    }
+}
+
+impl Home {
+    pub fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let view = View::of(window);
+        let settings = self.page == Page::Settings;
+        let light = self.preferences.settings_theme != "dark";
+        let background = match (settings, light) {
+            (true, true) => 0xeceef2,
+            (true, false) => 0x0b0c10,
+            _ => 0x0f0f13,
+        };
+        self.ui.backdrop.glow_size = None;
+        let main = match self.page {
+            Page::Home => self.home_view(view, window, cx),
+            Page::Spotify => self.player_view(player::Source::Spotify, view, window, cx),
+            Page::YouTube => self.player_view(player::Source::YouTube, view, window, cx),
+            Page::Media => self.player_view(player::Source::Media, view, window, cx),
+            _ => div().into_any_element(),
+        };
+        let sheet = self.sheet_view(view, window, cx);
+        self.step_backdrop(view, window, cx);
+        let scene = if self.full_backdrop() { self.backdrop_picture() } else { None };
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .font_family("Segoe UI")
+            .text_size(px(rem(1.0)))
+            .text_color(rgb(TEXT))
+            .bg(rgb(background))
+            .children(scene)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(main),
+            )
+            .children(sheet)
+            .child(self.nav_view(window, cx))
+            .into_any_element()
+    }
+}
+
+/// Text in the middle of an empty area.
+pub fn centered_note(text: &str) -> gpui::Div {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(txt(text.to_string()).size(rem(0.9)).color(rgb(TEXT_DIM)))
+}
+
+/// Follows the pointer for the whole window: pressed icons shrink, a moved press is no long press.
+pub fn press_tracker(cx: &Context<Home>) -> impl IntoElement {
+    let home = cx.weak_entity();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let down = home.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    kit::PRESSED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let _ = down.update(cx, |_, cx| cx.notify());
+                }
+            });
+            let up = home.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    kit::PRESSED.store(false, std::sync::atomic::Ordering::Relaxed);
+                    let _ = up.update(cx, |_, cx| cx.notify());
+                }
+            });
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = home.update(cx, |home, _| home.hold_moved(event.position));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}

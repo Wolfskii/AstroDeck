@@ -51,9 +51,10 @@ impl Default for YouTubeLocalLibrary {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YouTubeStatus {
+    #[serde(skip_deserializing)]
     pub provider: &'static str,
     pub is_configured: bool,
     pub is_authenticated: bool,

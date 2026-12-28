@@ -14,14 +14,14 @@ const KUGOU_SEARCH: &str = "https://mobiles.kugou.com/api/v3/search/song";
 const KUGOU_CANDIDATES: &str = "https://lyrics.kugou.com/search";
 const KUGOU_DOWNLOAD: &str = "https://lyrics.kugou.com/download";
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LyricLine {
     pub start_time_ms: u64,
     pub words: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LyricsDocument {
     pub track_id: String,

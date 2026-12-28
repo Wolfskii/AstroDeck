@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use sysinfo::{Disks, Networks, System};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskStat {
     pub name: String,
@@ -11,7 +11,7 @@ pub struct DiskStat {
     pub total: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemSnapshot {
     pub cpu_percent: f32,

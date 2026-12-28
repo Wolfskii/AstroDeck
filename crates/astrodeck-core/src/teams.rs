@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamsSetupStatus {
     pub supported: bool,
@@ -116,7 +116,7 @@ pub fn setup() -> Result<TeamsSetupStatus, String> {
 const TEAMS_URL: &str = "ws://127.0.0.1:8124/";
 const PROTOCOL_VERSION: &str = "2.0.0";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamsStatus {
     pub is_connected: bool,

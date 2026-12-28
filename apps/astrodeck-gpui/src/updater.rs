@@ -5,7 +5,7 @@ use std::time::Duration;
 const GITHUB_REPO: &str = "Wolfskii/AstroDeck";
 const USER_AGENT: &str = "AstroDeck-Updater";
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppUpdateInfo {
     pub available: bool,
