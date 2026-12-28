@@ -35,6 +35,9 @@ pub enum Change {
     SkippedUpdate(String),
     CustomViews(Vec<astrodeck_core::preferences::CustomViewPref>),
     CopilotToken(String),
+    AiProvider { id: &'static str, shown: bool },
+    AiNotifyDone(bool),
+    AiNotifyLimits(bool),
     PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: String, enabled: bool },
 }
@@ -44,7 +47,7 @@ impl Change {
     pub fn replaces(&self, earlier: &Self) -> bool {
         let several = matches!(
             self,
-            Self::PinPlaylist { .. } | Self::AppEnabled { .. }
+            Self::PinPlaylist { .. } | Self::AppEnabled { .. } | Self::AiProvider { .. }
         );
         !several && std::mem::discriminant(self) == std::mem::discriminant(earlier)
     }
@@ -207,6 +210,22 @@ fn edit(object: &mut Map<String, Value>, change: Change) -> Result<(), String> {
         }
         Change::CopilotToken(value) if value.len() <= 2048 && !value.contains('\0') => {
             object.insert("copilot_token".into(), value.trim().into());
+        }
+        Change::AiProvider { id, shown } => {
+            let known = object.get("ai_providers").cloned();
+            let known = known.and_then(|known| serde_json::from_value::<Vec<String>>(known).ok());
+            let known = known.unwrap_or_else(astrodeck_core::preferences::default_ai_providers);
+            let providers = crate::ai_status::PROVIDERS.iter().map(|provider| provider.id);
+            let shown: Vec<&str> = providers
+                .filter(|&one| if one == id { shown } else { known.iter().any(|known| known == one) })
+                .collect();
+            object.insert("ai_providers".into(), shown.into());
+        }
+        Change::AiNotifyDone(value) => {
+            object.insert("ai_notify_done".into(), value.into());
+        }
+        Change::AiNotifyLimits(value) => {
+            object.insert("ai_notify_limits".into(), value.into());
         }
         Change::SpeedTestProvider(value)
             if matches!(value.as_str(), "cloudflare" | "fast" | "bredbandskollen") =>
@@ -406,6 +425,16 @@ mod tests {
         assert!(preview(&shown, Change::ClockBorderWidth(17)).is_err());
         assert!(Change::ClockBorderWidth(2).replaces(&Change::ClockBorderWidth(1)));
         assert!(!Change::StartMinimized(true).replaces(&Change::ClockBorderWidth(1)));
+    }
+
+    #[test]
+    fn ai_providers_start_from_the_default_and_keep_their_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let show = |id, shown| apply(&path, Change::AiProvider { id, shown }).unwrap().ai_providers;
+        assert_eq!(show("claude", false), ["codex", "copilot"]);
+        assert_eq!(show("opencode", true), ["codex", "copilot", "opencode"]);
+        assert_eq!(show("claude", true), ["claude", "codex", "copilot", "opencode"]);
     }
 
     #[test]

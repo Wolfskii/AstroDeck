@@ -493,6 +493,24 @@ impl Home {
         cx: &mut Context<Self>,
         run: impl Fn(&mut Home, bool, &mut Window, &mut Context<Home>) + 'static,
     ) -> Stateful<Div> {
+        self.marked_row(look, None, id, heading, text, on, disabled, window, cx, run)
+    }
+
+    /// A row with a checkbox, and a logo in front when there is one.
+    #[allow(clippy::too_many_arguments)]
+    fn marked_row(
+        &mut self,
+        look: Look,
+        mark: Option<Icon>,
+        id: &'static str,
+        heading: &'static str,
+        text: &'static str,
+        on: bool,
+        disabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Home, bool, &mut Window, &mut Context<Home>) + 'static,
+    ) -> Stateful<Div> {
         let check = self.check(look, id, on, disabled, window);
         div()
             .id(id)
@@ -512,6 +530,7 @@ impl Home {
                     },
                 ))
             })
+            .children(mark)
             .child(copy(look, heading, text))
             .child(check)
     }
@@ -1126,14 +1145,63 @@ impl Home {
                     }),
             )
             .when(!message.is_empty(), |card| card.child(description(look, message)));
-        vec![
-            lead(look, "The AI status app shows running Claude Code sessions and plan usage for Claude and GitHub Copilot. Hide it any time under Apps.").into_any_element(),
-            padded(look)
-                .child(title(look, "Claude usage"))
-                .child(description(look, "Uses the login Claude Code already keeps on this computer. It is sent only to Anthropic to read your usage. Sign in to Claude Code if no usage shows."))
-                .into_any_element(),
-            token.into_any_element(),
-        ]
+        let mut providers = Vec::new();
+        for provider in &crate::ai_status::PROVIDERS {
+            let (mark, color) = super::marks::assistant(provider.id);
+            // The white logos turn dark on a light page.
+            let color = if color == 0xf4f7fb { look.ink } else { color };
+            let text = match provider.id {
+                "claude" => "Sessions and plan limits. Uses the login Claude Code keeps on this computer, sent only to Anthropic.",
+                "codex" => "Tasks and plan limits. Uses the login Codex keeps on this computer, sent only to OpenAI.",
+                "copilot" => "Sessions and premium requests. Needs a GitHub token or the GitHub CLI.",
+                _ => "Tasks, while OpenCode runs. It has no plan limits of its own.",
+            };
+            let (id, on) = (provider.id, self.preferences.ai_providers.iter().any(|shown| shown == provider.id));
+            let mark = Some(icon(mark, 26.).color(rgb(color)));
+            providers.push(self.marked_row(look, mark, id, provider.name, text, on, false, window, cx, move |home, shown, _, cx| {
+                home.save_setting(Change::AiProvider { id, shown }, cx);
+                home.refresh_ai_usage(false, cx);
+            }));
+        }
+        let done = self.switch_row(
+            look,
+            "ai-notify-done",
+            "Finished tasks",
+            "Tell me when a task is done, needs my answer or stops with an error. Answers within 10 seconds do not count.",
+            self.preferences.ai_notify_done,
+            false,
+            window,
+            cx,
+            |home, on, _, cx| home.save_setting(Change::AiNotifyDone(on), cx),
+        );
+        let limits = self.switch_row(
+            look,
+            "ai-notify-limits",
+            "Plan limits",
+            "Tell me when a limit is almost reached, used up or starts over. Checks your usage every 5 to 30 minutes.",
+            self.preferences.ai_notify_limits,
+            false,
+            window,
+            cx,
+            |home, on, _, cx| home.save_setting(Change::AiNotifyLimits(on), cx),
+        );
+        let example = self.button(look, "ai-notify-example", "Show an example", Tone::Plain, false, cx, |home, _, cx| {
+            home.show_example_notice(cx)
+        });
+        let copilot = self.preferences.ai_providers.iter().any(|shown| shown == "copilot");
+        let heading = |text: &'static str| div().mt(px(8.)).mb(px(10.)).child(title(look, text)).into_any_element();
+        let mut page = vec![
+            lead(look, "The AI status app shows what your AI assistants are doing and how much of your plans is used. Hide it any time under Apps.").into_any_element(),
+            heading("Providers"),
+            rows(look, providers).into_any_element(),
+        ];
+        page.extend(copilot.then(|| token.into_any_element()));
+        page.extend([
+            heading("Notifications"),
+            rows(look, vec![done, limits]).into_any_element(),
+            div().flex().child(example).into_any_element(),
+        ]);
+        page
     }
 
     fn save_copilot_token(&mut self, token: String, cx: &mut Context<Self>) {

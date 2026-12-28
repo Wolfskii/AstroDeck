@@ -326,6 +326,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest",
  "resvg",
+ "rusqlite",
  "rustfft",
  "serde",
  "serde_json",

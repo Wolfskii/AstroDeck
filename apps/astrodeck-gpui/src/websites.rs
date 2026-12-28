@@ -1,7 +1,9 @@
 //! The user's own websites. Each is a web view on top of the window, right of the side navigation.
 //! They stay loaded for a while after leaving them, so coming back does not load them again.
 use crate::settings::normalize_custom_url;
-use crate::ui::NAV_WIDTH;
+use crate::ui::{kit::View, NAV_WIDTH};
+#[cfg(windows)]
+use crate::window_ops;
 use crate::{Home, Page};
 use gpui::{Context, Window};
 use std::time::{Duration, Instant};
@@ -15,6 +17,8 @@ struct Kept {
     shown: bool,
     /// Since when it is no longer on screen.
     left: Option<Instant>,
+    /// The parts that notifications are in front of, in pixels.
+    holes: Vec<[i32; 4]>,
 }
 
 #[derive(Default)]
@@ -86,12 +90,27 @@ impl Home {
         // A web view covers everything the app draws, so it steps aside for the update question.
         let covered = self.update_asked();
         let size = window.viewport_size();
+        let notices = self.ui.notices.areas(View::of(window));
+        #[cfg(windows)]
+        let (holes, corner) = {
+            let pixels = |side: f32| (side * window.scale_factor()).round() as i32;
+            let holes = notices.iter().map(|[x, y, w, h]| [x - NAV_WIDTH, *y, *w, *h].map(pixels));
+            (holes.collect::<Vec<_>>(), pixels(crate::ui::notices::RADIUS))
+        };
+        // Elsewhere the website is in front of everything, so it makes room.
+        let lowest = notices.iter().map(|[_, top, _, height]| top + height + 18.0).fold(0.0, f32::max);
+        let top = if cfg!(windows) { 0.0 } else { lowest };
         for kept in &mut self.websites.kept {
             let active = shown.as_ref() == Some(&kept.id);
             kept.left = if active { None } else { kept.left.or(Some(now)) };
             let show = active && !covered;
             if show {
-                let _ = kept.view.set_bounds(bounds(size));
+                let _ = kept.view.set_bounds(bounds(size, top));
+                #[cfg(windows)]
+                if kept.holes != holes {
+                    window_ops::open_holes(&kept.view, &holes, corner);
+                    kept.holes.clone_from(&holes);
+                }
             }
             if show != kept.shown {
                 kept.shown = show;
@@ -108,12 +127,12 @@ impl Home {
     }
 }
 
-fn bounds(size: gpui::Size<gpui::Pixels>) -> wry::Rect {
+fn bounds(size: gpui::Size<gpui::Pixels>, top: f32) -> wry::Rect {
     wry::Rect {
-        position: wry::dpi::LogicalPosition::new(f64::from(NAV_WIDTH), 0.0).into(),
+        position: wry::dpi::LogicalPosition::new(f64::from(NAV_WIDTH), f64::from(top)).into(),
         size: wry::dpi::LogicalSize::new(
             (f64::from(f32::from(size.width)) - f64::from(NAV_WIDTH)).max(1.0),
-            f64::from(f32::from(size.height)).max(1.0),
+            f64::from(f32::from(size.height) - top).max(1.0),
         )
         .into(),
     }
@@ -171,7 +190,7 @@ impl Home {
             let made = wry::WebViewBuilder::new_with_web_context(&mut context)
                 .with_url(&url)
                 .with_clipboard(true)
-                .with_bounds(bounds(size))
+                .with_bounds(bounds(size, 0.0))
                 .build_as_child(&parent);
             let _ = home.update(cx, |home, cx| {
                 let websites = &mut home.websites;
@@ -179,7 +198,7 @@ impl Home {
                 websites.context = Some(context);
                 match made {
                     Ok(view) => {
-                        websites.kept.push(Kept { id, url, view, shown: true, left: None });
+                        websites.kept.push(Kept { id, url, view, shown: true, left: None, holes: Vec::new() });
                     }
                     Err(error) => {
                         websites.failed = Some(id);

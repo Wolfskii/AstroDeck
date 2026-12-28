@@ -310,6 +310,18 @@ impl Home {
         self.teams_status = read(data, "teams")?.unwrap_or_default();
         self.teams_setup_status = read(data, "teamsSetup")?.unwrap_or_default();
         self.autostart_enabled = Some(false);
+        for notice in data["notices"].as_array().into_iter().flatten() {
+            let text = |key: &str| notice[key].as_str().unwrap_or_default().to_string();
+            let (mark, color) = ui::marks::assistant(&text("provider"));
+            self.ui.notices.add(ui::notices::Notice {
+                app: "aiStatus".into(),
+                mark,
+                color,
+                title: text("title"),
+                text: text("text"),
+                lasts: Duration::from_secs(1000),
+            });
+        }
         self.update_info = read(data, "update")?;
         self.update_prompt = self.update_info.as_ref().is_some_and(|info| info.available);
 

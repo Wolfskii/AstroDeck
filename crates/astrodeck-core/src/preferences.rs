@@ -81,6 +81,15 @@ pub struct AppPreferences {
     /// GitHub token used only to read Copilot usage. Never sent to the frontend.
     #[serde(default)]
     pub copilot_token: String,
+    /// The assistants shown under AI status.
+    #[serde(default = "default_ai_providers")]
+    pub ai_providers: Vec<String>,
+    /// Notifications about finished and waiting AI tasks.
+    #[serde(default = "default_ai_notify")]
+    pub ai_notify_done: bool,
+    /// Notifications about plan limits of AI assistants.
+    #[serde(default = "default_ai_notify")]
+    pub ai_notify_limits: bool,
 }
 
 impl Default for AppPreferences {
@@ -116,8 +125,19 @@ impl Default for AppPreferences {
             disabled_apps: Vec::new(),
             pinned_playlists: Vec::new(),
             copilot_token: String::new(),
+            ai_providers: default_ai_providers(),
+            ai_notify_done: default_ai_notify(),
+            ai_notify_limits: default_ai_notify(),
         }
     }
+}
+
+pub fn default_ai_providers() -> Vec<String> {
+    ["claude", "codex", "copilot"].map(String::from).to_vec()
+}
+
+pub fn default_ai_notify() -> bool {
+    true
 }
 
 pub fn default_start_minimized() -> bool {

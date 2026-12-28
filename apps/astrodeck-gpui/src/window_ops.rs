@@ -277,6 +277,39 @@ mod other {
     }
 }
 
+/// Leaves parts of a website to the window behind it, which gets the clicks there. A part is left,
+/// top, width and height in pixels, from the corner of the website, with rounded corners.
+#[cfg(windows)]
+pub fn open_holes(website: &wry::WebView, parts: &[[i32; 4]], corner: i32) {
+    use wry::WebViewExtWindows;
+    let mut target = Default::default();
+    if unsafe { website.controller().ParentWindow(&mut target) }.is_ok() {
+        cut(windows::Win32::Foundation::HWND(target.0), parts, corner);
+    }
+}
+
+#[cfg(windows)]
+fn cut(target: windows::Win32::Foundation::HWND, parts: &[[i32; 4]], corner: i32) {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        if parts.is_empty() {
+            SetWindowRgn(target, None, true);
+            return;
+        }
+        // Larger than any window, so the region also fits after the window is resized.
+        let region = CreateRectRgn(0, 0, 32_000, 32_000);
+        for &[left, top, width, height] in parts {
+            // The website still reaches a pixel under the soft edge.
+            let (right, bottom) = (left + width, top + height);
+            let hole = CreateRoundRectRgn(left + 1, top + 1, right, bottom, corner * 2, corner * 2);
+            CombineRgn(Some(region), Some(region), Some(hole), RGN_DIFF);
+            let _ = DeleteObject(hole.into());
+        }
+        // The window owns the region from here on.
+        SetWindowRgn(target, Some(region), true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +338,32 @@ mod tests {
         assert!(!place(12.0, 0.0).valid());
         assert!(!place(800.0, 1e9).valid());
         assert!(!place(f64::NAN, 0.0).valid());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_the_notification_is_cut_out() {
+        use windows::core::w;
+        use windows::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+        unsafe {
+            // Never shown.
+            let style = WINDOW_EX_STYLE(0);
+            let made = CreateWindowExW(style, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 1100, 700, None, None, None, None);
+            let target = made.unwrap();
+            let takes = |x, y| {
+                let region = CreateRectRgn(0, 0, 0, 0);
+                let cut = GetWindowRgn(target, region) != RGN_ERROR;
+                let inside = !cut || PtInRegion(region, x, y).as_bool();
+                let _ = DeleteObject(region.into());
+                inside
+            };
+            cut(target, &[[300, 18, 460, 84], [300, 112, 460, 84]], 24);
+            assert!(!takes(500, 60) && !takes(500, 150));
+            assert!(takes(500, 107) && takes(500, 400) && takes(100, 60));
+            assert!(takes(301, 19), "the corners are round");
+            cut(target, &[], 24);
+            assert!(takes(500, 60));
+            DestroyWindow(target).unwrap();
+        }
     }
 }

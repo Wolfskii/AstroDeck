@@ -39,7 +39,35 @@ const ACTIONS = {
 };
 const nothing = { currentTrackName: null, currentArtistName: null, currentAlbumName: null, currentItemId: null, playbackState: "stopped" };
 
-const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).map((screen) => ({
+// Screens the Tauri app does not have. They are only photographed when `--only` names them.
+const aiSessions = [
+  { provider: "codex", sessionId: "c", name: "Make the admin pages responsive", cwd: "C:\\Work\\apps\\admin", entrypoint: "vscode", status: "busy", agoMs: 2000 },
+  { provider: "codex", sessionId: "d", name: "Update the server", cwd: "C:\\Work\\server", entrypoint: "cli", status: "stopped", agoMs: 5400000 },
+  { provider: "copilot", sessionId: "e", name: "Continue with the plan", cwd: "C:\\Work\\apps\\portal", entrypoint: "vscode", status: "waiting", agoMs: 60000 },
+  { provider: "opencode", sessionId: "f", name: "Try another model", cwd: "C:\\Work\\tools", entrypoint: "cli", status: "idle", agoMs: 240000 },
+];
+const codexUsage = { plan: "plus", error: null, windows: [
+  { label: "5-hour session", percentUsed: 100, detail: null, resetsInMinutes: 63 },
+  { label: "Weekly", percentUsed: 29, detail: null, resetsInMinutes: 7000 },
+] };
+const notices = [
+  { provider: "copilot", title: "Copilot needs your answer", text: "Continue with the plan" },
+  { provider: "codex", title: "Codex limit reached", text: "5-hour session used up · Resets in 1h 3m" },
+  { provider: "claude", title: "Claude is done", text: "12 min · Fix the login flow and write tests for every way it can fail" },
+];
+const everyone = { ai_providers: ["claude", "codex", "copilot", "opencode"] };
+const EXTRA = [
+  { id: "ai-three", nav: "AI status", aiSessions, codexUsage, preferences: { ai_providers: ["claude", "codex", "copilot"] } },
+  { id: "ai-all", nav: "AI status", aiSessions, codexUsage, preferences: everyone },
+  { id: "ai-one", nav: "AI status", aiSessions, codexUsage, preferences: { ai_providers: ["codex"] } },
+  { id: "ai-none", nav: "AI status", preferences: { ai_providers: [] } },
+  { id: "notice", nav: "Home", notices: notices.slice(2) },
+  { id: "notices", nav: "Spotify", notices },
+  { id: "notice-settings", nav: "Settings", section: "aiStatus", notices: notices.slice(1, 2), preferences: { settings_theme: "light" } },
+  { id: "settings-ai-end", nav: "Settings", section: "aiStatus", scroll: "end", preferences: { settings_theme: "dark" } },
+];
+
+const screens = [...SCREENS, ...EXTRA.filter((screen) => only?.includes(screen.id))].filter((screen) => !only || only.includes(screen.id)).map((screen) => ({
   id: screen.id,
   page: screen.nav ?? "Plugin",
   section: screen.section ?? null,
@@ -51,7 +79,7 @@ const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).ma
   country: fx.geo.country,
   data: {
     covers: Object.values(covers),
-    preferences: { ...fx.preferences, ...screen.preferences },
+    preferences: { ...fx.preferences, ai_providers: ["claude", "copilot"], ...screen.preferences },
     media: screen.noMedia ? null : { ...fx.media, volume: fx.outputVolume, coverArtUrl: covers.media },
     // Without a song in YouTube Music, the web app has not asked for Spotify yet.
     // Settings show the status Spotify sends, and at first there is none.
@@ -77,12 +105,15 @@ const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).ma
     speedTest: screen.id === "performance-speed" ? { id: "", ...fx.speedTest } : null,
     aiSessions: {
       ...fx.aiSessions,
-      nowMs,
-      claudeSessions: fx.aiSessions.claudeSessions.map(({ agoMs, startedAgoMs, ...rest }) => ({
-        ...rest, updatedAt: nowMs - agoMs, startedAt: nowMs - startedAgoMs,
+      sessions: [...fx.aiSessions.claudeSessions, ...(screen.aiSessions ?? [])].map(({ agoMs, name, ...rest }) => ({
+        provider: "claude", ...rest, name: name || rest.cwd.split("\\").pop(), updatedAt: nowMs - agoMs,
       })),
     },
-    aiUsage: { ...fx.aiUsage, claude: report(fx.aiUsage.claude), copilot: report(fx.aiUsage.copilot) },
+    aiUsage: {
+      reports: { claude: report(fx.aiUsage.claude), copilot: report(fx.aiUsage.copilot), codex: report(screen.codexUsage ?? { plan: null, error: null, windows: [] }) },
+      copilotTokenSaved: fx.aiUsage.copilotTokenSaved,
+    },
+    notices: screen.notices ?? [],
     teams: { ...teamsOff, ...fx.teams },
     teamsSetup: fx.teamsSetup,
     update: screen.update ? fx.update : null,
@@ -99,7 +130,7 @@ if (!args.includes("--no-build")) {
     process.exit(built.status ?? 1);
   }
 }
-const exe = join(root, "apps/astrodeck-gpui/target/debug/astrodeck-gpui.exe");
+const exe = join(process.env.CARGO_TARGET_DIR ?? join(root, "apps/astrodeck-gpui/target"), "debug/astrodeck-gpui.exe");
 // Screens are photographed one after the other, so several hidden copies share the work.
 const jobs = Math.min(Number(option("--jobs") ?? 4), Math.ceil(screens.length / 4));
 const runs = Array.from({ length: jobs }, (_, job) => {

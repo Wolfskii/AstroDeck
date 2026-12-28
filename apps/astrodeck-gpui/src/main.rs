@@ -4,7 +4,9 @@ use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
 mod actions;
+mod ai_sessions;
 mod ai_status;
+mod ai_watch;
 mod audio_viz;
 mod autostart;
 mod detection;
@@ -208,7 +210,8 @@ struct Home {
     spotify_message: String,
     follow: follow::Follow,
     ai_sessions: Option<ai_status::AiSessions>,
-    ai_sessions_result: Option<Receiver<ai_status::AiSessions>>,
+    ai_watch: Option<ai_watch::Watch>,
+    ai_limits: ai_watch::Limits,
     ai_usage: Option<ai_status::AiUsage>,
     ai_usage_result: Option<Receiver<Result<ai_status::AiUsage, String>>>,
     ai_usage_error: String,
@@ -696,10 +699,7 @@ impl Home {
                 self.follow.playlists_asked = false;
                 self.ask_spotify(true);
             }
-            Page::AiStatus => {
-                self.refresh_ai_sessions(cx);
-                self.refresh_ai_usage(false, cx);
-            }
+            Page::AiStatus => self.refresh_ai_usage(false, cx),
             Page::Settings => {
                 if self.live {
                     self.teams_setup_status = astrodeck_core::teams::setup_status();
@@ -748,29 +748,15 @@ impl Home {
         cx.notify();
     }
 
-    fn refresh_ai_sessions(&mut self, cx: &mut Context<Self>) {
-        if !self.live {
-            return;
-        }
-        if self.ai_sessions_result.is_some() {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(ai_status::get_ai_sessions());
-        });
-        self.ai_sessions_result = Some(rx);
-        cx.notify();
-    }
-
     fn refresh_ai_usage(&mut self, force: bool, cx: &mut Context<Self>) {
         if !self.live || self.ai_usage_busy {
             return;
         }
         let token = self.preferences.copilot_token.clone();
+        let providers: Vec<_> = self.ai_providers().iter().map(|provider| provider.id.to_string()).collect();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(ai_status::get_ai_usage(token, force));
+            let _ = tx.send(ai_status::get_ai_usage(&providers, &token, force));
         });
         self.ai_usage_busy = true;
         self.ai_usage_result = Some(rx);
@@ -1164,14 +1150,7 @@ impl Home {
         for update in updates {
             self.media_update(update);
         }
-        if let Some(sessions) = self
-            .ai_sessions_result
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
-        {
-            self.ai_sessions = Some(sessions);
-            self.ai_sessions_result = None;
-        }
+        self.follow_ai(cx);
         if let Some(result) = self
             .ai_usage_result
             .as_ref()
@@ -1181,7 +1160,7 @@ impl Home {
             self.ai_usage_result = None;
             match result {
                 Ok(usage) => {
-                    self.ai_usage = Some(usage);
+                    self.ai_usage_arrived(usage, cx);
                     self.ai_usage_error.clear();
                 }
                 Err(error) => self.ai_usage_error = error,
@@ -1704,7 +1683,8 @@ impl Home {
             location_matches: Vec::new(),
             location_error: String::new(),
             ai_sessions: None,
-            ai_sessions_result: None,
+            ai_watch: live.then(ai_watch::start),
+            ai_limits: Default::default(),
             ai_usage: None,
             ai_usage_result: None,
             ai_usage_error: String::new(),

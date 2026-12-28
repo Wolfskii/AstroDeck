@@ -32,6 +32,17 @@ Pass `-- --show` to open the window even when the app is set to start in the tra
 - **Websites.** Each opens in a web view inside the window and stays loaded for
   five minutes after leaving it.
 
+## Only in this app
+
+- **AI providers.** AI status shows Claude Code, Codex, GitHub Copilot and
+  OpenCode; choose them under Settings → AI status. Sessions are read from the
+  files these programs keep on the computer, and usage comes from their own
+  services with the login that is already there. A new provider goes into
+  `PROVIDERS` in `ai_status.rs`, with its sessions in `ai_sessions.rs`.
+- **Notifications.** `Home::notify` slides a card in from the top of the window
+  in front of every page, and a click on it opens the app it names. So far
+  `ai_watch.rs` uses it for finished tasks, questions and plan limits.
+
 ## Known differences
 
 - YouTube Music search results are laid out differently from the Tauri sheet.

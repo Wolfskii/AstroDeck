@@ -6,7 +6,9 @@ pub mod glyphs;
 pub mod home;
 pub mod kit;
 pub mod logs;
+pub mod marks;
 pub mod nav;
+pub mod notices;
 pub mod performance;
 pub mod pickers;
 pub mod pointer;
@@ -47,6 +49,7 @@ pub struct UiState {
     pub scenes: scenes::SceneState,
     pub settings: settings::SettingsState,
     pub logs: logs::LogState,
+    pub notices: notices::NoticeState,
     /// The source that played last, which Home keeps showing after a pause.
     pub home_source: Option<player::Source>,
     /// Wave line on Home: phase and smoothed loudness per point.
@@ -72,6 +75,7 @@ impl UiState {
             scenes: scenes::SceneState::default(),
             settings: settings::SettingsState::new(cx),
             logs: logs::LogState::new(),
+            notices: notices::NoticeState::new(),
             home_source: None,
             wave_phase: 0.0,
             wave_levels: vec![0.84; home::WAVE_POINTS],
@@ -118,6 +122,7 @@ impl Home {
         let logs = logs.map(|height| self.logs_view(height, window, cx));
         let dialog = self.update_dialog(view, cx);
         let sheet = self.sheet_view(view, window, cx);
+        let notices = self.notices_view(view, window, cx);
         self.step_backdrop(view, window, cx);
         let scene = if self.full_backdrop() { self.backdrop_picture() } else { None };
         div()
@@ -158,6 +163,7 @@ impl Home {
             .children(sheet)
             .child(self.nav_view(window, cx))
             .children(dialog)
+            .children(notices)
             .into_any_element()
     }
 }
