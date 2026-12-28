@@ -6,28 +6,83 @@ use std::sync::OnceLock;
 #[cfg(debug_assertions)]
 pub static OVERRIDE: OnceLock<String> = OnceLock::new();
 
+/// The display language, such as "sv-SE".
+#[cfg(windows)]
+fn language() -> Option<String> {
+    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+
+    #[cfg(debug_assertions)]
+    if let Some(forced) = OVERRIDE.get() {
+        return Some(forced.clone());
+    }
+    let mut name = [0u16; 85];
+    let language = unsafe { GetUserDefaultUILanguage() };
+    let length = unsafe { LCIDToLocaleName(u32::from(language), Some(&mut name), 0) };
+    (length > 1).then(|| String::from_utf16_lossy(&name[..length as usize - 1]))
+}
+
 #[cfg(windows)]
 fn info(kind: u32) -> Option<String> {
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Globalization::{GetLocaleInfoEx, GetUserDefaultUILanguage, LCIDToLocaleName};
+    use windows::core::HSTRING;
+    use windows::Win32::Globalization::GetLocaleInfoEx;
 
-    let mut name = [0u16; 85];
-    #[cfg(debug_assertions)]
-    let forced = OVERRIDE.get().map(HSTRING::from);
-    #[cfg(not(debug_assertions))]
-    let forced: Option<HSTRING> = None;
-    if forced.is_none() {
-        let language = unsafe { GetUserDefaultUILanguage() };
-        if unsafe { LCIDToLocaleName(u32::from(language), Some(&mut name), 0) } == 0 {
-            return None;
-        }
-    }
-    let locale = forced
-        .as_ref()
-        .map_or(PCWSTR(name.as_ptr()), |forced| PCWSTR(forced.as_ptr()));
     let mut value = [0u16; 80];
-    let length = unsafe { GetLocaleInfoEx(locale, kind, Some(&mut value)) };
+    let length = unsafe { GetLocaleInfoEx(&HSTRING::from(language()?), kind, Some(&mut value)) };
     (length > 1).then(|| String::from_utf16_lossy(&value[..length as usize - 1]))
+}
+
+/// A date with the fields of an ICU skeleton such as "MMMEd". Browsers use the same library, so
+/// the order, the dots and the names are the same.
+#[cfg(windows)]
+fn icu_date(date: chrono::NaiveDate, skeleton: &str) -> Option<String> {
+    use windows::core::{HSTRING, PCSTR};
+    use windows::Win32::Globalization::{
+        udat_close, udat_format, udat_open, udatpg_close, udatpg_getBestPattern, udatpg_open, UDAT_PATTERN,
+        U_ZERO_ERROR,
+    };
+
+    let locale = std::ffi::CString::new(language()?).ok()?;
+    let locale = PCSTR(locale.as_ptr().cast());
+    let (skeleton, zone) = (HSTRING::from(skeleton), HSTRING::from("Etc/UTC"));
+    let noon = date.and_hms_opt(12, 0, 0)?.and_utc().timestamp_millis() as f64;
+    let mut status = U_ZERO_ERROR;
+    let (mut pattern, mut text) = ([0u16; 80], [0u16; 120]);
+    // Every ICU call does nothing once `status` holds an error.
+    let length = unsafe {
+        let patterns = udatpg_open(locale, &mut status);
+        let length = udatpg_getBestPattern(
+            patterns,
+            skeleton.as_ptr(),
+            skeleton.len() as i32,
+            pattern.as_mut_ptr(),
+            pattern.len() as i32,
+            &mut status,
+        );
+        if !patterns.is_null() {
+            udatpg_close(patterns);
+        }
+        let style = UDAT_PATTERN;
+        let format =
+            udat_open(style, style, locale, zone.as_ptr(), zone.len() as i32, pattern.as_ptr(), length, &mut status);
+        let length = udat_format(
+            format.cast(),
+            noon,
+            text.as_mut_ptr(),
+            text.len() as i32,
+            std::ptr::null_mut(),
+            &mut status,
+        );
+        if !format.is_null() {
+            udat_close(format);
+        }
+        length
+    };
+    (status.0 <= 0 && length > 0).then(|| String::from_utf16_lossy(&text[..length as usize]))
+}
+
+#[cfg(not(windows))]
+fn icu_date(_: chrono::NaiveDate, _: &str) -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -46,24 +101,23 @@ pub fn twelve_hour() -> bool {
     }
 }
 
-/// Short weekday name; 0 is Monday.
-pub fn weekday(from_monday: u32) -> String {
-    const LOCALE_SABBREVDAYNAME1: u32 = 0x31;
-    info(LOCALE_SABBREVDAYNAME1 + from_monday).unwrap_or_else(|| {
-        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][from_monday as usize % 7].into()
-    })
+/// Short weekday name.
+pub fn weekday(date: chrono::NaiveDate) -> String {
+    icu_date(date, "EEE").unwrap_or_else(|| date.format("%a").to_string())
 }
 
 /// A date such as "Mon, Dec 28" or "mån 28 dec.".
 pub fn short_date(date: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
-    const LOCALE_SABBREVMONTHNAME1: u32 = 0x44;
-    let month = info(LOCALE_SABBREVMONTHNAME1 + date.month0())
-        .unwrap_or_else(|| date.format("%b").to_string());
-    let day = weekday(date.weekday().num_days_from_monday());
-    if twelve_hour() {
-        format!("{day}, {month} {}", date.day())
-    } else {
-        format!("{day} {} {month}", date.day())
+    icu_date(date, "MMMEd").unwrap_or_else(|| date.format("%a, %b %-d").to_string())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn dates_follow_the_display_language() {
+        let _ = super::OVERRIDE.set("sv-SE".into());
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        assert_eq!(super::weekday(date), "tors");
+        assert_eq!(super::short_date(date), "tors 31 dec.");
     }
 }

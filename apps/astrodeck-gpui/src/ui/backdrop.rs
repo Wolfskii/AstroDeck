@@ -49,7 +49,7 @@ impl Home {
         !matches!(self.preferences.scene_background.as_str(), "off" | GLOW)
     }
 
-    fn follow_cover(&mut self) {
+    pub fn follow_cover(&mut self) {
         let (source, keep) = match self.page {
             Page::Spotify => (Source::Spotify, false),
             Page::YouTube => (Source::YouTube, false),

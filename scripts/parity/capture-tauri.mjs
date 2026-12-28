@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, preview } from "vite";
-import { SCREENS, SETTINGS_SECTIONS, SIZES } from "./screens.mjs";
+import { forecast, SCREENS, SETTINGS_SECTIONS, SIZES } from "./screens.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -28,7 +28,7 @@ const covers = Object.fromEntries(
 );
 const plugins = readdirSync(join(root, "plugins")).map((id) =>
   JSON.parse(readFileSync(join(root, "plugins", id, "plugin.json"), "utf8"))
-);
+).concat(fixtures.demoPlugin);
 
 const outDir = join(root, ".artifacts/parity/web");
 if (!args.includes("--no-build")) await build({ root, logLevel: "error", build: { outDir, emptyOutDir: true } });
@@ -53,7 +53,7 @@ async function capture(size, screen) {
     const url = route.request().url();
     const headers = { "access-control-allow-origin": "*" };
     if (url.includes("geojs.io")) return route.fulfill({ json: fixtures.geo, headers });
-    if (url.includes("open-meteo.com")) return route.fulfill({ json: fixtures.forecast, headers });
+    if (url.includes("open-meteo.com")) return route.fulfill({ json: forecast(fixtures, screen), headers });
     if (url.includes("cdn-cgi/trace")) return route.fulfill({ body: `ip=${fixtures.publicIp}\n`, headers });
     return route.fulfill({ status: 200, contentType: "text/html", body: "" });
   });
@@ -69,7 +69,7 @@ async function capture(size, screen) {
   await page.waitForSelector(".side-nav-btn");
   // Dispatched, not positioned: at 800x600 the volume button covers part of the control row.
   const click = (selector, nth = 0) => page.locator(selector).nth(nth).dispatchEvent("click");
-  if (!screen.update) await click(`.side-nav-btn[aria-label="${screen.nav}"]`);
+  if (!screen.update && !screen.scene) await click(`.side-nav-btn[aria-label="${screen.nav}"]`);
   await page.mouse.move(size.width - 3, 3);
   if (screen.section) await click(".settings-nav-list button", SETTINGS_SECTIONS.indexOf(screen.section));
   await page.waitForTimeout(500);

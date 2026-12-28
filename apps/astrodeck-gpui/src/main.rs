@@ -258,7 +258,7 @@ struct Home {
 }
 
 struct WeatherJob {
-    updates: Receiver<Result<weather::Weather, String>>,
+    updates: Receiver<weather::Update>,
     stop: mpsc::Sender<()>,
 }
 
@@ -353,6 +353,13 @@ fn home_shader_palette(preferences: &AppPreferences, random_hue: u16) -> [u32; 4
         ]
     };
     tones.map(|(value, shift, saturation)| hsv_color(hue + shift, saturation, value))
+}
+
+/// A random number from 0 to 1, for decoration.
+fn chance() -> f32 {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::hash::RandomState::new().build_hasher().finish();
+    (random >> 40) as f32 / (1u64 << 24) as f32
 }
 
 fn weather_icon_image(name: &'static str) -> Option<std::sync::Arc<gpui::RenderImage>> {
@@ -2168,13 +2175,17 @@ impl Home {
     }
 
     fn cancel_speed_test(&mut self, cx: &mut Context<Self>) {
+        self.stop_speed_test();
+        cx.notify();
+    }
+
+    fn stop_speed_test(&mut self) {
         if let Some(stop) = &self.speed_stop {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.speed_stop = None;
         self.speed_updates = None;
         self.speed_progress = None;
-        cx.notify();
     }
 
     fn sync_audio_capture(&mut self, should_run: bool) {
@@ -2382,8 +2393,11 @@ impl Home {
         let location = self.preferences.clock_location.clone();
         let unit = self.preferences.temperature_unit.clone();
         std::thread::spawn(move || loop {
-            let result = weather::fetch(&location, &unit);
-            if updates_tx.send(result).is_err() {
+            let status = |text| {
+                let _ = updates_tx.send(weather::Update::Status(text));
+            };
+            let result = weather::fetch(&location, &unit, status);
+            if updates_tx.send(weather::Update::Done(result)).is_err() {
                 break;
             }
             match stop_rx.recv_timeout(Duration::from_secs(15 * 60)) {
@@ -2631,7 +2645,16 @@ impl Render for Home {
         self.poll(window, cx);
         let ported = matches!(
             self.page,
-            Page::Home | Page::Spotify | Page::YouTube | Page::Media
+            Page::Home
+                | Page::Spotify
+                | Page::YouTube
+                | Page::Media
+                | Page::Performance
+                | Page::AiStatus
+                | Page::Weather
+                | Page::Teams
+                | Page::Editor
+                | Page::Plugin(_)
         );
         let content = if ported {
             self.view(window, cx)
@@ -2884,6 +2907,10 @@ impl Home {
         if let Some(rx) = &self.speed_updates {
             while let Ok(progress) = rx.try_recv() {
                 speed_finished = matches!(progress.phase.as_str(), "done" | "error");
+                let progress = match self.speed_progress.take() {
+                    Some(known) => progress.keep(known),
+                    None => progress,
+                };
                 self.speed_progress = Some(progress);
             }
         }
@@ -3351,13 +3378,14 @@ impl Home {
         if let Some(job) = &self.weather_job {
             while let Ok(update) = job.updates.try_recv() {
                 match update {
-                    Ok(weather) => {
+                    weather::Update::Status(status) => self.weather_status = status.into(),
+                    weather::Update::Done(Ok(weather)) => {
                         self.weather = Some(weather);
                         self.weather_status.clear();
                     }
-                    Err(error) => {
+                    weather::Update::Done(Err(error)) => {
                         self.weather = None;
-                        self.weather_status = error;
+                        self.weather_status = error.into();
                     }
                 }
             }

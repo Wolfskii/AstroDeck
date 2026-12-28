@@ -19,6 +19,12 @@ const SCENES = [
   "helix", "plasma", "kaleido", "silk", "vortex", "mosaic", "rain", "embers", "lattice",
 ];
 
+const SKIES = [["clear", 0], ["night", 0, 0], ["partly", 2], ["partly-night", 2, 0], ["fog", 45], ["rain", 61], ["snow", 71], ["thunder", 95]];
+
+// The forecast a screen shows.
+export const forecast = (fixtures, screen) =>
+  ({ ...fixtures.forecast, current: { ...fixtures.forecast.current, ...screen.weather } });
+
 export const SCREENS = [
   { id: "home", nav: "Home" },
   { id: "home-idle", nav: "Home", noMedia: true, noSpotify: true, noYouTube: true },
@@ -42,11 +48,16 @@ export const SCREENS = [
   { id: "media", nav: "System media" },
   { id: "media-empty", nav: "System media", noMedia: true },
   { id: "performance", nav: "Performance" },
+  { id: "performance-speed", nav: "Performance", preferences: { speed_test_provider: "fast" }, click: [".speed-btn"] },
   { id: "performance-solid", nav: "Performance", preferences: { performance_frosted: false } },
   { id: "ai-status", nav: "AI status" },
   { id: "teams", nav: "Teams" },
   { id: "vscode", nav: "VS Code" },
+  { id: "teams-off", nav: "Teams", preferences: { scene_background: "off" } },
+  { id: "vscode-off", nav: "VS Code", preferences: { scene_background: "off" } },
+  { id: "plugin", scene: "demo" },
   { id: "weather", nav: "Weather" },
+  ...SKIES.map(([id, code, day = 1]) => ({ id: `weather-${id}`, nav: "Weather", weather: { weather_code: code, is_day: day } })),
   { id: "update-popup", nav: "Home", update: true },
   { id: "settings-terminal", nav: "Settings", section: "general", preferences: { show_settings_terminal: true } },
   ...SCENES.map((style) => ({ id: `scene-${style}`, nav: "System media", preferences: { scene_background: style } })),

@@ -85,6 +85,10 @@
     search_youtube_music: () => fx.youtubeResults.map((item, i) => cover(item, ring[i % 3])),
     discover_youtube_music: () => fx.youtubeResults.map((item, i) => cover(item, ring[i % 3])),
     get_system_stats: () => fx.system,
+    start_speed_test: ({ id }) => {
+      emit("speed-test-progress", { ...fx.speedTest, id });
+      return null;
+    },
     get_ai_sessions: () => ({
       ...fx.aiSessions,
       nowMs,

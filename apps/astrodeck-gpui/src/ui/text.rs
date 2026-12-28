@@ -2,10 +2,12 @@
 //! word wrapping, `line-clamp` and ellipsis.
 use gpui::{
     fill, point, px, size, App, AvailableSpace, Bounds, Element, ElementId, FontWeight,
-    GlobalElementId, Hsla, IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Size, Style,
+    GlobalElementId, Hsla, IntoElement, LayoutId, Pixels, RenderImage, ShapedLine, SharedString, Size, Style,
     TextAlign, TextRun, Window,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct Txt {
     text: SharedString,
@@ -331,6 +333,56 @@ impl Txt {
     }
 }
 
+/// A color emoji with its baseline 1.2 em down and 0.2 em of room on the left. gpui itself mixes up
+/// red and blue on Windows and leaves out gradients. The size is in device pixels.
+fn emoji_picture(emoji: &str, font_size: f32) -> Option<Arc<RenderImage>> {
+    use resvg::{tiny_skia, usvg};
+    type Known = HashMap<(String, u32), Option<Arc<RenderImage>>>;
+    static FONTS: OnceLock<Option<Arc<usvg::fontdb::Database>>> = OnceLock::new();
+    static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        let folder = std::env::var_os("WINDIR")?;
+        let mut fonts = usvg::fontdb::Database::new();
+        fonts.load_font_file(std::path::Path::new(&folder).join("Fonts").join("seguiemj.ttf")).ok()?;
+        Some(Arc::new(fonts))
+    });
+    let fonts = fonts.as_ref()?;
+    let mut known = KNOWN.get_or_init(Default::default).lock().ok()?;
+    let entry = known.entry((emoji.to_string(), font_size.to_bits()));
+    entry
+        .or_insert_with(|| {
+            let side = font_size * 1.8;
+            let text = emoji.replace('&', "&amp;").replace('<', "&lt;");
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{side}\" height=\"{side}\"><text x=\"{}\" y=\"{}\" font-family=\"Segoe UI Emoji\" font-size=\"{font_size}\">{text}</text></svg>",
+                font_size * 0.2,
+                font_size * 1.2,
+            );
+            let options = usvg::Options { fontdb: fonts.clone(), ..Default::default() };
+            let tree = usvg::Tree::from_str(&svg, &options).ok()?;
+            let mut pixmap = tiny_skia::Pixmap::new(side.ceil() as u32, side.ceil() as u32)?;
+            resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+            let (width, height) = (pixmap.width(), pixmap.height());
+            let pixels = pixmap.pixels().iter().flat_map(|pixel| {
+                let color = pixel.demultiply();
+                [color.blue(), color.green(), color.red(), color.alpha()]
+            });
+            let image = image::RgbaImage::from_raw(width, height, pixels.collect())?;
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+        })
+        .clone()
+}
+
+/// Draws an emoji with its baseline at `at`; false when there is no picture for it.
+fn paint_emoji(emoji: &str, at: gpui::Point<Pixels>, font_size: Pixels, window: &mut Window) -> bool {
+    let factor = window.scale_factor();
+    let Some(picture) = emoji_picture(emoji, f32::from(font_size) * factor) else { return false };
+    let snap = |place: Pixels| px((f32::from(place) * factor).round() / factor);
+    let origin = point(snap(at.x - font_size * 0.2), snap(at.y - font_size * 1.2));
+    let bounds = Bounds::new(origin, picture.size(0).map(|side| px(i32::from(side) as f32 / factor)));
+    window.paint_image(bounds, Default::default(), picture, 0, false).is_ok()
+}
+
 fn paint_glyphs(
     line: &ShapedLine,
     range: std::ops::Range<usize>,
@@ -341,7 +393,7 @@ fn paint_glyphs(
 ) {
     let from = line.x_for_index(range.start);
     for run in &line.runs {
-        for glyph in &run.glyphs {
+        for (index, glyph) in run.glyphs.iter().enumerate() {
             if !range.contains(&glyph.index) {
                 continue;
             }
@@ -351,6 +403,14 @@ fn paint_glyphs(
                 spacing * line.text[range.start..glyph.index].chars().count() as f32
             };
             let at = origin + point(glyph.position.x - from + px(shift), glyph.position.y);
+            if glyph.is_emoji {
+                // One emoji may be several characters.
+                let next = run.glyphs[index + 1..].iter().map(|next| next.index).find(|&next| next > glyph.index);
+                let rest = &line.text[glyph.index..next.unwrap_or(line.text.len())];
+                if paint_emoji(rest, at, line.font_size, window) {
+                    continue;
+                }
+            }
             let _ = if glyph.is_emoji {
                 window.paint_emoji(at, run.font_id, glyph.id, line.font_size)
             } else {

@@ -6,6 +6,10 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct Weather {
     pub city: String,
+    /// City and country.
+    pub place: String,
+    pub code: i64,
+    pub is_day: bool,
     pub temperature: f64,
     pub label: &'static str,
     pub icon: &'static str,
@@ -59,6 +63,19 @@ fn label(code: i64) -> &'static str {
         85 | 86 => "Snow Showers",
         95.. => "Thunderstorm",
         _ => "Weather",
+    }
+}
+
+/// The kind of sky behind the forecast.
+pub fn scene(code: i64) -> &'static str {
+    match code {
+        0 | 1 => "clear",
+        2 => "partly",
+        45 | 48 => "fog",
+        51..=67 | 80..=82 => "rain",
+        71..=77 | 85 | 86 => "snow",
+        95.. => "thunder",
+        _ => "cloudy",
     }
 }
 
@@ -124,7 +141,21 @@ fn coordinate(value: &Value) -> Option<f64> {
         .filter(|n| n.is_finite())
 }
 
-fn parse_place(value: &Value, local: bool) -> Option<(String, f64, f64)> {
+/// Where the forecast is for.
+struct Spot {
+    city: String,
+    country: String,
+    latitude: f64,
+    longitude: f64,
+}
+
+/// What the worker reports: a step of the lookup, or its result.
+pub enum Update {
+    Status(&'static str),
+    Done(Result<Weather, &'static str>),
+}
+
+fn parse_place(value: &Value, local: bool) -> Option<Spot> {
     let item = if local {
         value
     } else {
@@ -147,11 +178,12 @@ fn parse_place(value: &Value, local: bool) -> Option<(String, f64, f64)> {
     if name.trim().is_empty() {
         return None;
     }
-    Some((name.trim().to_string(), latitude, longitude))
+    let country = item.get("country").and_then(Value::as_str).unwrap_or_default();
+    Some(Spot { city: name.trim().into(), country: country.trim().into(), latitude, longitude })
 }
 
 #[cfg(windows)]
-fn device_location() -> Option<(String, f64, f64)> {
+fn device_location() -> Option<Spot> {
     use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
     use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
@@ -187,11 +219,12 @@ fn device_location() -> Option<(String, f64, f64)> {
         {
             return None;
         }
-        Some((
-            "This computer".to_string(),
-            position.Latitude,
-            position.Longitude,
-        ))
+        Some(Spot {
+            city: "This computer".into(),
+            country: String::new(),
+            latitude: position.Latitude,
+            longitude: position.Longitude,
+        })
     })
 }
 
@@ -252,7 +285,7 @@ pub fn search_places(query: &str) -> Result<Vec<Place>, String> {
         .collect())
 }
 
-pub(crate) fn parse_weather(city: String, value: &Value) -> Result<Weather, String> {
+pub(crate) fn parse_weather(city: &str, country: &str, value: &Value) -> Result<Weather, String> {
     let current = value.get("current").ok_or("Weather unavailable.")?;
     let temperature = coordinate(
         current
@@ -264,7 +297,7 @@ pub(crate) fn parse_weather(city: String, value: &Value) -> Result<Weather, Stri
         .get("weather_code")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let is_day = current.get("is_day").and_then(Value::as_i64).unwrap_or(1) == 1;
+    let is_day = current.get("is_day").and_then(Value::as_i64).unwrap_or(1) != 0;
     let humidity = current.get("relative_humidity_2m").and_then(coordinate);
     let hourly = value.get("hourly");
     let current_hour = current
@@ -325,7 +358,14 @@ pub(crate) fn parse_weather(city: String, value: &Value) -> Result<Weather, Stri
         }
     }
     Ok(Weather {
-        city,
+        place: if country.is_empty() || country == city {
+            city.to_string()
+        } else {
+            format!("{city}, {country}")
+        },
+        city: city.to_string(),
+        code,
+        is_day,
         temperature,
         label: label(code),
         icon: icon_name(code, is_day),
@@ -335,13 +375,15 @@ pub(crate) fn parse_weather(city: String, value: &Value) -> Result<Weather, Stri
     })
 }
 
-pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
+/// Looks up the place and its weather; `status` hears what is going on.
+pub fn fetch(location: &str, unit: &str, status: impl Fn(&'static str)) -> Result<Weather, &'static str> {
+    let location = location.trim();
+    status(if location.is_empty() { "Finding this computer…" } else { "Looking up location…" });
     let client = Client::builder()
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(|_| "Weather unavailable.")?;
-    let location = location.trim();
-    let (city, lat, lon) = if location.is_empty() {
+    let spot = if location.is_empty() {
         let ip_place = client
             .get("https://get.geojs.io/v1/ip/geo.json")
             .send()
@@ -351,7 +393,7 @@ pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
             .and_then(|data| parse_place(&data, true));
         ip_place
             .or_else(device_location)
-            .ok_or("Location unavailable.")?
+            .ok_or("Location unavailable. Set one in Settings.")?
     } else {
         let data: Value = client
             .get("https://geocoding-api.open-meteo.com/v1/search")
@@ -362,13 +404,14 @@ pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
                 ("format", "json"),
             ])
             .send()
-            .map_err(|_| "Location unavailable.")?
+            .map_err(|_| "Weather unavailable.")?
             .error_for_status()
-            .map_err(|_| "Location unavailable.")?
+            .map_err(|_| "Weather unavailable.")?
             .json::<Value>()
-            .map_err(|_| "Location unavailable.")?;
-        parse_place(&data, false).ok_or("Location unavailable.")?
+            .map_err(|_| "Weather unavailable.")?;
+        parse_place(&data, false).ok_or("No matching place. Set another location in Settings.")?
     };
+    status("Loading weather…");
     let unit = if unit == "fahrenheit" {
         "fahrenheit"
     } else {
@@ -377,8 +420,8 @@ pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
     let forecast: Value = client
         .get("https://api.open-meteo.com/v1/forecast")
         .query(&[
-            ("latitude", lat.to_string()),
-            ("longitude", lon.to_string()),
+            ("latitude", spot.latitude.to_string()),
+            ("longitude", spot.longitude.to_string()),
             (
                 "current",
                 "temperature_2m,relative_humidity_2m,weather_code,is_day".into(),
@@ -399,7 +442,7 @@ pub fn fetch(location: &str, unit: &str) -> Result<Weather, String> {
         .map_err(|_| "Weather unavailable.")?
         .json()
         .map_err(|_| "Weather unavailable.")?;
-    parse_weather(city, &forecast)
+    parse_weather(&spot.city, &spot.country, &forecast).map_err(|_| "Weather unavailable.")
 }
 
 #[cfg(test)]
@@ -414,7 +457,7 @@ mod tests {
                 true
             )
             .unwrap()
-            .0,
+            .city,
             "Stockholm"
         );
         assert!(parse_place(
@@ -427,13 +470,16 @@ mod tests {
     #[test]
     fn parses_weather_and_missing_data() {
         let weather = parse_weather(
-            "Stockholm".into(),
+            "Stockholm",
+            "Sweden",
             &json!({"current":{"temperature_2m":-2.4,"weather_code":71}}),
         )
         .unwrap();
         assert_eq!(weather.temperature, -2.4);
+        assert_eq!(weather.place, "Stockholm, Sweden");
+        assert_eq!(scene(weather.code), "snow");
         assert_eq!(weather.label, "Snow");
-        assert!(parse_weather("x".into(), &json!({"current":{}})).is_err());
+        assert!(parse_weather("x", "", &json!({"current":{}})).is_err());
     }
 
     #[test]
@@ -474,7 +520,8 @@ mod tests {
             "hourly": {"time":["2026-11-27T11:00","2026-11-27T12:00"],"precipitation_probability":[5,42]},
             "daily": {"time":["2026-11-27","2026-11-28","2026-11-29"],"weather_code":[0,61,71],"temperature_2m_max":[3,6,null],"temperature_2m_min":[0,1,-2],"precipitation_probability_max":[0,65,90]}
         });
-        let weather = parse_weather("Stockholm".into(), &data).unwrap();
+        let weather = parse_weather("Singapore", "Singapore", &data).unwrap();
+        assert_eq!(weather.place, "Singapore");
         assert_eq!(weather.humidity, Some(80.0));
         assert_eq!(weather.rain_chance, Some(42.0));
         assert_eq!(weather.days.len(), 1);

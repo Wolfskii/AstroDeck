@@ -412,7 +412,7 @@ impl Home {
                     .child(flat(snapshot.label).size(condition).weight(650.).spacing(-0.02).leading(1.)),
             )
             .child(
-                flat(format!("{}°", snapshot.temperature.round()))
+                flat(super::weather::degrees(snapshot.temperature))
                     .size(view.fluid(7.6, 18., 13.5))
                     .weight(700.)
                     .spacing(-0.045)

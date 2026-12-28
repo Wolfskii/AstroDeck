@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SCREENS, SIZES } from "./screens.mjs";
+import { forecast, SCREENS, SIZES } from "./screens.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -41,12 +41,13 @@ const nothing = { currentTrackName: null, currentArtistName: null, currentAlbumN
 
 const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).map((screen) => ({
   id: screen.id,
-  page: screen.nav,
+  page: screen.nav ?? "Plugin",
   section: screen.section ?? null,
   action: ACTIONS[screen.id] ?? null,
   now: fx.now,
   hue: fx.homeHue,
   city: fx.geo.city,
+  country: fx.geo.country,
   data: {
     covers: Object.values(covers),
     preferences: { ...fx.preferences, ...screen.preferences },
@@ -67,9 +68,11 @@ const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).ma
     youtube: screen.noYouTube ? { ...fx.youtube, ...nothing } : { ...fx.youtube, currentCoverArtUrl: covers.youtube },
     youtubeLibrary: { ...fx.youtubeLibrary, savedTracks: fx.youtubeLibrary.savedTracks.map((item, i) => ({ ...item, coverArtUrl: ring[i % 3] })) },
     youtubeResults: screen.id === "youtube-results" ? fx.youtubeResults.map((item, i) => ({ ...item, coverArtUrl: ring[i % 3] })) : [],
-    forecast: fx.forecast,
+    plugins: [fx.demoPlugin],
+    forecast: forecast(fx, screen),
     system: fx.system,
     publicIp: fx.publicIp,
+    speedTest: screen.id === "performance-speed" ? { id: "", ...fx.speedTest } : null,
     aiSessions: {
       ...fx.aiSessions,
       nowMs,

@@ -131,6 +131,22 @@
       { "name": "D:", "used": 800000000000, "total": 1000000000000 }
     ]
   },
+  "speedTest": {
+    "phase": "upload", "pingMs": 9.4, "jitterMs": 2.2, "lossPercent": 5, "downMbps": 486.3, "upMbps": 92.41,
+    "server": "GOT", "location": "Gothenburg", "error": null
+  },
+  "demoPlugin": {
+    "id": "demo", "name": "Demo", "priority": 1,
+    "layout": {
+      "grid": [2, 3],
+      "buttons": [
+        { "label": "Mail", "emoji": "📧", "action": "demo.mail" },
+        { "label": "Notes", "emoji": "📝", "action": "demo.notes" },
+        { "label": "Plain", "action": "demo.plain" },
+        { "label": "A label that needs more than a line", "emoji": "🎵", "action": "demo.long" }
+      ]
+    }
+  },
   "publicIp": "203.0.113.24",
   "aiSessions": {
     "claudeSessions": [

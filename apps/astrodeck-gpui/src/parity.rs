@@ -40,6 +40,7 @@ struct Screen {
     now: chrono::NaiveDateTime,
     hue: u16,
     city: String,
+    country: String,
     data: Value,
 }
 
@@ -297,10 +298,12 @@ impl Home {
         self.spotify_playlists = read(data, "spotifyPlaylists")?;
 
         if let Some(forecast) = data.get("forecast") {
-            self.weather = Some(weather::parse_weather(screen.city.clone(), forecast)?);
+            self.weather = Some(weather::parse_weather(&screen.city, &screen.country, forecast)?);
             self.weather_status.clear();
         }
         self.snapshot = read(data, "system")?;
+        self.ui.performance.ip = read(data, "publicIp")?;
+        self.speed_progress = read(data, "speedTest")?;
         self.ai_sessions = read(data, "aiSessions")?;
         self.ai_usage = read(data, "aiUsage")?;
         self.teams_status = read(data, "teams")?.unwrap_or_default();
@@ -309,6 +312,11 @@ impl Home {
         self.update_info = read(data, "update")?;
         self.update_prompt = self.update_info.as_ref().is_some_and(|info| info.available);
 
+        // The web app opens on Home, and later screens keep the colors of the cover there.
+        self.page = Page::Home;
+        if screen.page != "Plugin" {
+            self.follow_cover();
+        }
         self.page = match screen.page.as_str() {
             "Home" => Page::Home,
             "Spotify" => Page::Spotify,
@@ -319,6 +327,10 @@ impl Home {
             "Teams" => Page::Teams,
             "VS Code" => Page::Editor,
             "Weather" => Page::Weather,
+            "Plugin" => {
+                self.plugins = read(data, "plugins")?.unwrap_or_default();
+                Page::Plugin(0)
+            }
             "Settings" => Page::Settings,
             other => return Err(format!("unknown page {other}")),
         };

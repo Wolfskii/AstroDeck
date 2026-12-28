@@ -18,7 +18,7 @@ struct PingStats {
     loss_percent: f64,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeedProgress {
     pub id: String,
@@ -31,6 +31,37 @@ pub struct SpeedProgress {
     pub server: Option<String>,
     pub location: Option<String>,
     pub error: Option<String>,
+}
+
+impl SpeedProgress {
+    pub fn idle() -> Self {
+        Self {
+            id: String::new(),
+            phase: "idle".into(),
+            ping_ms: None,
+            jitter_ms: None,
+            loss_percent: None,
+            down_mbps: None,
+            up_mbps: None,
+            server: None,
+            location: None,
+            error: None,
+        }
+    }
+
+    /// Fills what this update leaves out with what an earlier one said.
+    pub fn keep(self, known: Self) -> Self {
+        Self {
+            ping_ms: self.ping_ms.or(known.ping_ms),
+            jitter_ms: self.jitter_ms.or(known.jitter_ms),
+            loss_percent: self.loss_percent.or(known.loss_percent),
+            down_mbps: self.down_mbps.or(known.down_mbps),
+            up_mbps: self.up_mbps.or(known.up_mbps),
+            server: self.server.or(known.server),
+            location: self.location.or(known.location),
+            ..self
+        }
+    }
 }
 
 struct Live {

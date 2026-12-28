@@ -1,14 +1,18 @@
 //! The interface. Layout, sizes and colors follow the Svelte app; see `scripts/parity`.
+pub mod ai;
 pub mod backdrop;
 pub mod glyphs;
 pub mod home;
 pub mod kit;
 pub mod nav;
+pub mod performance;
 pub mod pointer;
 pub mod player;
+pub mod scenes;
 pub mod scroll;
 pub mod sheets;
 pub mod text;
+pub mod weather;
 
 use crate::{Home, Page};
 use gpui::{
@@ -32,6 +36,10 @@ pub struct UiState {
     pub nav: nav::NavState,
     pub player: player::PlayerState,
     pub sheets: sheets::SheetState,
+    pub performance: performance::PerformanceState,
+    pub ai: ai::AiState,
+    pub weather: weather::WeatherState,
+    pub scenes: scenes::SceneState,
     /// The source that played last, which Home keeps showing after a pause.
     pub home_source: Option<player::Source>,
     /// Wave line on Home: phase and smoothed loudness per point.
@@ -51,6 +59,10 @@ impl UiState {
             nav: nav::NavState::new(),
             player: player::PlayerState::new(),
             sheets: sheets::SheetState::new(cx),
+            performance: performance::PerformanceState::new(),
+            ai: ai::AiState::default(),
+            weather: weather::WeatherState::default(),
+            scenes: scenes::SceneState::default(),
             home_source: None,
             wave_phase: 0.0,
             wave_levels: vec![0.84; home::WAVE_POINTS],
@@ -76,11 +88,20 @@ impl Home {
             _ => 0x0f0f13,
         };
         self.ui.backdrop.glow_size = None;
+        self.leave_performance();
+        self.leave_ai_status();
+        self.leave_weather(window, cx);
         let main = match self.page {
             Page::Home => self.home_view(view, window, cx),
             Page::Spotify => self.player_view(player::Source::Spotify, view, window, cx),
             Page::YouTube => self.player_view(player::Source::YouTube, view, window, cx),
             Page::Media => self.player_view(player::Source::Media, view, window, cx),
+            Page::Performance => self.performance_view(view, window, cx),
+            Page::AiStatus => self.ai_status_view(view, window, cx),
+            Page::Weather => self.weather_view(view, window, cx),
+            Page::Teams => self.teams_view(cx),
+            Page::Editor => self.vscode_view(view, cx),
+            Page::Plugin(index) => self.plugin_view(index, view, cx),
             _ => div().into_any_element(),
         };
         let sheet = self.sheet_view(view, window, cx);

@@ -363,26 +363,31 @@ fn shadow_picture(w: usize, h: usize, radius: f32, y: f32, blur: f32, opacity: f
 /// CSS keeps a box shadow out from under the box itself, which shows with translucent boxes.
 /// gpui paints it under the whole box, so this one is a picture with the box cut out.
 pub fn outer_shadow(radius: f32, y: f32, blur: f32, opacity: f32) -> AnyElement {
-    type Last = Option<((usize, usize, u32), Arc<RenderImage>)>;
-    static LAST: Mutex<Last> = Mutex::new(None);
+    type Key = (usize, usize, [u32; 5]);
+    /// The pictures used last, newest at the end.
+    static MADE: Mutex<Vec<(Key, Arc<RenderImage>)>> = Mutex::new(Vec::new());
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let factor = window.scale_factor();
             let area = bounds.map(|part| (f32::from(part) * factor).round() as usize);
-            let key = (area.size.width, area.size.height, factor.to_bits());
+            let key = (area.size.width, area.size.height, [factor, radius, y, blur, opacity].map(f32::to_bits));
             let reach = ((blur * 1.5 + y) * factor).ceil() as usize;
-            let Ok(mut last) = LAST.lock() else { return };
-            if last.as_ref().is_none_or(|(made, _)| *made != key) {
+            let Ok(mut made) = MADE.lock() else { return };
+            if let Some(index) = made.iter().position(|(known, _)| *known == key) {
+                let known = made.remove(index);
+                made.push(known);
+            } else {
                 let picture = shadow_picture(
                     key.0, key.1, radius * factor, y * factor, blur * factor, opacity, reach,
                 );
                 let Some(picture) = picture else { return };
-                if let Some((_, old)) = last.replace((key, Arc::new(picture))) {
-                    let _ = window.drop_image(old);
+                made.push((key, Arc::new(picture)));
+                if made.len() > 4 {
+                    let _ = window.drop_image(made.remove(0).1);
                 }
             }
-            let Some((_, picture)) = last.clone() else { return };
+            let Some((_, picture)) = made.last().cloned() else { return };
             let place = |at: usize, by: usize| px((at as f32 - by as f32) / factor);
             let whole = Bounds::new(
                 point(place(area.origin.x, reach), place(area.origin.y, reach)),
@@ -461,30 +466,36 @@ pub struct Transition {
     to: f32,
     started: Instant,
     duration: Duration,
+    curve: [f32; 4],
 }
 
 impl Transition {
     pub fn new(value: f32) -> Self {
-        Self { from: value, to: value, started: Instant::now(), duration: Duration::ZERO }
+        Self { from: value, to: value, started: Instant::now(), duration: Duration::ZERO, curve: [0.25, 0.1, 0.25, 1.0] }
+    }
+    /// A `cubic-bezier` other than `ease`.
+    pub fn curve(mut self, curve: [f32; 4]) -> Self {
+        self.curve = curve;
+        self
     }
     pub fn target(&self) -> f32 {
         self.to
     }
     pub fn set(&mut self, to: f32, duration: Duration) {
         if self.to != to {
-            *self = Self { from: self.value(), to, started: Instant::now(), duration };
+            *self = Self { from: self.value(), to, started: Instant::now(), duration, curve: self.curve };
         }
     }
     pub fn active(&self) -> bool {
         self.started.elapsed() < self.duration
     }
-    /// The eased value (`ease`).
+    /// The eased value.
     pub fn value(&self) -> f32 {
         if self.duration.is_zero() {
             return self.to;
         }
         let t = (self.started.elapsed().as_secs_f32() / self.duration.as_secs_f32()).min(1.0);
-        self.from + (self.to - self.from) * bezier(t, 0.25, 0.1, 0.25, 1.0)
+        self.from + (self.to - self.from) * bezier(t, self.curve[0], self.curve[1], self.curve[2], self.curve[3])
     }
 }
 
