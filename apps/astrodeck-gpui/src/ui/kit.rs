@@ -337,15 +337,20 @@ fn shadow_picture(w: usize, h: usize, radius: f32, y: f32, blur: f32, opacity: f
         line[at] * kernel[0] + (1..=far).map(|by| around(by) * kernel[by]).sum::<f32>()
     };
     let inside = |at: usize| at as f32 + 0.5 - reach as f32;
-    let mut columns = vec![vec![0.0; half_h]; half_w];
-    for row in 0..half_h {
+    // Away from the corners and edges everything is the same, so only that part is calculated.
+    let varied = reach + radius.ceil() as usize + far + 2;
+    let (some_w, some_h) = (half_w.min(varied), half_h.min(varied));
+    let mut columns = vec![vec![0.0; half_h]; some_w];
+    for row in 0..some_h {
         let line: Vec<f32> = (0..half_w).map(|x| cover(inside(x), inside(row))).collect();
         for (x, column) in columns.iter_mut().enumerate() {
             column[row] = blurred(&line, x, full_w);
         }
     }
     for column in &mut columns {
-        *column = (0..half_h).map(|row| blurred(column, row, full_h)).collect();
+        let same = column[some_h - 1];
+        column[some_h..].fill(same);
+        *column = (0..some_h).map(|row| blurred(column, row, full_h)).collect();
     }
     let mut pixels = image::RgbaImage::new(full_w as u32, full_h as u32);
     for (x, row, pixel) in pixels.enumerate_pixels_mut() {
@@ -353,7 +358,7 @@ fn shadow_picture(w: usize, h: usize, radius: f32, y: f32, blur: f32, opacity: f
         let from = row as isize - y.round() as isize;
         if from < 0 || from >= full_h as isize { continue }
         let from = from as usize;
-        let shade = columns[x.min(full_w - 1 - x)][from.min(full_h - 1 - from)];
+        let shade = columns[x.min(full_w - 1 - x).min(some_w - 1)][from.min(full_h - 1 - from).min(some_h - 1)];
         let shown = shade * opacity * (1.0 - cover(inside(x), inside(row)));
         pixel.0[3] = (shown * 255.0).round() as u8;
     }
@@ -383,7 +388,7 @@ pub fn outer_shadow(radius: f32, y: f32, blur: f32, opacity: f32) -> AnyElement 
                 );
                 let Some(picture) = picture else { return };
                 made.push((key, Arc::new(picture)));
-                if made.len() > 4 {
+                if made.len() > 12 {
                     let _ = window.drop_image(made.remove(0).1);
                 }
             }

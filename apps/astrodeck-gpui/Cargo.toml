@@ -60,6 +60,13 @@ glutin = "0.32"
 log = "0.4"
 env_logger = "0.11"
 
+# The interface and the backgrounds are too slow to use without optimization.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [dev-dependencies]
 gpui = { version = "0.2.2", features = ["test-support"] }
 

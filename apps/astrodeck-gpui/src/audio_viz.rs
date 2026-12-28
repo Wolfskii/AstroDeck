@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const BAND_COUNT: usize = 32;
@@ -39,7 +39,6 @@ impl AudioVizFrame {
 
 struct CaptureCtl {
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
     running: bool,
     error: Option<String>,
 }
@@ -48,7 +47,6 @@ impl CaptureCtl {
     fn new() -> Self {
         Self {
             stop: Arc::new(AtomicBool::new(false)),
-            thread: None,
             running: false,
             error: None,
         }
@@ -89,33 +87,25 @@ fn start(updates: Sender<AudioVizFrame>) {
     if ctl.running {
         return;
     }
-    ctl.stop.store(false, Ordering::SeqCst);
+    // The previous thread can still be on its way out, with a flag of its own.
+    ctl.stop = Arc::new(AtomicBool::new(false));
     ctl.error = None;
-    ctl.running = true;
     let stop = ctl.stop.clone();
-    ctl.thread = thread::Builder::new()
+    ctl.running = thread::Builder::new()
         .name("os-audio-viz".into())
         .spawn(move || capture_thread(updates, stop))
-        .ok();
+        .is_ok();
 }
 
+/// The thread notices within a fifth of a second. Nothing waits for it, as the interface would
+/// stand still.
 fn stop(updates: &Sender<AudioVizFrame>) {
-    let thread = {
-        let mut slot = match CAPTURE.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
+    if let Ok(mut slot) = CAPTURE.lock() {
         if let Some(ctl) = slot.as_mut() {
             ctl.stop.store(true, Ordering::SeqCst);
             ctl.running = false;
             ctl.error = None;
-            ctl.thread.take()
-        } else {
-            None
         }
-    };
-    if let Some(handle) = thread {
-        let _ = handle.join();
     }
     emit_frame(updates, &AudioVizFrame::inactive(None));
 }
@@ -135,6 +125,7 @@ fn capture_thread(updates: Sender<AudioVizFrame>, stop: Arc<AtomicBool>) {
         while !stop.load(Ordering::SeqCst) {
             match windows_loop(&updates, &stop) {
                 Ok(()) => break,
+                Err(_) if stop.load(Ordering::SeqCst) => break,
                 Err(err) => {
                     set_error(err.clone());
                     emit_frame(&updates, &AudioVizFrame::inactive(Some(err)));

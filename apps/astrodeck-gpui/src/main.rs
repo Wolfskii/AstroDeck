@@ -1576,7 +1576,8 @@ impl Home {
                     {
                         Duration::from_millis(33)
                     } else {
-                        Duration::from_secs(1)
+                        // Often enough that new data shows without a noticeable wait.
+                        Duration::from_millis(100)
                     }
                 })
                 .unwrap_or(Duration::from_secs(1));
@@ -1942,6 +1943,7 @@ fn main() {
     if let Some(plan) = parity::plan() {
         return parity::run(plan);
     }
+    env_logger::init();
     log_bus::start();
     #[cfg(target_os = "linux")]
     let _using_xwayland = prefer_xwayland_for_embedded_webviews();
