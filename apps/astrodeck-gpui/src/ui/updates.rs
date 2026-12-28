@@ -29,7 +29,9 @@ fn parse(body: &str) -> Vec<Note> {
             notes.push(Note::Heading(rest.trim().into()));
             continue;
         }
-        let item = line.strip_prefix(['-', '*']).filter(|rest| rest.starts_with(char::is_whitespace));
+        let item = line
+            .strip_prefix(['-', '*'])
+            .filter(|rest| rest.starts_with(char::is_whitespace));
         match (item, notes.last_mut()) {
             (Some(item), Some(Note::List(items))) => items.push(item.trim().into()),
             (Some(item), _) => notes.push(Note::List(vec![item.trim().into()])),
@@ -47,30 +49,57 @@ impl Home {
             return div().child(text("No release notes were provided.".into()));
         }
         let blocks = notes.into_iter().map(|note| match note {
-            Note::Heading(heading) => div()
-                .mb(px(10.))
-                .child(para(heading).size(15.68).weight(700.).leading(1.55).color(rgb(colors.heading))),
-            Note::List(items) => div().flex().flex_col().gap(px(8.)).pl(px(20.)).children(items.into_iter().map(|item| {
-                let mark = div().absolute().left(px(-15.)).top(px(10.)).size(px(5.)).rounded_full().bg(rgb(colors.mark));
-                div().relative().child(mark).child(text(item))
-            })),
+            Note::Heading(heading) => div().mb(px(10.)).child(
+                para(heading)
+                    .size(15.68)
+                    .weight(700.)
+                    .leading(1.55)
+                    .color(rgb(colors.heading)),
+            ),
+            Note::List(items) => {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .pl(px(20.))
+                    .children(items.into_iter().map(|item| {
+                        let mark = div()
+                            .absolute()
+                            .left(px(-15.))
+                            .top(px(10.))
+                            .size(px(5.))
+                            .rounded_full()
+                            .bg(rgb(colors.mark));
+                        div().relative().child(mark).child(text(item))
+                    }))
+            }
             Note::Paragraph(paragraph) => div().child(text(paragraph)),
         });
         let handle = &self.ui.settings.notes_scroll;
         let inside = div().px(px(16.)).py(px(14.)).children(blocks);
-        scroll::scroller("release-notes", handle, colors.bar, div().id("release-notes").child(inside), cx)
-            .flex_none()
-            .max_h(px(220.))
-            .overflow_hidden()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(colors.border)
-            .bg(rgb(colors.back))
+        scroll::scroller(
+            "release-notes",
+            handle,
+            colors.bar,
+            div().id("release-notes").child(inside),
+            cx,
+        )
+        .flex_none()
+        .max_h(px(220.))
+        .overflow_hidden()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(rgb(colors.back))
     }
 
     fn skip_update(&mut self, cx: &mut Context<Self>) {
         self.update_prompt = false;
-        if let Some(version) = self.update_info.as_ref().and_then(|info| info.latest_version.clone()) {
+        if let Some(version) = self
+            .update_info
+            .as_ref()
+            .and_then(|info| info.latest_version.clone())
+        {
             self.log("Updater", format!("Skipping update {version}"));
             self.save_setting(Change::SkippedUpdate(version), cx);
         }
@@ -115,12 +144,22 @@ impl Home {
             .gap(px(12.))
             .child(
                 div()
-                    .child(div().mb(px(6.)).child(flat("SOFTWARE UPDATE").size(12.).spacing(0.08).color(rgb(TEXT_DIM))))
                     .child(
-                        para(format!("Version {} is available", info.latest_version.unwrap_or_default()))
-                            .size(21.6)
-                            .weight(700.)
-                            .color(rgb(TEXT)),
+                        div().mb(px(6.)).child(
+                            flat("SOFTWARE UPDATE")
+                                .size(12.)
+                                .spacing(0.08)
+                                .color(rgb(TEXT_DIM)),
+                        ),
+                    )
+                    .child(
+                        para(format!(
+                            "Version {} is available",
+                            info.latest_version.unwrap_or_default()
+                        ))
+                        .size(21.6)
+                        .weight(700.)
+                        .color(rgb(TEXT)),
                     ),
             )
             .child(
@@ -150,10 +189,14 @@ impl Home {
                 button("skip-update", "Skip this version", 0x262626, TEXT)
                     .on_click(cx.listener(|home, _, _, cx| home.skip_update(cx))),
             )
-            .child(button("later-update", "No, later", 0x262626, TEXT).on_click(cx.listener(|home, _, _, cx| {
-                home.update_prompt = false;
-                cx.notify();
-            })))
+            .child(
+                button("later-update", "No, later", 0x262626, TEXT).on_click(cx.listener(
+                    |home, _, _, cx| {
+                        home.update_prompt = false;
+                        cx.notify();
+                    },
+                )),
+            )
             .child(if installing {
                 button("run-update", "Installing…", 0x111111, 0xffffff).opacity(0.55)
             } else {

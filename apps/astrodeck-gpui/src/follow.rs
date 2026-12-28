@@ -56,7 +56,12 @@ fn plain(text: Option<&str>) -> String {
 
 impl Follow {
     /// What to show after Spotify answered `next`.
-    fn merge(&mut self, shown: Option<&SpotifyStatus>, mut next: SpotifyStatus, now: Instant) -> SpotifyStatus {
+    fn merge(
+        &mut self,
+        shown: Option<&SpotifyStatus>,
+        mut next: SpotifyStatus,
+        now: Instant,
+    ) -> SpotifyStatus {
         if let Some(pin) = self.pin.take_if(|pin| now < pin.until) {
             let late = next.current_item_id.is_none() || next.current_item_id == pin.from;
             if let (true, Some(shown)) = (late, shown) {
@@ -81,7 +86,10 @@ impl Follow {
             Some(id) if *id != song.item_id => Some(id.clone()),
             _ => self.pin.take().and_then(|pin| pin.from),
         };
-        self.pin = Some(Pin { from, until: now + PIN_FOR });
+        self.pin = Some(Pin {
+            from,
+            until: now + PIN_FOR,
+        });
         shown.current_item_id = Some(song.item_id);
         shown.current_item_type = Some(song.item_type);
         shown.current_track_name = Some(song.track_name);
@@ -116,7 +124,11 @@ impl Follow {
         shown.current_track_name = Some(title.into());
         let known = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
         shown.current_artist_name = known(&track.artist).or(shown.current_artist_name.take());
-        shown.current_album_name = track.album.as_deref().and_then(known).or(shown.current_album_name.take());
+        shown.current_album_name = track
+            .album
+            .as_deref()
+            .and_then(known)
+            .or(shown.current_album_name.take());
         shown.progress_ms = Some(progress.unwrap_or(0));
         shown.duration_ms = duration.or(shown.duration_ms);
         playing(shown);
@@ -124,11 +136,14 @@ impl Follow {
     }
 
     fn ask_after_skip(&mut self, now: Instant) {
-        self.asks = [0, 1500, 4000].map(|ms| (now + Duration::from_millis(ms), true)).to_vec();
+        self.asks = [0, 1500, 4000]
+            .map(|ms| (now + Duration::from_millis(ms), true))
+            .to_vec();
     }
 
     fn ask_after_shuffle(&mut self, now: Instant) {
-        self.asks.extend([0, 1500].map(|ms| (now + Duration::from_millis(ms), false)));
+        self.asks
+            .extend([0, 1500].map(|ms| (now + Duration::from_millis(ms), false)));
     }
 
     fn ask_after_focus(&mut self, now: Instant) {
@@ -138,7 +153,12 @@ impl Follow {
 
     /// Whether to ask now, and if so whether for a fresh answer.
     fn due(&mut self, now: Instant) -> Option<bool> {
-        let fresh = self.asks.iter().filter(|(at, _)| *at <= now).map(|(_, fresh)| *fresh).max();
+        let fresh = self
+            .asks
+            .iter()
+            .filter(|(at, _)| *at <= now)
+            .map(|(_, fresh)| *fresh)
+            .max();
         self.asks.retain(|(at, _)| *at > now);
         fresh
     }
@@ -163,11 +183,17 @@ impl Home {
     pub fn follow_spotify(&mut self) {
         let now = Instant::now();
         let poll = self.scene == "spotify"
-            && self.follow.polled.is_some_and(|at| now.duration_since(at) >= POLL_EVERY);
+            && self
+                .follow
+                .polled
+                .is_some_and(|at| now.duration_since(at) >= POLL_EVERY);
         if let Some(fresh) = self.follow.due(now).or(poll.then_some(false)) {
             self.ask_spotify(fresh);
         }
-        let signed_in = self.spotify_status.as_ref().is_some_and(|status| status.is_authenticated);
+        let signed_in = self
+            .spotify_status
+            .as_ref()
+            .is_some_and(|status| status.is_authenticated);
         if self.page == crate::Page::Spotify && signed_in && !self.follow.playlists_asked {
             self.follow.playlists_asked = true;
             if let Some(job) = &self.spotify_job {
@@ -177,7 +203,9 @@ impl Home {
     }
 
     pub fn spotify_status_arrived(&mut self, status: SpotifyStatus) {
-        let status = self.follow.merge(self.spotify_status.as_ref(), status, Instant::now());
+        let status = self
+            .follow
+            .merge(self.spotify_status.as_ref(), status, Instant::now());
         if status.is_authenticated {
             if self.ui.settings.spotify_task.is_none() {
                 self.ui.settings.spotify_hint = None;
@@ -190,12 +218,18 @@ impl Home {
     }
 
     fn load_spotify_cover(&mut self) {
-        let url = self.spotify_status.as_ref().and_then(|status| status.current_cover_art_url.clone());
+        let url = self
+            .spotify_status
+            .as_ref()
+            .and_then(|status| status.current_cover_art_url.clone());
         if url == self.spotify_art_url {
             return;
         }
         self.spotify_art_url = url.clone();
-        let known = url.as_ref().and_then(|url| self.spotify_playlist_art.get(url)).cloned();
+        let known = url
+            .as_ref()
+            .and_then(|url| self.spotify_playlist_art.get(url))
+            .cloned();
         self.spotify_palette = known.as_deref().map(crate::media::album_palette);
         let missing = url.filter(|_| known.is_none());
         self.spotify_art = known;
@@ -206,7 +240,11 @@ impl Home {
 
     /// Spotify's own app started, paused or changed something.
     pub fn spotify_system_changed(&mut self, track: SystemTrack) {
-        let Some(status) = self.spotify_status.as_mut().filter(|status| status.is_authenticated) else {
+        let Some(status) = self
+            .spotify_status
+            .as_mut()
+            .filter(|status| status.is_authenticated)
+        else {
             return;
         };
         if status.is_playing != track.playing {
@@ -227,14 +265,26 @@ impl Home {
     /// Shows the next or previous song at once, and asks Spotify to go there.
     pub fn skip_spotify(&mut self, forward: bool, cx: &mut Context<Self>) {
         let restarts = !forward && self.ui.player.position(Source::Spotify) > RESTART_AFTER_MS;
-        let preview = self.spotify_status.as_ref().filter(|_| !restarts).and_then(|status| {
-            if forward { &status.next_track_preview } else { &status.prev_track_preview }.clone()
-        });
+        let preview = self
+            .spotify_status
+            .as_ref()
+            .filter(|_| !restarts)
+            .and_then(|status| {
+                if forward {
+                    &status.next_track_preview
+                } else {
+                    &status.prev_track_preview
+                }
+                .clone()
+            });
         match preview {
             Some(song) => self.spotify_preview_arrived(song),
             None => self.ui.player.restart(Source::Spotify),
         }
-        self.send_spotify(Command::Transport(if forward { "nextTrack" } else { "prevTrack" }), cx);
+        self.send_spotify(
+            Command::Transport(if forward { "nextTrack" } else { "prevTrack" }),
+            cx,
+        );
     }
 
     pub fn spotify_preview_arrived(&mut self, song: TrackPreview) {

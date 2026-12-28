@@ -27,10 +27,26 @@ pub struct Provider {
 
 /// In the order they are shown.
 pub const PROVIDERS: [Provider; 4] = [
-    Provider { id: "claude", name: "Claude Code", short: "Claude" },
-    Provider { id: "codex", name: "Codex", short: "Codex" },
-    Provider { id: "copilot", name: "GitHub Copilot", short: "Copilot" },
-    Provider { id: "opencode", name: "OpenCode", short: "OpenCode" },
+    Provider {
+        id: "claude",
+        name: "Claude Code",
+        short: "Claude",
+    },
+    Provider {
+        id: "codex",
+        name: "Codex",
+        short: "Codex",
+    },
+    Provider {
+        id: "copilot",
+        name: "GitHub Copilot",
+        short: "Copilot",
+    },
+    Provider {
+        id: "opencode",
+        name: "OpenCode",
+        short: "OpenCode",
+    },
 ];
 
 pub fn provider(id: &str) -> Option<&'static Provider> {
@@ -428,7 +444,12 @@ fn codex_window_label(seconds: i64) -> String {
     }
 }
 
-fn codex_window(used: Option<f64>, seconds: i64, resets_at: Option<i64>, now_ms: u64) -> Option<UsageWindow> {
+fn codex_window(
+    used: Option<f64>,
+    seconds: i64,
+    resets_at: Option<i64>,
+    now_ms: u64,
+) -> Option<UsageWindow> {
     let reset = resets_at.and_then(|at| chrono::DateTime::from_timestamp(at, 0));
     // Numbers from before a reset no longer count.
     let over = reset.is_some_and(|at| at.timestamp_millis() <= now_ms as i64);
@@ -442,11 +463,18 @@ fn codex_window(used: Option<f64>, seconds: i64, resets_at: Option<i64>, now_ms:
 
 fn codex_online(body: &Value, now_ms: u64) -> UsageReport {
     let limits = &body["rate_limit"];
-    let windows = ["primary_window", "secondary_window"].iter().filter_map(|key| {
-        let window = &limits[key];
-        let seconds = window["limit_window_seconds"].as_i64()?;
-        codex_window(window["used_percent"].as_f64(), seconds, window["reset_at"].as_i64(), now_ms)
-    });
+    let windows = ["primary_window", "secondary_window"]
+        .iter()
+        .filter_map(|key| {
+            let window = &limits[key];
+            let seconds = window["limit_window_seconds"].as_i64()?;
+            codex_window(
+                window["used_percent"].as_f64(),
+                seconds,
+                window["reset_at"].as_i64(),
+                now_ms,
+            )
+        });
     UsageReport {
         plan: body["plan_type"].as_str().map(str::to_string),
         windows: windows.collect(),
@@ -457,14 +485,21 @@ fn codex_online(body: &Value, now_ms: u64) -> UsageReport {
 /// The limits in one line of a Codex log.
 fn codex_logged(line: &str, now_ms: u64) -> Option<UsageReport> {
     let event = serde_json::from_str::<Value>(line).ok()?;
-    let limits = event["payload"].get("rate_limits").filter(|limits| limits.is_object())?;
+    let limits = event["payload"]
+        .get("rate_limits")
+        .filter(|limits| limits.is_object())?;
     if limits["limit_id"].as_str().is_some_and(|id| id != "codex") {
         return None;
     }
     let windows = ["primary", "secondary"].iter().filter_map(|key| {
         let window = &limits[key];
         let seconds = window["window_minutes"].as_i64()? * 60;
-        codex_window(window["used_percent"].as_f64(), seconds, window["resets_at"].as_i64(), now_ms)
+        codex_window(
+            window["used_percent"].as_f64(),
+            seconds,
+            window["resets_at"].as_i64(),
+            now_ms,
+        )
     });
     Some(UsageReport {
         plan: limits["plan_type"].as_str().map(str::to_string),
@@ -476,18 +511,26 @@ fn codex_logged(line: &str, now_ms: u64) -> Option<UsageReport> {
 /// What Codex wrote down the last time it was used on this computer.
 fn codex_last_known() -> Option<UsageReport> {
     let mut logs = crate::ai_sessions::codex_logs(&crate::ai_sessions::codex_home()?);
-    logs.sort_by_key(|path| std::fs::metadata(path).and_then(|data| data.modified()).ok());
+    logs.sort_by_key(|path| {
+        std::fs::metadata(path)
+            .and_then(|data| data.modified())
+            .ok()
+    });
     let mut file = std::fs::File::open(logs.last()?).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(1024 * 1024);
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut end = Vec::new();
     file.read_to_end(&mut end).ok()?;
     let end = String::from_utf8_lossy(&end);
-    end.lines().rev().filter(|line| line.contains("\"rate_limits\":{")).find_map(|line| codex_logged(line, now_ms()))
+    end.lines()
+        .rev()
+        .filter(|line| line.contains("\"rate_limits\":{"))
+        .find_map(|line| codex_logged(line, now_ms()))
 }
 
 fn fetch_codex_usage() -> UsageReport {
-    let raw = crate::ai_sessions::codex_home().and_then(|home| std::fs::read_to_string(home.join("auth.json")).ok());
+    let raw = crate::ai_sessions::codex_home()
+        .and_then(|home| std::fs::read_to_string(home.join("auth.json")).ok());
     let Some(raw) = raw else {
         return failed("Codex is not signed in on this computer");
     };
@@ -499,7 +542,9 @@ fn fetch_codex_usage() -> UsageReport {
         return failed("Codex is not signed in with a ChatGPT account");
     };
     let request = http().map(|client| {
-        let request = client.get("https://chatgpt.com/backend-api/wham/usage").bearer_auth(token);
+        let request = client
+            .get("https://chatgpt.com/backend-api/wham/usage")
+            .bearer_auth(token);
         match tokens["account_id"].as_str() {
             Some(account) => request.header("ChatGPT-Account-Id", account),
             None => request,
@@ -526,7 +571,11 @@ fn fetch(provider: &str, copilot_token: &str) -> UsageReport {
         "codex" => fetch_codex_usage(),
         "copilot" => fetch_copilot_usage(copilot_token),
         // OpenCode works with any provider, so it has no plan of its own.
-        _ => UsageReport { plan: None, windows: Vec::new(), error: None },
+        _ => UsageReport {
+            plan: None,
+            windows: Vec::new(),
+            error: None,
+        },
     }
 }
 
@@ -539,11 +588,20 @@ fn keep_known(new: &mut UsageReport, old: Option<&UsageReport>) {
 }
 
 /// Fetches fresh numbers at most once a minute; callers in between get the previous result.
-pub fn get_ai_usage(providers: &[String], saved_token: &str, force: bool) -> Result<AiUsage, String> {
+pub fn get_ai_usage(
+    providers: &[String],
+    saved_token: &str,
+    force: bool,
+) -> Result<AiUsage, String> {
     let known = cache().lock().map_err(|error| error.to_string())?;
-    let before = known.as_ref().map(|cached| cached.usage.reports.clone()).unwrap_or_default();
+    let before = known
+        .as_ref()
+        .map(|cached| cached.usage.reports.clone())
+        .unwrap_or_default();
     if let Some(cached) = known.as_ref().filter(|_| !force) {
-        let complete = providers.iter().all(|provider| before.contains_key(provider));
+        let complete = providers
+            .iter()
+            .all(|provider| before.contains_key(provider));
         if complete && cached.at.elapsed() < USAGE_TTL {
             return Ok(cached.usage.clone());
         }
@@ -551,17 +609,27 @@ pub fn get_ai_usage(providers: &[String], saved_token: &str, force: bool) -> Res
     drop(known);
 
     let mut reports: BTreeMap<String, UsageReport> = std::thread::scope(|scope| {
-        let asked: Vec<_> =
-            providers.iter().map(|provider| (provider, scope.spawn(|| fetch(provider, saved_token)))).collect();
+        let asked: Vec<_> = providers
+            .iter()
+            .map(|provider| (provider, scope.spawn(|| fetch(provider, saved_token))))
+            .collect();
         let answers = asked.into_iter().map(|(provider, answer)| {
-            (provider.clone(), answer.join().unwrap_or_else(|_| failed("Usage could not be read")))
+            (
+                provider.clone(),
+                answer
+                    .join()
+                    .unwrap_or_else(|_| failed("Usage could not be read")),
+            )
         });
         answers.collect()
     });
     for (provider, report) in &mut reports {
         keep_known(report, before.get(provider));
     }
-    let usage = AiUsage { reports, copilot_token_saved: !saved_token.is_empty() };
+    let usage = AiUsage {
+        reports,
+        copilot_token_saved: !saved_token.is_empty(),
+    };
 
     *cache().lock().map_err(|error| error.to_string())? = Some(Cached {
         at: Instant::now(),
@@ -584,7 +652,11 @@ mod tests {
             "primary":{"used_percent":16.0,"window_minutes":300,"resets_at":1795828616},
             "secondary":{"used_percent":29.0,"window_minutes":10080,"resets_at":1796151614}}}}"#;
         let shown = |report: UsageReport| -> Vec<_> {
-            report.windows.into_iter().map(|window| (window.label, window.percent_used, window.resets_at)).collect()
+            report
+                .windows
+                .into_iter()
+                .map(|window| (window.label, window.percent_used, window.resets_at))
+                .collect()
         };
         let read = shown(codex_online(&online, now));
         assert_eq!(read, shown(codex_logged(line, now).unwrap()));
@@ -592,19 +664,41 @@ mod tests {
         assert_eq!((read[1].0.as_str(), read[1].1), ("Weekly", 29.0));
         // The session limit started over, the weekly one did not.
         let later = shown(codex_logged(line, 1_795_828_617_000).unwrap());
-        assert_eq!((later[0].1, later[0].2.as_ref(), later[1].1), (0.0, None, 29.0));
+        assert_eq!(
+            (later[0].1, later[0].2.as_ref(), later[1].1),
+            (0.0, None, 29.0)
+        );
         assert!(codex_logged(&line.replace("\"codex\"", "\"other\""), now).is_none());
-        assert_eq!([codex_window_label(86_400), codex_window_label(7_200)], ["1-day limit", "2-hour limit"]);
+        assert_eq!(
+            [codex_window_label(86_400), codex_window_label(7_200)],
+            ["1-day limit", "2-hour limit"]
+        );
     }
 
     #[test]
     fn a_failed_request_keeps_the_numbers_from_before() {
-        let window = UsageWindow { label: "Weekly".into(), percent_used: 40.0, detail: None, resets_at: None };
-        let old = UsageReport { plan: Some("max".into()), windows: vec![window], error: None };
+        let window = UsageWindow {
+            label: "Weekly".into(),
+            percent_used: 40.0,
+            detail: None,
+            resets_at: None,
+        };
+        let old = UsageReport {
+            plan: Some("max".into()),
+            windows: vec![window],
+            error: None,
+        };
         let mut new = failed("Could not reach Anthropic");
         keep_known(&mut new, Some(&old));
-        assert_eq!((new.windows.len(), new.plan.as_deref(), new.error.is_some()), (1, Some("max"), true));
-        let mut empty = UsageReport { plan: None, windows: Vec::new(), error: None };
+        assert_eq!(
+            (new.windows.len(), new.plan.as_deref(), new.error.is_some()),
+            (1, Some("max"), true)
+        );
+        let mut empty = UsageReport {
+            plan: None,
+            windows: Vec::new(),
+            error: None,
+        };
         keep_known(&mut empty, Some(&old));
         assert!(empty.windows.is_empty());
     }
@@ -615,10 +709,15 @@ mod tests {
     #[ignore]
     fn real_usage() {
         let show = |name: &str, report: Option<UsageReport>| {
-            let Some(report) = report else { return println!("{name}: nothing") };
+            let Some(report) = report else {
+                return println!("{name}: nothing");
+            };
             println!("{name}: {:?} {:?}", report.plan, report.error);
             for window in report.windows {
-                println!("  {} {}% {:?}", window.label, window.percent_used, window.resets_at);
+                println!(
+                    "  {} {}% {:?}",
+                    window.label, window.percent_used, window.resets_at
+                );
             }
         };
         show("claude", Some(fetch_claude_usage()));

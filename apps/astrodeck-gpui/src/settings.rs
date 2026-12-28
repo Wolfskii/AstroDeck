@@ -189,7 +189,9 @@ fn edit(object: &mut Map<String, Value>, change: Change) -> Result<(), String> {
             object.insert("clock_location".into(), value.trim().into());
         }
         Change::SceneBackground(value)
-            if crate::ui::settings::BACKGROUNDS.iter().any(|known| known.0 == value) =>
+            if crate::ui::settings::BACKGROUNDS
+                .iter()
+                .any(|known| known.0 == value) =>
         {
             object.insert("scene_background".into(), value.into());
         }
@@ -215,9 +217,17 @@ fn edit(object: &mut Map<String, Value>, change: Change) -> Result<(), String> {
             let known = object.get("ai_providers").cloned();
             let known = known.and_then(|known| serde_json::from_value::<Vec<String>>(known).ok());
             let known = known.unwrap_or_else(astrodeck_core::preferences::default_ai_providers);
-            let providers = crate::ai_status::PROVIDERS.iter().map(|provider| provider.id);
+            let providers = crate::ai_status::PROVIDERS
+                .iter()
+                .map(|provider| provider.id);
             let shown: Vec<&str> = providers
-                .filter(|&one| if one == id { shown } else { known.iter().any(|known| known == one) })
+                .filter(|&one| {
+                    if one == id {
+                        shown
+                    } else {
+                        known.iter().any(|known| known == one)
+                    }
+                })
                 .collect();
             object.insert("ai_providers".into(), shown.into());
         }
@@ -242,9 +252,14 @@ fn edit(object: &mut Map<String, Value>, change: Change) -> Result<(), String> {
             object.insert("show_update_popups".into(), value.into());
         }
         Change::SkippedUpdate(value) => {
-            object.insert("skipped_update_version".into(), value.trim().trim_start_matches('v').into());
+            object.insert(
+                "skipped_update_version".into(),
+                value.trim().trim_start_matches('v').into(),
+            );
         }
-        Change::CustomViews(value) if value.len() > 30 => return Err("You can add up to 30 apps".into()),
+        Change::CustomViews(value) if value.len() > 30 => {
+            return Err("You can add up to 30 apps".into())
+        }
         Change::CustomViews(value) => {
             let mut views = Vec::with_capacity(value.len());
             let mut ids = std::collections::HashSet::new();
@@ -321,7 +336,9 @@ fn valid_hex_color(value: &str) -> bool {
 }
 
 fn valid_custom_icon(value: &str) -> bool {
-    crate::ui::glyphs::VIEW_ICONS.iter().any(|icon| icon.0 == value)
+    crate::ui::glyphs::VIEW_ICONS
+        .iter()
+        .any(|icon| icon.0 == value)
 }
 
 fn normalize_url(value: &str) -> Result<String, String> {
@@ -412,7 +429,10 @@ mod tests {
             Change::ClockBorderWidth(16),
             Change::ControlsOverlayColor("#7b2d8e".into()),
             Change::ControlsOverlayCustom(false),
-            Change::AppEnabled { id: "clock".into(), enabled: false },
+            Change::AppEnabled {
+                id: "clock".into(),
+                enabled: false,
+            },
             Change::SkippedUpdate("v1.2.3".into()),
         ] {
             shown = preview(&shown, change.clone()).unwrap();
@@ -431,10 +451,17 @@ mod tests {
     fn ai_providers_start_from_the_default_and_keep_their_order() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.json");
-        let show = |id, shown| apply(&path, Change::AiProvider { id, shown }).unwrap().ai_providers;
+        let show = |id, shown| {
+            apply(&path, Change::AiProvider { id, shown })
+                .unwrap()
+                .ai_providers
+        };
         assert_eq!(show("claude", false), ["codex", "copilot"]);
         assert_eq!(show("opencode", true), ["codex", "copilot", "opencode"]);
-        assert_eq!(show("claude", true), ["claude", "codex", "copilot", "opencode"]);
+        assert_eq!(
+            show("claude", true),
+            ["claude", "codex", "copilot", "opencode"]
+        );
     }
 
     #[test]

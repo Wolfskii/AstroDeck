@@ -1,7 +1,10 @@
 //! Teams, VS Code and the button grid of installed plugins.
 use super::{centered_note, glyphs, kit::*, text::*, SIDE_INSET};
 use crate::Home;
-use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, MouseButton, RenderImage, SharedString, Stateful};
+use gpui::{
+    div, prelude::*, px, rgb, AnyElement, Context, Div, MouseButton, RenderImage, SharedString,
+    Stateful,
+};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -38,7 +41,10 @@ fn emoji(action: &str) -> Option<&'static Arc<RenderImage>> {
         .filter_map(|(action, bytes)| Some((action, crate::media::decode_image(bytes, None)?)))
         .collect()
     });
-    images.iter().find(|(name, _)| *name == action).map(|(_, image)| image)
+    images
+        .iter()
+        .find(|(name, _)| *name == action)
+        .map(|(_, image)| image)
 }
 
 fn action_icon(action: &str) -> Option<&'static str> {
@@ -59,16 +65,35 @@ fn action_icon(action: &str) -> Option<&'static str> {
 /// The picture of a button: an emoji, an icon or the first letter of its label.
 fn symbol(action: &str, name: &str, emoji_size: f32, icon_size: f32, scale: f32) -> AnyElement {
     if let Some(image) = emoji(action) {
-        return contain(image, 0.).size(px(emoji_size * scale)).into_any_element();
+        return contain(image, 0.)
+            .size(px(emoji_size * scale))
+            .into_any_element();
     }
     if let Some(svg) = action_icon(action) {
         return icon(svg, icon_size * scale).into_any_element();
     }
-    let letter = name.trim().chars().next().unwrap_or('?').to_uppercase().to_string();
-    label(letter).size(18.4 * scale).weight(700.).into_any_element()
+    let letter = name
+        .trim()
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    label(letter)
+        .size(18.4 * scale)
+        .weight(700.)
+        .into_any_element()
 }
 
-fn brand(svg: &'static str, size: f32, radius: f32, color: u32, kicker: &'static str, kicker_color: u32, name: &'static str) -> (Div, Div) {
+fn brand(
+    svg: &'static str,
+    size: f32,
+    radius: f32,
+    color: u32,
+    kicker: &'static str,
+    kicker_color: u32,
+    name: &'static str,
+) -> (Div, Div) {
     let logo = div()
         .flex()
         .flex_none()
@@ -80,8 +105,18 @@ fn brand(svg: &'static str, size: f32, radius: f32, color: u32, kicker: &'static
         .text_color(rgb(0xffffff))
         .child(icon(svg, size));
     let title = div()
-        .child(flat(kicker.to_uppercase()).size(12.48).weight(650.).spacing(0.04).color(rgb(kicker_color)))
-        .child(div().mt(px(2.)).child(flat(name).size(23.2).weight(700.).spacing(-0.02)));
+        .child(
+            flat(kicker.to_uppercase())
+                .size(12.48)
+                .weight(650.)
+                .spacing(0.04)
+                .color(rgb(kicker_color)),
+        )
+        .child(
+            div()
+                .mt(px(2.))
+                .child(flat(name).size(23.2).weight(700.).spacing(-0.02)),
+        );
     (logo, title)
 }
 
@@ -99,12 +134,21 @@ impl Home {
     /// Size of a button: it shrinks while held, and for a moment after a click.
     fn button_scale(&self, action: &str, small: f32) -> f32 {
         match &self.ui.scenes.pressed {
-            Some((held, until)) if held == action && until.is_none_or(|until| until > Instant::now()) => small,
+            Some((held, until))
+                if held == action && until.is_none_or(|until| until > Instant::now()) =>
+            {
+                small
+            }
             _ => 1.0,
         }
     }
 
-    fn deck_button(&self, action: &str, run: impl Fn(&mut Home, &mut Context<Home>) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn deck_button(
+        &self,
+        action: &str,
+        run: impl Fn(&mut Home, &mut Context<Home>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let (down, held) = (action.to_string(), action.to_string());
         div()
             .id(SharedString::from(action.to_string()))
@@ -144,23 +188,44 @@ impl Home {
         let (status, state) = (&self.teams_status, &self.ui.scenes);
         let on = status.is_connected;
         let muted = if on { status.is_muted } else { state.muted };
-        let camera_off = if on { !status.is_video_on } else { state.camera_off };
+        let camera_off = if on {
+            !status.is_video_on
+        } else {
+            state.camera_off
+        };
         let sharing = on && status.is_sharing;
-        let plain = Call { name: None, background: GLYPH, hover: GLYPH_HOVER, edge: 0.06, glow: false };
-        let danger = |name| Call { name: Some(name), background: 0x8f2e36, hover: 0xad3943, edge: 0.12, glow: true };
+        let plain = Call {
+            name: None,
+            background: GLYPH,
+            hover: GLYPH_HOVER,
+            edge: 0.06,
+            glow: false,
+        };
+        let danger = |name| Call {
+            name: Some(name),
+            background: 0x8f2e36,
+            hover: 0xad3943,
+            edge: 0.12,
+            glow: true,
+        };
         match action {
             "teams.toggleMute" if muted => danger("Unmute"),
             "teams.toggleCamera" if camera_off => danger("Turn camera on"),
             "teams.shareScreen" if sharing => danger("Stop sharing"),
-            "teams.shareScreen" => Call { background: 0x5b5fc7, hover: 0x6e74d8, ..plain },
+            "teams.shareScreen" => Call {
+                background: 0x5b5fc7,
+                hover: 0x6e74d8,
+                ..plain
+            },
             _ => plain,
         }
     }
 
     pub fn teams_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let buttons = &crate::teams_plugin().layout.buttons;
-        let (reactions, controls): (Vec<_>, Vec<_>) =
-            buttons.iter().partition(|button| button.action.starts_with("teams.reaction."));
+        let (reactions, controls): (Vec<_>, Vec<_>) = buttons
+            .iter()
+            .partition(|button| button.action.starts_with("teams.reaction."));
         let run = |action: &'static str, label: &'static str| {
             move |home: &mut Home, cx: &mut Context<Home>| {
                 home.run_action(action, label, None, cx);
@@ -200,7 +265,13 @@ impl Home {
                             .group_hover(group, |style| style.bg(rgb(GLYPH_HOVER)))
                             .child(symbol(&button.action, &button.label, 102., 26., scale)),
                     )
-                    .child(label(button.label.clone()).size(14.72 * scale).weight(600.).leading(1.15).color(rgb(0xd2d0ce)))
+                    .child(
+                        label(button.label.clone())
+                            .size(14.72 * scale)
+                            .weight(600.)
+                            .leading(1.15)
+                            .color(rgb(0xd2d0ce)),
+                    )
             })
             .collect();
         let controls: Vec<_> = controls
@@ -229,14 +300,30 @@ impl Home {
                             .border_color(white(look.edge))
                             .bg(rgb(look.background))
                             .text_color(rgb(0xffffff))
-                            .when(look.glow, |glyph| glyph.shadow(vec![shadow(8., 18., alpha(0x8f2e36, 0.28))]))
+                            .when(look.glow, |glyph| {
+                                glyph.shadow(vec![shadow(8., 18., alpha(0x8f2e36, 0.28))])
+                            })
                             .group_hover(group, move |style| style.bg(rgb(look.hover)))
                             .child(symbol(&button.action, &name, 72., 32., scale)),
                     )
-                    .child(label(name).size(13.12 * scale).weight(600.).leading(1.15).color(rgb(0xc8c6c4)))
+                    .child(
+                        label(name)
+                            .size(13.12 * scale)
+                            .weight(600.)
+                            .leading(1.15)
+                            .color(rgb(0xc8c6c4)),
+                    )
             })
             .collect();
-        let (logo, title) = brand(glyphs::TEAMS_MARK, 28., 14., 0x5b5fc7, "Microsoft Teams", 0xa8a6c3, "Meeting");
+        let (logo, title) = brand(
+            glyphs::TEAMS_MARK,
+            28.,
+            14.,
+            0x5b5fc7,
+            "Microsoft Teams",
+            0xa8a6c3,
+            "Meeting",
+        );
         div()
             .relative()
             .flex()
@@ -248,7 +335,10 @@ impl Home {
             .pl(px(SIDE_INSET))
             .text_color(rgb(0xf3f2f1))
             .when(!self.full_backdrop(), |view| {
-                view.bg(rgb(0x1b1a1f)).child(radial("teams", 0x5b5fc7, 0.28, |w, h| (w * 0.12, h * -0.1, 660., 264.)))
+                view.bg(rgb(0x1b1a1f))
+                    .child(radial("teams", 0x5b5fc7, 0.28, |w, h| {
+                        (w * 0.12, h * -0.1, 660., 264.)
+                    }))
             })
             .child(
                 div()
@@ -270,9 +360,15 @@ impl Home {
                     .px(px(8.))
                     .pt(px(8.))
                     .pb(px(18.))
-                    .child(div().flex_none().mb(px(12.)).child(
-                        flat("REACTIONS").size(12.8).weight(650.).spacing(0.06).color(rgb(0xc8c6c4)),
-                    ))
+                    .child(
+                        div().flex_none().mb(px(12.)).child(
+                            flat("REACTIONS")
+                                .size(12.8)
+                                .weight(650.)
+                                .spacing(0.06)
+                                .color(rgb(0xc8c6c4)),
+                        ),
+                    )
                     .child(
                         div()
                             .flex()
@@ -326,8 +422,19 @@ impl Home {
                     _ => 0x4fc1ff,
                 };
                 let (action, name) = (button.action.clone(), button.label.clone());
-                div().flex().flex_none().items_center().justify_center().w(px(width)).h(px(height)).child(
-                    self.deck_button(&button.action, move |home, cx| home.run_action(&action, &name, None, cx), cx)
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(width))
+                    .h(px(height))
+                    .child(
+                        self.deck_button(
+                            &button.action,
+                            move |home, cx| home.run_action(&action, &name, None, cx),
+                            cx,
+                        )
                         .w(px(width * scale))
                         .h(px(height * scale))
                         .gap(px(8. * scale))
@@ -348,11 +455,25 @@ impl Home {
                                 .text_color(rgb(tint))
                                 .child(symbol(&button.action, &button.label, 56., 34., scale)),
                         )
-                        .child(label(button.label.clone()).size(14.4 * scale).weight(600.).leading(1.15).color(rgb(0xe0e0e0))),
-                )
+                        .child(
+                            label(button.label.clone())
+                                .size(14.4 * scale)
+                                .weight(600.)
+                                .leading(1.15)
+                                .color(rgb(0xe0e0e0)),
+                        ),
+                    )
             })
             .collect();
-        let (logo, title) = brand(glyphs::VSCODE_MARK, 26., 12., 0x007acc, "VS Code / Cursor", 0x9cdcfe, "Workspace");
+        let (logo, title) = brand(
+            glyphs::VSCODE_MARK,
+            26.,
+            12.,
+            0x007acc,
+            "VS Code / Cursor",
+            0x9cdcfe,
+            "Workspace",
+        );
         div()
             .relative()
             .flex()
@@ -363,7 +484,15 @@ impl Home {
             .pb(px(24.))
             .pl(px(SIDE_INSET))
             .when(!self.full_backdrop(), |view| {
-                view.bg(rgb(0x1e1e1e)).child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(rgb(0x007acc)))
+                view.bg(rgb(0x1e1e1e)).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(4.))
+                        .bg(rgb(0x007acc)),
+                )
             })
             .child(
                 div()
@@ -378,7 +507,15 @@ impl Home {
                     .child(title),
             )
             // One gap wider than needed, so that rounding never moves a tile to the next row.
-            .child(div().flex().flex_none().flex_wrap().gap(px(gap)).w(px((width + gap) * columns as f32)).children(tiles))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .gap(px(gap))
+                    .w(px((width + gap) * columns as f32))
+                    .children(tiles),
+            )
             .into_any_element()
     }
 
@@ -404,7 +541,13 @@ impl Home {
                     .py(px(3.))
                     .rounded_full()
                     .bg(rgb(super::ACCENT))
-                    .child(flat(scene.to_uppercase()).size(11.2).weight(600.).spacing(0.05).color(rgb(0xffffff))),
+                    .child(
+                        flat(scene.to_uppercase())
+                            .size(11.2)
+                            .weight(600.)
+                            .spacing(0.05)
+                            .color(rgb(0xffffff)),
+                    ),
             )
     }
 
@@ -412,7 +555,10 @@ impl Home {
         let Some(plugin) = self.plugins.get(index).cloned() else {
             return centered_note("No active scene").into_any_element();
         };
-        let (rows, columns) = (plugin.layout.grid.0.max(1) as usize, plugin.layout.grid.1.max(1) as usize);
+        let (rows, columns) = (
+            plugin.layout.grid.0.max(1) as usize,
+            plugin.layout.grid.1.max(1) as usize,
+        );
         let needed = plugin.layout.buttons.len().div_ceil(columns);
         let extra = needed.saturating_sub(rows);
         let gap = 12.0;
@@ -430,8 +576,11 @@ impl Home {
                 let row = at / columns;
                 let top = row.min(rows) as f32 * height + row.saturating_sub(rows) as f32 * 120.0;
                 let height = if row < rows { height } else { 120.0 };
-                let (action, name, spec) =
-                    (button.action.clone(), button.label.clone(), button.action_spec.clone());
+                let (action, name, spec) = (
+                    button.action.clone(),
+                    button.label.clone(),
+                    button.action_spec.clone(),
+                );
                 let run = move |home: &mut Home, cx: &mut Context<Home>| {
                     home.run_action(&action, &name, spec.as_ref(), cx);
                 };
@@ -455,18 +604,23 @@ impl Home {
                             .border_1()
                             .border_color(white(0.06))
                             .map(|tile| match scale < 1.0 {
-                                true => tile.bg(rgb(0x36364a)).shadow(vec![glow(20., 0.4), glow(40., 0.15)]),
-                                false => tile
-                                    .bg(rgb(0x22222e))
-                                    .hover(move |style| style.bg(rgb(0x2c2c3a)).shadow(vec![glow(12., 0.4)])),
+                                true => tile
+                                    .bg(rgb(0x36364a))
+                                    .shadow(vec![glow(20., 0.4), glow(40., 0.15)]),
+                                false => tile.bg(rgb(0x22222e)).hover(move |style| {
+                                    style.bg(rgb(0x2c2c3a)).shadow(vec![glow(12., 0.4)])
+                                }),
                             })
-                            .map(|tile| match (self.plugin_images.get(&at), &button.image, &button.emoji) {
-                                (Some(image), ..) => tile.child(contain(image, 0.).size(px(40. * scale))),
-                                (None, Some(_), _) => tile.child(div().size(px(40. * scale))),
-                                (_, _, Some(emoji)) if !emoji.is_empty() => {
-                                    tile.child(label(emoji.clone()).size(32. * scale).leading(1.))
+                            .map(|tile| {
+                                match (self.plugin_images.get(&at), &button.image, &button.emoji) {
+                                    (Some(image), ..) => {
+                                        tile.child(contain(image, 0.).size(px(40. * scale)))
+                                    }
+                                    (None, Some(_), _) => tile.child(div().size(px(40. * scale))),
+                                    (_, _, Some(emoji)) if !emoji.is_empty() => tile
+                                        .child(label(emoji.clone()).size(32. * scale).leading(1.)),
+                                    _ => tile,
                                 }
-                                _ => tile,
                             })
                             .child(
                                 para(button.label.clone())
@@ -485,7 +639,14 @@ impl Home {
             .flex_col()
             .size_full()
             .child(self.deck_header(&plugin.id))
-            .child(div().relative().flex_1().min_h_0().overflow_hidden().children(buttons))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children(buttons),
+            )
             .into_any_element()
     }
 }

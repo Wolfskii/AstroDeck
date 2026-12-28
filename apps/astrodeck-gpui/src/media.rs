@@ -18,7 +18,13 @@ pub struct Snapshot {
 impl Snapshot {
     /// Tells songs apart.
     pub fn key(&self) -> String {
-        format!("{}\0{}\0{}\0{}", self.source, self.title, self.artist, self.album.as_deref().unwrap_or(""))
+        format!(
+            "{}\0{}\0{}\0{}",
+            self.source,
+            self.title,
+            self.artist,
+            self.album.as_deref().unwrap_or("")
+        )
     }
 }
 
@@ -106,7 +112,12 @@ struct Seen(Option<(String, bool, bool, i64, Instant)>);
 
 impl Seen {
     fn changed(&mut self, track: &Snapshot, now: Instant) -> bool {
-        let song = format!("{}\0{}\0{}", track.title, track.artist, track.album.as_deref().unwrap_or(""));
+        let song = format!(
+            "{}\0{}\0{}",
+            track.title,
+            track.artist,
+            track.album.as_deref().unwrap_or("")
+        );
         let cover = track.artwork.is_some();
         if let Some((last_song, last_playing, last_cover, last_ms, at)) = &self.0 {
             let same = *last_song == song && *last_playing == track.playing && *last_cover == cover;
@@ -120,7 +131,13 @@ impl Seen {
                 return false;
             }
         }
-        self.0 = Some((song, track.playing, cover, track.progress_ms.unwrap_or(0), now));
+        self.0 = Some((
+            song,
+            track.playing,
+            cover,
+            track.progress_ms.unwrap_or(0),
+            now,
+        ));
         true
     }
 }
@@ -283,12 +300,14 @@ pub(crate) fn album_colors(image: &gpui::RenderImage) -> Vec<u32> {
     let Some((first, _)) = common else {
         return Vec::new();
     };
-    let vividness = |count: u32, chroma: u8| {
-        (f32::from(chroma) / 255.0).powf(1.45) * (count as f32).sqrt()
-    };
+    let vividness =
+        |count: u32, chroma: u8| (f32::from(chroma) / 255.0).powf(1.45) * (count as f32).sqrt();
     order.sort_by(|a, b| vividness(b.1, b.2).total_cmp(&vividness(a.1, a.2)));
     let mut keys = vec![first];
-    let mut remaining: Vec<_> = order.into_iter().filter(|(key, ..)| *key != first).collect();
+    let mut remaining: Vec<_> = order
+        .into_iter()
+        .filter(|(key, ..)| *key != first)
+        .collect();
     while keys.len() < 6 && !remaining.is_empty() {
         let (mut best, mut best_score) = (0, -1.0);
         for (at, &(key, _, chroma)) in remaining.iter().enumerate() {
@@ -585,7 +604,10 @@ fn mpris_player(spotify: bool) -> Result<Option<mpris::Player>, String> {
     let mut fallback = None;
     for player in players {
         let source = player.identity().unwrap_or_default();
-        if ignored_source(&source) || ignored_source(player.bus_name()) || is_spotify(&source) != spotify {
+        if ignored_source(&source)
+            || ignored_source(player.bus_name())
+            || is_spotify(&source) != spotify
+        {
             continue;
         }
         if player.get_playback_status().ok() == Some(mpris::PlaybackStatus::Playing) {
@@ -707,7 +729,10 @@ fn read(spotify: bool) -> Result<Option<Snapshot>, String> {
         source,
         title,
         artist,
-        album: metadata.album_name().map(str::to_string).filter(|album| !album.is_empty()),
+        album: metadata
+            .album_name()
+            .map(str::to_string)
+            .filter(|album| !album.is_empty()),
         playing,
         progress_ms,
         duration_ms,

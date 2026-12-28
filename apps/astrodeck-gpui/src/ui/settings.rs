@@ -1,9 +1,13 @@
 //! Settings: the section list on the left and one page of cards on the right.
 use super::{glyphs, kit::*, pickers::*, scroll, text::*, SIDE_INSET};
-use crate::{settings::Change, text_input::{InputEvent, TextInput}, Home};
+use crate::{
+    settings::Change,
+    text_input::{InputEvent, TextInput},
+    Home,
+};
 use gpui::{
-    div, prelude::*, px, relative, rgb, AnyElement, Context, Div, Entity, Hsla, RenderImage, ScrollHandle, SharedString,
-    Stateful, Window,
+    div, prelude::*, px, relative, rgb, AnyElement, Context, Div, Entity, Hsla, RenderImage,
+    ScrollHandle, SharedString, Stateful, Window,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -11,33 +15,141 @@ use std::time::Duration;
 
 /// Id, name and description of every background, in the order of the settings page.
 pub const BACKGROUNDS: [(&str, &str, &str); 27] = [
-    ("off", "Off", "Solid color from the cover art. Best for performance."),
-    ("mesh-gradient", "Mesh Gradient", "Flowing color spots from the cover art."),
-    ("dithering", "Dithering", "Animated dither pattern in cover-art colors."),
-    ("neuro-noise", "Neuro Noise", "Glowing web of lines tinted by the cover."),
-    ("grain-gradient", "Grain Gradient", "Grainy animated bands from the cover palette."),
-    ("metaballs", "Metaballs", "Merging blobs in cover-art colors."),
-    ("pulsing-border", "Pulsing Border", "Glowing animated border around the cover art."),
-    ("fluted-glass", "Fluted Glass", "Ribbed glass over the cover art, slowly animated."),
-    ("water", "Water", "Caustic water over the cover art, tinted by its colors."),
-    ("liquid-gradient", "Liquid Gradient", "Flowing liquid color fields from the cover palette."),
-    ("aurora", "Aurora", "Night sky with curtains of light and stars, tinted by the cover."),
-    ("cosmos", "Cosmos", "A slowly turning galaxy of particles in cover-art colors."),
-    ("warp", "Warp", "Hyperspace streaks flying toward you, tinted by the cover."),
-    ("prism", "Prism", "Floating crystals lit by the cover palette."),
-    ("horizon", "Horizon", "Neon grid and a banded sun, colored from the cover art."),
-    ("helix", "Helix", "A double helix of particles twisting in cover-art colors."),
-    ("kaleido", "Kaleido", "Mirrored color shards that spin with the cover palette."),
-    ("spectrum", "Spectrum", "Circular equalizer bars that rise and spin with the cover palette."),
-    ("bokeh", "Bokeh", "Soft glowing orbs that drift through the cover palette."),
-    ("ripple", "Ripple", "Shockwave rings expanding from the center of the track."),
-    ("plasma", "Plasma", "Classic liquid plasma visualizer tinted by the cover."),
-    ("silk", "Silk", "Iridescent folds that drift like fabric in the cover palette."),
-    ("vortex", "Vortex", "A spiral tunnel pulling inward, colored from the cover art."),
-    ("mosaic", "Mosaic", "Shifting stained-glass cells in cover-art colors."),
-    ("rain", "Rain", "Falling streaks tinted by the cover, drifting with a light wind."),
-    ("embers", "Embers", "Sparks rising and wandering through the cover palette."),
-    ("lattice", "Lattice", "Wireframe crystals turning slowly in cover-art colors."),
+    (
+        "off",
+        "Off",
+        "Solid color from the cover art. Best for performance.",
+    ),
+    (
+        "mesh-gradient",
+        "Mesh Gradient",
+        "Flowing color spots from the cover art.",
+    ),
+    (
+        "dithering",
+        "Dithering",
+        "Animated dither pattern in cover-art colors.",
+    ),
+    (
+        "neuro-noise",
+        "Neuro Noise",
+        "Glowing web of lines tinted by the cover.",
+    ),
+    (
+        "grain-gradient",
+        "Grain Gradient",
+        "Grainy animated bands from the cover palette.",
+    ),
+    (
+        "metaballs",
+        "Metaballs",
+        "Merging blobs in cover-art colors.",
+    ),
+    (
+        "pulsing-border",
+        "Pulsing Border",
+        "Glowing animated border around the cover art.",
+    ),
+    (
+        "fluted-glass",
+        "Fluted Glass",
+        "Ribbed glass over the cover art, slowly animated.",
+    ),
+    (
+        "water",
+        "Water",
+        "Caustic water over the cover art, tinted by its colors.",
+    ),
+    (
+        "liquid-gradient",
+        "Liquid Gradient",
+        "Flowing liquid color fields from the cover palette.",
+    ),
+    (
+        "aurora",
+        "Aurora",
+        "Night sky with curtains of light and stars, tinted by the cover.",
+    ),
+    (
+        "cosmos",
+        "Cosmos",
+        "A slowly turning galaxy of particles in cover-art colors.",
+    ),
+    (
+        "warp",
+        "Warp",
+        "Hyperspace streaks flying toward you, tinted by the cover.",
+    ),
+    (
+        "prism",
+        "Prism",
+        "Floating crystals lit by the cover palette.",
+    ),
+    (
+        "horizon",
+        "Horizon",
+        "Neon grid and a banded sun, colored from the cover art.",
+    ),
+    (
+        "helix",
+        "Helix",
+        "A double helix of particles twisting in cover-art colors.",
+    ),
+    (
+        "kaleido",
+        "Kaleido",
+        "Mirrored color shards that spin with the cover palette.",
+    ),
+    (
+        "spectrum",
+        "Spectrum",
+        "Circular equalizer bars that rise and spin with the cover palette.",
+    ),
+    (
+        "bokeh",
+        "Bokeh",
+        "Soft glowing orbs that drift through the cover palette.",
+    ),
+    (
+        "ripple",
+        "Ripple",
+        "Shockwave rings expanding from the center of the track.",
+    ),
+    (
+        "plasma",
+        "Plasma",
+        "Classic liquid plasma visualizer tinted by the cover.",
+    ),
+    (
+        "silk",
+        "Silk",
+        "Iridescent folds that drift like fabric in the cover palette.",
+    ),
+    (
+        "vortex",
+        "Vortex",
+        "A spiral tunnel pulling inward, colored from the cover art.",
+    ),
+    (
+        "mosaic",
+        "Mosaic",
+        "Shifting stained-glass cells in cover-art colors.",
+    ),
+    (
+        "rain",
+        "Rain",
+        "Falling streaks tinted by the cover, drifting with a light wind.",
+    ),
+    (
+        "embers",
+        "Embers",
+        "Sparks rising and wandering through the cover palette.",
+    ),
+    (
+        "lattice",
+        "Lattice",
+        "Wireframe crystals turning slowly in cover-art colors.",
+    ),
 ];
 
 const SECTIONS: [(&str, &str, &str); 10] = [
@@ -206,9 +318,15 @@ impl Look {
 
     pub fn bar(&self) -> scroll::Bar {
         if self.dark {
-            return scroll::Bar { thumb: rgb(0x9f9f9f).into(), track: rgb(0x2c2c2c).into() };
+            return scroll::Bar {
+                thumb: rgb(0x9f9f9f).into(),
+                track: rgb(0x2c2c2c).into(),
+            };
         }
-        scroll::Bar { thumb: rgb(0x8b8b8b).into(), track: rgb(0xfcfcfc).into() }
+        scroll::Bar {
+            thumb: rgb(0x8b8b8b).into(),
+            track: rgb(0xfcfcfc).into(),
+        }
     }
 }
 
@@ -259,7 +377,10 @@ impl SettingsState {
             input
         };
         let copilot_token = input("GitHub token");
-        let (location, client_id) = (input("City, for example Stockholm"), input("Your Spotify app Client ID"));
+        let (location, client_id) = (
+            input("City, for example Stockholm"),
+            input("Your Spotify app Client ID"),
+        );
         copilot_token.update(cx, |input, _| input.masked = true);
         Self {
             scroll: ScrollHandle::new(),
@@ -287,8 +408,10 @@ impl SettingsState {
 
 fn app_icon() -> Option<&'static Arc<RenderImage>> {
     static ICON: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
-    ICON.get_or_init(|| crate::media::decode_image(include_bytes!("../../../../src/assets/app-icon.png"), None))
-        .as_ref()
+    ICON.get_or_init(|| {
+        crate::media::decode_image(include_bytes!("../../../../src/assets/app-icon.png"), None)
+    })
+    .as_ref()
 }
 
 pub fn title(look: Look, text: impl Into<SharedString>) -> Txt {
@@ -296,19 +419,32 @@ pub fn title(look: Look, text: impl Into<SharedString>) -> Txt {
 }
 
 pub fn description(look: Look, text: impl Into<SharedString>) -> Div {
-    div().mt(px(4.)).child(para(text).size(14.08).leading(1.45).color(rgb(look.muted)))
+    div()
+        .mt(px(4.))
+        .child(para(text).size(14.08).leading(1.45).color(rgb(look.muted)))
 }
 
 fn words(look: Look, parts: Vec<Piece>) -> Div {
-    div().mt(px(4.)).child(rich(parts, 14.08, 1.45, look.muted, look.code))
+    div()
+        .mt(px(4.))
+        .child(rich(parts, 14.08, 1.45, look.muted, look.code))
 }
 
 fn lead(look: Look, text: &'static str) -> Div {
-    div().mt(px(-8.)).mb(px(16.)).child(para(text).size(15.2).color(rgb(look.muted)))
+    div()
+        .mt(px(-8.))
+        .mb(px(16.))
+        .child(para(text).size(15.2).color(rgb(look.muted)))
 }
 
 pub fn card(look: Look) -> Div {
-    div().flex_none().mb(px(14.)).rounded(px(10.)).border_1().border_color(look.line).bg(rgb(look.surface))
+    div()
+        .flex_none()
+        .mb(px(14.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(look.line)
+        .bg(rgb(look.surface))
 }
 
 fn padded(look: Look) -> Div {
@@ -318,11 +454,23 @@ fn padded(look: Look) -> Div {
 /// Rows below each other with a line in between.
 fn rows(look: Look, rows: Vec<Stateful<Div>>) -> Div {
     let last = rows.len() - 1;
-    card(look).overflow_hidden().children(rows.into_iter().enumerate().map(move |(index, row)| {
-        row.when(index == 0, |row| row.rounded_t(px(9.)))
-            .when(index == last, |row| row.rounded_b(px(9.)))
-            .when(index > 0, |row| row.child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(look.line)))
-    }))
+    card(look)
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().map(move |(index, row)| {
+            row.when(index == 0, |row| row.rounded_t(px(9.)))
+                .when(index == last, |row| row.rounded_b(px(9.)))
+                .when(index > 0, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(1.))
+                            .bg(look.line),
+                    )
+                })
+        }))
 }
 
 fn copy(look: Look, heading: &'static str, text: &'static str) -> Div {
@@ -338,7 +486,14 @@ fn copy(look: Look, heading: &'static str, text: &'static str) -> Div {
 
 /// Cards whose text and buttons share a line when there is room.
 fn toolbar(left: Div, right: impl IntoElement) -> Div {
-    div().flex().flex_wrap().items_start().justify_between().gap(px(16.)).child(left).child(right)
+    div()
+        .flex()
+        .flex_wrap()
+        .items_start()
+        .justify_between()
+        .gap(px(16.))
+        .child(left)
+        .child(right)
 }
 
 fn status_line(look: Look, on: bool, text: impl Into<SharedString>) -> Div {
@@ -347,19 +502,33 @@ fn status_line(look: Look, on: bool, text: impl Into<SharedString>) -> Div {
         .items_center()
         .gap(px(8.))
         .mt(px(14.))
-        .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(if on { 0x16a34a } else { 0xf59e0b })))
+        .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(if on {
+            0x16a34a
+        } else {
+            0xf59e0b
+        })))
         .child(para(text).size(14.4).color(rgb(look.muted)))
 }
 
 pub fn tag(look: Look, text: &'static str, current: bool) -> Div {
-    let (back, ink) = if current { (look.tag_current, look.tag_current_ink) } else { (look.tag, look.tag_ink) };
+    let (back, ink) = if current {
+        (look.tag_current, look.tag_current_ink)
+    } else {
+        (look.tag, look.tag_ink)
+    };
     div()
         .flex_none()
         .px(px(14.))
         .py(px(7.))
         .rounded_full()
         .bg(rgb(back))
-        .child(flat(text).size(12.48).weight(600.).leading(1.2).color(rgb(ink)))
+        .child(
+            flat(text)
+                .size(12.48)
+                .weight(600.)
+                .leading(1.2)
+                .color(rgb(ink)),
+        )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -380,12 +549,28 @@ impl Home {
     }
 
     pub fn look(&self, window: &Window) -> Look {
-        if self.settings_dark(window) { Look::dark() } else { Look::light() }
+        if self.settings_dark(window) {
+            Look::dark()
+        } else {
+            Look::light()
+        }
     }
 
     /// The current value of a short animation towards `to`.
-    pub fn step(&mut self, id: impl Into<SharedString>, to: f32, ms: u64, curve: [f32; 4], window: &mut Window) -> f32 {
-        let step = self.ui.settings.steps.entry(id.into()).or_insert_with(|| Transition::new(to).curve(curve));
+    pub fn step(
+        &mut self,
+        id: impl Into<SharedString>,
+        to: f32,
+        ms: u64,
+        curve: [f32; 4],
+        window: &mut Window,
+    ) -> f32 {
+        let step = self
+            .ui
+            .settings
+            .steps
+            .entry(id.into())
+            .or_insert_with(|| Transition::new(to).curve(curve));
         step.set(to, Duration::from_millis(ms));
         if step.active() {
             window.request_animation_frame();
@@ -394,17 +579,27 @@ impl Home {
     }
 
     /// Lifts an element a little while the pointer is over it.
-    pub fn lifted(&self, element: Stateful<Div>, id: SharedString, by: f32, cx: &mut Context<Self>) -> Stateful<Div> {
-        let up = self.ui.settings.hover.as_ref() == Some(&id) && !PRESSED.load(std::sync::atomic::Ordering::Relaxed);
-        element.relative().when(up, |element| element.top(px(-by))).on_hover(cx.listener(move |home, inside: &bool, _, cx| {
-            let hover = &mut home.ui.settings.hover;
-            if *inside {
-                *hover = Some(id.clone());
-            } else if hover.as_ref() == Some(&id) {
-                *hover = None;
-            }
-            cx.notify();
-        }))
+    pub fn lifted(
+        &self,
+        element: Stateful<Div>,
+        id: SharedString,
+        by: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let up = self.ui.settings.hover.as_ref() == Some(&id)
+            && !PRESSED.load(std::sync::atomic::Ordering::Relaxed);
+        element
+            .relative()
+            .when(up, |element| element.top(px(-by)))
+            .on_hover(cx.listener(move |home, inside: &bool, _, cx| {
+                let hover = &mut home.ui.settings.hover;
+                if *inside {
+                    *hover = Some(id.clone());
+                } else if hover.as_ref() == Some(&id) {
+                    *hover = None;
+                }
+                cx.notify();
+            }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -424,9 +619,19 @@ impl Home {
             Tone::Primary => (look.primary, look.primary_hover, look.primary_ink),
             Tone::Danger => (look.danger, brighter(look.danger), 0xffffff),
         };
-        let glow = if tone == Tone::Primary { shadow(6., 16., alpha(0x111827, 0.22)) } else { shadow(4., 12., alpha(0x111827, 0.08)) };
+        let glow = if tone == Tone::Primary {
+            shadow(6., 16., alpha(0x111827, 0.22))
+        } else {
+            shadow(4., 12., alpha(0x111827, 0.08))
+        };
         // A disabled button fades as one picture, so its text fades toward the page, not the button.
-        let faded = |color| if disabled { mix(look.surface, color, 0.55) } else { color };
+        let faded = |color| {
+            if disabled {
+                mix(look.surface, color, 0.55)
+            } else {
+                color
+            }
+        };
         let (back, ink) = (faded(back), faded(ink));
         let button = div()
             .id(id.clone())
@@ -439,7 +644,11 @@ impl Home {
             .rounded(px(8.))
             .bg(rgb(back))
             // Margins, because layout makes a padded box at least twice as wide as its padding.
-            .child(div().mx(px(18.)).child(label(text).size(15.2).weight(500.).color(rgb(ink))));
+            .child(
+                div()
+                    .mx(px(18.))
+                    .child(label(text).size(15.2).weight(500.).color(rgb(ink))),
+            );
         if disabled {
             return button.cursor_not_allowed();
         }
@@ -453,9 +662,26 @@ impl Home {
     }
 
     /// The box of a checkbox. The tick grows in when it is turned on.
-    fn check(&mut self, look: Look, id: &'static str, on: bool, disabled: bool, window: &mut Window) -> Div {
-        let grown = self.step(id, f32::from(u8::from(on)), 120, [0.25, 0.1, 0.25, 1.], window);
-        let (back, border) = if on { (look.blue, look.blue) } else { (look.check, look.check_border) };
+    fn check(
+        &mut self,
+        look: Look,
+        id: &'static str,
+        on: bool,
+        disabled: bool,
+        window: &mut Window,
+    ) -> Div {
+        let grown = self.step(
+            id,
+            f32::from(u8::from(on)),
+            120,
+            [0.25, 0.1, 0.25, 1.],
+            window,
+        );
+        let (back, border) = if on {
+            (look.blue, look.blue)
+        } else {
+            (look.check, look.check_border)
+        };
         div()
             .flex()
             .flex_none()
@@ -471,13 +697,17 @@ impl Home {
                 check.group_hover(id, move |style| {
                     let style = style.shadow(vec![spread(0., 0., 4., alpha(0x2563eb, 0.08))]);
                     if on {
-                        style.bg(rgb(look.blue_hover)).border_color(rgb(look.blue_hover))
+                        style
+                            .bg(rgb(look.blue_hover))
+                            .border_color(rgb(look.blue_hover))
                     } else {
                         style.border_color(rgb(look.check_border_hover))
                     }
                 })
             })
-            .when(grown > 0.01, |check| check.child(icon(TICK, 14. * grown).color(rgb(0xffffff))))
+            .when(grown > 0.01, |check| {
+                check.child(icon(TICK, 14. * grown).color(rgb(0xffffff)))
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -523,12 +753,12 @@ impl Home {
             .px(px(20.))
             .py(px(18.))
             .when(!disabled, |row| {
-                row.cursor_pointer().hover(move |style| style.bg(look.row_hover)).on_click(cx.listener(
-                    move |home, _, window, cx| {
+                row.cursor_pointer()
+                    .hover(move |style| style.bg(look.row_hover))
+                    .on_click(cx.listener(move |home, _, window, cx| {
                         run(home, !on, window, cx);
                         cx.notify();
-                    },
-                ))
+                    }))
             })
             .children(mark)
             .child(copy(look, heading, text))
@@ -565,7 +795,11 @@ impl Home {
                 .cursor_pointer()
                 .text_color(rgb(if active { look.ink } else { look.muted }))
                 .hover(move |style| style.text_color(rgb(look.ink)))
-                .when(active, |button| button.bg(rgb(look.surface)).shadow(vec![shadow(1., 2., alpha(0x111827, 0.12))]))
+                .when(active, |button| {
+                    button
+                        .bg(rgb(look.surface))
+                        .shadow(vec![shadow(1., 2., alpha(0x111827, 0.12))])
+                })
                 .on_click(cx.listener(move |home, _, _, cx| {
                     run(home, value, cx);
                     cx.notify();
@@ -614,12 +848,28 @@ impl Home {
         run: impl Fn(&mut Home, f32, &mut Context<Home>) + 'static,
     ) -> Div {
         use super::pointer::*;
-        let bar = |color: Hsla| div().absolute().left_0().top(px(12.)).h(px(8.)).rounded_full().bg(color);
+        let bar = |color: Hsla| {
+            div()
+                .absolute()
+                .left_0()
+                .top(px(12.))
+                .h(px(8.))
+                .rounded_full()
+                .bg(color)
+        };
         div()
             .flex()
             .items_center()
             .gap(px(14.))
-            .child(div().flex_none().w(px(67.2)).child(txt(value).size(15.2).weight(650.).right().color(rgb(look.ink))))
+            .child(
+                div().flex_none().w(px(67.2)).child(
+                    txt(value)
+                        .size(15.2)
+                        .weight(650.)
+                        .right()
+                        .color(rgb(look.ink)),
+                ),
+            )
             .child(
                 div()
                     .relative()
@@ -675,7 +925,14 @@ impl Home {
     }
 
     /// The look of a text field. `height` is its smallest height.
-    pub fn text_field(&self, look: Look, input: &Entity<TextInput>, disabled: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub fn text_field(
+        &self,
+        look: Look,
+        input: &Entity<TextInput>,
+        disabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let focused = input.read(cx).is_focused(window);
         super::sheets::field(input, cx)
             .min_h(px(44.))
@@ -683,17 +940,39 @@ impl Home {
             .py(px(12.))
             .rounded(px(8.))
             .border_1()
-            .border_color(rgb(if focused { look.blue } else { look.field_border }))
-            .when(!focused && !disabled, |field| field.hover(move |style| style.border_color(rgb(look.field_border_hover))))
-            .when(focused, |field| field.shadow(vec![spread(0., 0., 3., look.blue_soft)]))
-            .bg(rgb(if disabled { look.field_disabled } else { look.field }))
+            .border_color(rgb(if focused {
+                look.blue
+            } else {
+                look.field_border
+            }))
+            .when(!focused && !disabled, |field| {
+                field.hover(move |style| style.border_color(rgb(look.field_border_hover)))
+            })
+            .when(focused, |field| {
+                field.shadow(vec![spread(0., 0., 3., look.blue_soft)])
+            })
+            .bg(rgb(if disabled {
+                look.field_disabled
+            } else {
+                look.field
+            }))
             .text_size(px(15.2))
             .line_height(px(17.))
             .text_color(rgb(look.ink))
     }
 
-    fn wide_field(&self, look: Look, input: &Entity<TextInput>, disabled: bool, window: &Window, cx: &mut Context<Self>) -> Div {
-        self.text_field(look, input, disabled, window, cx).flex_grow().flex_shrink().flex_basis(px(220.))
+    fn wide_field(
+        &self,
+        look: Look,
+        input: &Entity<TextInput>,
+        disabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.text_field(look, input, disabled, window, cx)
+            .flex_grow()
+            .flex_shrink()
+            .flex_basis(px(220.))
     }
 
     pub fn open_section(&mut self, section: &str) {
@@ -702,7 +981,13 @@ impl Home {
         self.ui.settings.settle = 3;
     }
 
-    pub fn settings_view(&mut self, view: View, height: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn settings_view(
+        &mut self,
+        view: View,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = self.look(window);
         let narrow = view.w <= 720.;
         let handle = self.ui.settings.scroll.clone();
@@ -720,7 +1005,10 @@ impl Home {
         let height = if narrow { height } else { height.max(630.) };
         let width = view.w - SIDE_INSET - if narrow { 0. } else { NAV } - scrolled - 48. - 2. - 64.;
         let section = self.settings_section.clone();
-        let heading = SECTIONS.iter().find(|known| known.0 == section).map_or("General", |known| known.1);
+        let heading = SECTIONS
+            .iter()
+            .find(|known| known.0 == section)
+            .map_or("General", |known| known.1);
         let page: Vec<AnyElement> = match section.as_str() {
             "appearance" => self.appearance_section(look, width, narrow, window, cx),
             "performance" => self.performance_section(look, narrow, window, cx),
@@ -733,7 +1021,11 @@ impl Home {
             "teams" => self.teams_section(look, cx),
             _ => self.general_section(look, window, cx),
         };
-        let lift = if look.dark { [0.24, 0.32] } else { [0.04, 0.06] };
+        let lift = if look.dark {
+            [0.24, 0.32]
+        } else {
+            [0.04, 0.06]
+        };
         let shade = if look.dark { 0x000000 } else { 0x111827 };
         let content = div()
             .flex()
@@ -746,7 +1038,10 @@ impl Home {
             .border_1()
             .border_color(look.line)
             .bg(rgb(look.surface))
-            .shadow(vec![shadow(1., 2., alpha(shade, lift[0])), shadow(14., 40., alpha(shade, lift[1]))])
+            .shadow(vec![
+                shadow(1., 2., alpha(shade, lift[0])),
+                shadow(14., 40., alpha(shade, lift[1])),
+            ])
             .when(narrow, |content| {
                 content.child(
                     div().flex().child(
@@ -763,13 +1058,24 @@ impl Home {
                             .hover(move |style| style.bg(rgb(look.chip_hover)))
                             .cursor_pointer()
                             .on_click(cx.listener(|home, _, _, cx| home.leave_settings(cx)))
-                            .child(label("← Back to deck").size(13.333).weight(500.).color(rgb(look.ink))),
+                            .child(
+                                label("← Back to deck")
+                                    .size(13.333)
+                                    .weight(500.)
+                                    .color(rgb(look.ink)),
+                            ),
                     ),
                 )
             })
-            .child(div().mb(px(22.)).child(flat(heading).size(23.2).weight(600.).color(rgb(look.ink))))
+            .child(
+                div()
+                    .mb(px(22.))
+                    .child(flat(heading).size(23.2).weight(600.).color(rgb(look.ink))),
+            )
             .children(page);
-        let scrolling = div().id("settings-main").child(div().pt(px(20.)).px(px(24.)).pb(px(24.)).child(content));
+        let scrolling = div()
+            .id("settings-main")
+            .child(div().pt(px(20.)).px(px(24.)).pb(px(24.)).child(content));
         div()
             .flex()
             .when(narrow, |shell| shell.flex_col())
@@ -799,7 +1105,9 @@ impl Home {
                 .text_color(rgb(if active { 0xffffff } else { look.sidebar_text }))
                 .when(active, |item| item.bg(rgb(look.sidebar_active)))
                 .when(!active, |item| {
-                    item.hover(move |style| style.bg(rgb(look.sidebar_hover)).text_color(rgb(0xffffff)))
+                    item.hover(move |style| {
+                        style.bg(rgb(look.sidebar_hover)).text_color(rgb(0xffffff))
+                    })
                 })
                 .on_click(cx.listener(move |home, _, _, cx| {
                     home.open_section(id);
@@ -832,11 +1140,25 @@ impl Home {
             .children(app_icon().map(|image| contain(image, 0.).size(px(36.))))
             .child(
                 div()
-                    .child(flat("AstroDeck").size(16.).weight(600.).color(rgb(0xffffff)))
+                    .child(
+                        flat("AstroDeck")
+                            .size(16.)
+                            .weight(600.)
+                            .color(rgb(0xffffff)),
+                    )
                     .child(flat("Settings").size(12.8).color(rgb(look.sidebar_muted))),
             );
-        let list = div().id("settings-sections").flex().flex_none().gap(px(4.)).children(items);
-        let list = if narrow { list.overflow_x_scroll() } else { list.flex_col() };
+        let list = div()
+            .id("settings-sections")
+            .flex()
+            .flex_none()
+            .gap(px(4.))
+            .children(items);
+        let list = if narrow {
+            list.overflow_x_scroll()
+        } else {
+            list.flex_col()
+        };
         div()
             .flex()
             .flex_none()
@@ -864,14 +1186,21 @@ impl Home {
                         .bg(rgb(look.sidebar_hover))
                         .text_color(rgb(look.sidebar_text))
                         .cursor_pointer()
-                        .hover(move |style| style.bg(rgb(look.sidebar_active)).text_color(rgb(0xffffff)))
+                        .hover(move |style| {
+                            style.bg(rgb(look.sidebar_active)).text_color(rgb(0xffffff))
+                        })
                         .on_click(cx.listener(|home, _, _, cx| home.leave_settings(cx)))
                         .child(label("← Back to deck").size(13.333).weight(500.)),
                 )
             })
     }
 
-    fn general_section(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn general_section(
+        &mut self,
+        look: Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let list = vec![
             self.switch_row(
                 look,
@@ -951,7 +1280,12 @@ impl Home {
         ];
         let mut page = vec![rows(look, list).into_any_element()];
         if let Some(error) = self.ui.settings.error.clone() {
-            page.push(div().mt(px(10.)).child(para(error).size(14.4).color(rgb(look.error))).into_any_element());
+            page.push(
+                div()
+                    .mt(px(10.))
+                    .child(para(error).size(14.4).color(rgb(look.error)))
+                    .into_any_element(),
+            );
         }
         page
     }
@@ -959,8 +1293,16 @@ impl Home {
     fn background_card(&self, look: Look, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let (id, name, text) = BACKGROUNDS[index];
         let active = self.preferences.scene_background == id;
-        let (back, hover) = if active { (look.scene_active, look.scene_active_hover) } else { (look.surface, look.scene_hover) };
-        let border = if active { look.field_border_hover } else { look.scene_border };
+        let (back, hover) = if active {
+            (look.scene_active, look.scene_active_hover)
+        } else {
+            (look.surface, look.scene_hover)
+        };
+        let border = if active {
+            look.field_border_hover
+        } else {
+            look.scene_border
+        };
         let card = div()
             .id(id)
             .flex()
@@ -982,7 +1324,9 @@ impl Home {
                     .border_color(rgb(look.field_border_hover))
                     .shadow(vec![shadow(8., 20., alpha(0x111827, 0.08))])
             })
-            .on_click(cx.listener(move |home, _, _, cx| home.save_setting(Change::SceneBackground(id.into()), cx)))
+            .on_click(cx.listener(move |home, _, _, cx| {
+                home.save_setting(Change::SceneBackground(id.into()), cx)
+            }))
             .child(
                 div()
                     .flex()
@@ -990,13 +1334,30 @@ impl Home {
                     .justify_between()
                     .gap(px(12.))
                     .child(label(name).size(13.333).weight(600.).color(rgb(look.ink)))
-                    .when(active, |top| top.child(tag(look, "current", true).font_family("Arial"))),
+                    .when(active, |top| {
+                        top.child(tag(look, "current", true).font_family("Arial"))
+                    }),
             )
-            .child(div().min_h(px(36.)).child(para(text).family("Arial").size(14.4).leading(1.4).color(rgb(look.muted))))
+            .child(
+                div().min_h(px(36.)).child(
+                    para(text)
+                        .family("Arial")
+                        .size(14.4)
+                        .leading(1.4)
+                        .color(rgb(look.muted)),
+                ),
+            )
             .into_any_element()
     }
 
-    fn appearance_section(&mut self, look: Look, width: f32, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn appearance_section(
+        &mut self,
+        look: Look,
+        width: f32,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let theme = self.choice_row(
             look,
             "settings-theme",
@@ -1012,9 +1373,18 @@ impl Home {
         let mut grid = div().flex().flex_none().flex_col().gap(px(12.)).mb(px(22.));
         for start in (0..BACKGROUNDS.len()).step_by(columns) {
             let cards = (start..start + columns).map(|index| {
-                if index < BACKGROUNDS.len() { self.background_card(look, index, cx) } else { div().flex_1().into_any_element() }
+                if index < BACKGROUNDS.len() {
+                    self.background_card(look, index, cx)
+                } else {
+                    div().flex_1().into_any_element()
+                }
             });
-            grid = grid.child(div().flex().gap(px(12.)).children(cards.collect::<Vec<_>>()));
+            grid = grid.child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .children(cards.collect::<Vec<_>>()),
+            );
         }
         let supported = !self.live || crate::audio_viz::supported();
         let audio = self.switch_row(
@@ -1032,7 +1402,12 @@ impl Home {
             },
         );
         let audio_error = self.ui.settings.audio_error.clone();
-        let note = |text: String, color: u32| div().px(px(18.)).pb(px(16.)).child(para(text).size(14.4).color(rgb(color)));
+        let note = |text: String, color: u32| {
+            div()
+                .px(px(18.))
+                .pb(px(16.))
+                .child(para(text).size(14.4).color(rgb(color)))
+        };
         let audio = rows(look, vec![audio.when(!supported, |row| row.opacity(0.55))])
             .when(!supported, |card| {
                 card.child(note("Speaker capture is available in the Windows desktop app. The browser preview cannot tap the system audio mix.".into(), look.muted))
@@ -1040,8 +1415,15 @@ impl Home {
             .when_some(audio_error.filter(|_| supported), |card, error| card.child(note(error, look.error)));
 
         let enabled = self.preferences.controls_backdrop;
-        let custom = self.preferences.controls_overlay_custom.unwrap_or_else(|| hex(&self.preferences.controls_overlay_color, 0) != 0);
-        let color = if custom { hex(&self.preferences.controls_overlay_color, 0) } else { 0 };
+        let custom = self
+            .preferences
+            .controls_overlay_custom
+            .unwrap_or_else(|| hex(&self.preferences.controls_overlay_color, 0) != 0);
+        let color = if custom {
+            hex(&self.preferences.controls_overlay_color, 0)
+        } else {
+            0
+        };
         let clear = self.preferences.controls_transparency.min(100);
         let behind = self.switch_row(
             look,
@@ -1055,12 +1437,27 @@ impl Home {
             |home, on, _, cx| home.save_setting(Change::ControlsBackdrop(on), cx),
         );
         let transparency = Self::slider_row(look, "transparency-row")
-            .child(copy(look, "Control bar transparency", "Higher values let more of the background show through the playback controls."))
-            .child(self.setting_slider(look, "controls-transparency", format!("{clear}%"), f32::from(clear) / 100., color, cx, |home, at, cx| {
-                if home.preferences.controls_backdrop {
-                    home.save_setting(Change::ControlsTransparency((at * 100.).round() as u8), cx);
-                }
-            }));
+            .child(copy(
+                look,
+                "Control bar transparency",
+                "Higher values let more of the background show through the playback controls.",
+            ))
+            .child(self.setting_slider(
+                look,
+                "controls-transparency",
+                format!("{clear}%"),
+                f32::from(clear) / 100.,
+                color,
+                cx,
+                |home, at, cx| {
+                    if home.preferences.controls_backdrop {
+                        home.save_setting(
+                            Change::ControlsTransparency((at * 100.).round() as u8),
+                            cx,
+                        );
+                    }
+                },
+            ));
         let tint_check = self.check(look, "controls-overlay-custom", custom, !enabled, window);
         let tint = Self::slider_row(look, "tint-row")
             .group("controls-overlay-custom")
@@ -1072,12 +1469,20 @@ impl Home {
                     .gap(px(16.))
                     .cursor_pointer()
                     .when(enabled, |row| {
-                        row.on_click(cx.listener(move |home, _, _, cx| home.save_setting(Change::ControlsOverlayCustom(!custom), cx)))
+                        row.on_click(cx.listener(move |home, _, _, cx| {
+                            home.save_setting(Change::ControlsOverlayCustom(!custom), cx)
+                        }))
                     })
-                    .child(copy(look, "Control bar colour", "Use a custom tint on the playback bar. Off uses a dark overlay."))
+                    .child(copy(
+                        look,
+                        "Control bar colour",
+                        "Use a custom tint on the playback bar. Off uses a dark overlay.",
+                    ))
                     .child(tint_check),
             )
-            .when(custom, |row| row.child(self.spectrum_picker(look, enabled, cx)));
+            .when(custom, |row| {
+                row.child(self.spectrum_picker(look, enabled, cx))
+            });
         let dimmed = |row: Stateful<Div>| row.when(!enabled, |row| row.opacity(0.45));
         vec![
             rows(look, vec![theme]).into_any_element(),
@@ -1088,7 +1493,13 @@ impl Home {
         ]
     }
 
-    fn performance_section(&mut self, look: Look, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn performance_section(
+        &mut self,
+        look: Look,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let frost = self.switch_row(
             look,
             "performance-frost",
@@ -1117,10 +1528,24 @@ impl Home {
         ]
     }
 
-    fn ai_section(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let saved = !self.preferences.copilot_token.is_empty() || (!self.live && self.ai_usage.as_ref().is_some_and(|usage| usage.copilot_token_saved));
+    fn ai_section(
+        &mut self,
+        look: Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let saved = !self.preferences.copilot_token.is_empty()
+            || (!self.live
+                && self
+                    .ai_usage
+                    .as_ref()
+                    .is_some_and(|usage| usage.copilot_token_saved));
         let input = self.ui.settings.copilot_token.clone();
-        let placeholder = if saved { "Token saved. Paste a new one to replace it" } else { "GitHub token" };
+        let placeholder = if saved {
+            "Token saved. Paste a new one to replace it"
+        } else {
+            "GitHub token"
+        };
         input.update(cx, |input, _| input.set_placeholder(placeholder));
         let empty = input.read(cx).text().trim().is_empty();
         let message = self.ui.settings.copilot_message.clone();
@@ -1156,12 +1581,29 @@ impl Home {
                 "copilot" => "Sessions and premium requests. Needs a GitHub token or the GitHub CLI.",
                 _ => "Tasks, while OpenCode runs. It has no plan limits of its own.",
             };
-            let (id, on) = (provider.id, self.preferences.ai_providers.iter().any(|shown| shown == provider.id));
+            let (id, on) = (
+                provider.id,
+                self.preferences
+                    .ai_providers
+                    .iter()
+                    .any(|shown| shown == provider.id),
+            );
             let mark = Some(icon(mark, 26.).color(rgb(color)));
-            providers.push(self.marked_row(look, mark, id, provider.name, text, on, false, window, cx, move |home, shown, _, cx| {
-                home.save_setting(Change::AiProvider { id, shown }, cx);
-                home.refresh_ai_usage(false, cx);
-            }));
+            providers.push(self.marked_row(
+                look,
+                mark,
+                id,
+                provider.name,
+                text,
+                on,
+                false,
+                window,
+                cx,
+                move |home, shown, _, cx| {
+                    home.save_setting(Change::AiProvider { id, shown }, cx);
+                    home.refresh_ai_usage(false, cx);
+                },
+            ));
         }
         let done = self.switch_row(
             look,
@@ -1185,11 +1627,27 @@ impl Home {
             cx,
             |home, on, _, cx| home.save_setting(Change::AiNotifyLimits(on), cx),
         );
-        let example = self.button(look, "ai-notify-example", "Show an example", Tone::Plain, false, cx, |home, _, cx| {
-            home.show_example_notice(cx)
-        });
-        let copilot = self.preferences.ai_providers.iter().any(|shown| shown == "copilot");
-        let heading = |text: &'static str| div().mt(px(8.)).mb(px(10.)).child(title(look, text)).into_any_element();
+        let example = self.button(
+            look,
+            "ai-notify-example",
+            "Show an example",
+            Tone::Plain,
+            false,
+            cx,
+            |home, _, cx| home.show_example_notice(cx),
+        );
+        let copilot = self
+            .preferences
+            .ai_providers
+            .iter()
+            .any(|shown| shown == "copilot");
+        let heading = |text: &'static str| {
+            div()
+                .mt(px(8.))
+                .mb(px(10.))
+                .child(title(look, text))
+                .into_any_element()
+        };
         let mut page = vec![
             lead(look, "The AI status app shows what your AI assistants are doing and how much of your plans is used. Hide it any time under Apps.").into_any_element(),
             heading("Providers"),
@@ -1207,13 +1665,28 @@ impl Home {
     fn save_copilot_token(&mut self, token: String, cx: &mut Context<Self>) {
         let saved = !token.trim().is_empty();
         self.save_setting(Change::CopilotToken(token), cx);
-        self.ui.settings.copilot_token.update(cx, |input, cx| input.clear(cx));
-        self.ui.settings.copilot_message = if saved { "Token saved." } else { "Token removed." }.into();
+        self.ui
+            .settings
+            .copilot_token
+            .update(cx, |input, cx| input.clear(cx));
+        self.ui.settings.copilot_message = if saved {
+            "Token saved."
+        } else {
+            "Token removed."
+        }
+        .into();
         // The AI status app picks up the new token.
         self.refresh_ai_usage(true, cx);
     }
 
-    fn clock_section(&mut self, look: Look, width: f32, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn clock_section(
+        &mut self,
+        look: Look,
+        width: f32,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let unit = self.choice_row(
             look,
             "temperature-unit",
@@ -1229,9 +1702,15 @@ impl Home {
         let room = width - 38.;
         let digits = padded(look)
             .child(title(look, "Digit color"))
-            .child(description(look, "Color of the clock numbers. Drag the field, or type a hex value."))
+            .child(description(
+                look,
+                "Color of the clock numbers. Drag the field, or type a hex value.",
+            ))
             .child(self.color_picker(Target::Digit, room, window, cx));
-        let (border, thick) = (self.preferences.clock_digit_border, self.preferences.clock_digit_border_width);
+        let (border, thick) = (
+            self.preferences.clock_digit_border,
+            self.preferences.clock_digit_border_width,
+        );
         let color = hex(&self.preferences.clock_digit_border_color, 0x111111);
         let outline = padded(look)
             .child(self.switch_row(
@@ -1258,7 +1737,12 @@ impl Home {
                                 f32::from(thick.saturating_sub(1)) / 15.,
                                 color,
                                 cx,
-                                |home, at, cx| home.save_setting(Change::ClockBorderWidth(1 + (at * 15.).round() as u8), cx),
+                                |home, at, cx| {
+                                    home.save_setting(
+                                        Change::ClockBorderWidth(1 + (at * 15.).round() as u8),
+                                        cx,
+                                    )
+                                },
                             )),
                     )
             });
@@ -1290,7 +1774,11 @@ impl Home {
         let busy = self.location_lookup.is_some();
         let input = self.ui.settings.location.clone();
         let place = self.preferences.clock_location.clone();
-        let using = if place.is_empty() { "Using this computer's location.".into() } else { format!("Using {place}.") };
+        let using = if place.is_empty() {
+            "Using this computer's location.".into()
+        } else {
+            format!("Using {place}.")
+        };
         let matches: Vec<_> = self
             .location_matches
             .clone()
@@ -1298,29 +1786,58 @@ impl Home {
             .enumerate()
             .map(|(index, found)| {
                 let name = found.display_name();
-                self.button(look, format!("place-{index}"), name.clone(), Tone::Plain, false, cx, move |home, _, cx| {
-                    home.choose_location(name.clone(), cx)
-                })
+                self.button(
+                    look,
+                    format!("place-{index}"),
+                    name.clone(),
+                    Tone::Plain,
+                    false,
+                    cx,
+                    move |home, _, cx| home.choose_location(name.clone(), cx),
+                )
             })
             .collect();
         let location = padded(look)
             .child(title(look, "Location"))
-            .child(description(look, "Leave this empty to use this computer's location. Enter a city to override it."))
+            .child(description(
+                look,
+                "Leave this empty to use this computer's location. Enter a city to override it.",
+            ))
             .child(
                 field_row()
                     .child(self.wide_field(look, &input, busy, window, cx))
-                    .child(self.button(look, "location-save", if busy { "Saving…" } else { "Save location" }, Tone::Primary, busy, cx, |home, _, cx| {
-                        home.save_location(cx)
-                    }))
-                    .child(self.button(look, "location-automatic", "Use automatic", Tone::Plain, busy || place.is_empty(), cx, |home, _, cx| {
-                        home.choose_location(String::new(), cx)
-                    })),
+                    .child(self.button(
+                        look,
+                        "location-save",
+                        if busy { "Saving…" } else { "Save location" },
+                        Tone::Primary,
+                        busy,
+                        cx,
+                        |home, _, cx| home.save_location(cx),
+                    ))
+                    .child(self.button(
+                        look,
+                        "location-automatic",
+                        "Use automatic",
+                        Tone::Plain,
+                        busy || place.is_empty(),
+                        cx,
+                        |home, _, cx| home.choose_location(String::new(), cx),
+                    )),
             )
             .child(description(look, using))
             .when(!self.location_error.is_empty(), |card| {
-                card.child(div().px(px(18.)).pb(px(16.)).child(para(self.location_error.clone()).size(14.4).color(rgb(look.error))))
+                card.child(
+                    div().px(px(18.)).pb(px(16.)).child(
+                        para(self.location_error.clone())
+                            .size(14.4)
+                            .color(rgb(look.error)),
+                    ),
+                )
             })
-            .when(matches.len() > 1, |card| card.child(field_row().children(matches)));
+            .when(matches.len() > 1, |card| {
+                card.child(field_row().children(matches))
+            });
         vec![
             rows(look, vec![unit]).into_any_element(),
             digits.into_any_element(),
@@ -1331,7 +1848,12 @@ impl Home {
         ]
     }
 
-    fn updates_section(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn updates_section(
+        &mut self,
+        look: Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let checking = self.update_check_result.is_some();
         let installing = self.update_install_result.is_some();
         let found = self.update_info.clone().filter(|info| info.available);
@@ -1339,26 +1861,47 @@ impl Home {
             .flex()
             .mt(px(6.))
             .child(flat("Current version ").size(15.2).color(rgb(look.ink)))
-            .child(flat(crate::updater::current_app_version()).size(15.2).weight(600.).color(rgb(look.ink)));
+            .child(
+                flat(crate::updater::current_app_version())
+                    .size(15.2)
+                    .weight(600.)
+                    .color(rgb(look.ink)),
+            );
         let left = div()
             .child(title(look, "Software updates"))
             .child(version)
-            .child(description(look, "AstroDeck checks GitHub for a newer installer when it starts."));
+            .child(description(
+                look,
+                "AstroDeck checks GitHub for a newer installer when it starts.",
+            ));
         let check = self.button(
             look,
             "check-updates",
-            if checking { "Checking…" } else { "Check for updates" },
+            if checking {
+                "Checking…"
+            } else {
+                "Check for updates"
+            },
             Tone::Plain,
             checking,
             cx,
             |home, _, cx| home.check_for_updates(cx),
         );
         let error = self.ui.settings.update_error.clone();
-        let status = if checking { "Checking for updates…" } else { "No update is currently available." };
+        let status = if checking {
+            "Checking for updates…"
+        } else {
+            "No update is currently available."
+        };
         let card = padded(look)
             .child(toolbar(left, check))
             .when_some(error, |card, error| {
-                card.child(div().px(px(18.)).pb(px(16.)).child(para(error).size(14.4).color(rgb(look.error))))
+                card.child(
+                    div()
+                        .px(px(18.))
+                        .pb(px(16.))
+                        .child(para(error).size(14.4).color(rgb(look.error))),
+                )
             });
         let card = match found {
             Some(info) => {
@@ -1378,17 +1921,36 @@ impl Home {
                         .gap(px(12.))
                         .mt(px(16.))
                         .pt(px(16.))
-                        .child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(look.line))
                         .child(
-                            para(format!("Version {} is available", info.latest_version.unwrap_or_default()))
-                                .weight(700.)
-                                .color(rgb(look.ink)),
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(1.))
+                                .bg(look.line),
                         )
-                        .child(self.release_notes(info.release_notes.as_deref().unwrap_or_default(), notes, cx))
+                        .child(
+                            para(format!(
+                                "Version {} is available",
+                                info.latest_version.unwrap_or_default()
+                            ))
+                            .weight(700.)
+                            .color(rgb(look.ink)),
+                        )
+                        .child(self.release_notes(
+                            info.release_notes.as_deref().unwrap_or_default(),
+                            notes,
+                            cx,
+                        ))
                         .child(self.button(
                             look,
                             "install-update",
-                            if installing { "Installing…" } else { "Update now" },
+                            if installing {
+                                "Installing…"
+                            } else {
+                                "Update now"
+                            },
                             Tone::Primary,
                             installing,
                             cx,
@@ -1396,7 +1958,11 @@ impl Home {
                         )),
                 )
             }
-            None => card.child(div().mt(px(14.)).child(para(status).size(15.2).color(rgb(look.muted)))),
+            None => card.child(
+                div()
+                    .mt(px(14.))
+                    .child(para(status).size(15.2).color(rgb(look.muted))),
+            ),
         };
         let popups = self.switch_row(
             look,
@@ -1409,7 +1975,10 @@ impl Home {
             cx,
             |home, on, _, cx| home.save_setting(Change::ShowUpdatePopups(on), cx),
         );
-        vec![card.into_any_element(), rows(look, vec![popups]).into_any_element()]
+        vec![
+            card.into_any_element(),
+            rows(look, vec![popups]).into_any_element(),
+        ]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1433,16 +2002,30 @@ impl Home {
             .py(px(14.))
             .rounded(px(10.))
             .border_1()
-            .border_color(if active { rgb(look.field_border_hover).into() } else { look.line })
-            .bg(rgb(if active { look.scene_active } else { look.surface }))
+            .border_color(if active {
+                rgb(look.field_border_hover).into()
+            } else {
+                look.line
+            })
+            .bg(rgb(if active {
+                look.scene_active
+            } else {
+                look.surface
+            }))
             .when(locked, |card| card.opacity(0.6).cursor_not_allowed())
             .when(!locked, |card| {
                 card.cursor_pointer()
                     .hover(move |style| {
                         let style = style.border_color(rgb(look.field_border_hover));
-                        if active { style } else { style.bg(look.row_hover) }
+                        if active {
+                            style
+                        } else {
+                            style.bg(look.row_hover)
+                        }
                     })
-                    .on_click(cx.listener(move |home, _, _, cx| home.choose_spotify_login(standard, cx)))
+                    .on_click(
+                        cx.listener(move |home, _, _, cx| home.choose_spotify_login(standard, cx)),
+                    )
             })
             .child(
                 div()
@@ -1451,27 +2034,50 @@ impl Home {
                     .justify_between()
                     .gap(px(12.))
                     .child(title(look, name).family("Arial"))
-                    .when(standard, |top| top.child(tag(look, "default", true).font_family("Arial"))),
+                    .when(standard, |top| {
+                        top.child(tag(look, "default", true).font_family("Arial"))
+                    }),
             )
-            .child(para(text).family("Arial").size(14.08).leading(1.45).color(rgb(look.muted)))
+            .child(
+                para(text)
+                    .family("Arial")
+                    .size(14.08)
+                    .leading(1.45)
+                    .color(rgb(look.muted)),
+            )
             .into_any_element()
     }
 
     fn choose_spotify_login(&mut self, official: bool, cx: &mut Context<Self>) {
         use astrodeck_spotify::spotify::SpotifyAuthMode;
-        let mode = if official { SpotifyAuthMode::Official } else { SpotifyAuthMode::Custom };
+        let mode = if official {
+            SpotifyAuthMode::Official
+        } else {
+            SpotifyAuthMode::Custom
+        };
         if self.ui.settings.spotify_task.is_some() || self.spotify_official() == official {
             return;
         }
-        self.start_spotify_task(SpotifyTask::Login { official }, crate::spotify::Command::SetAuthMode(mode), cx);
+        self.start_spotify_task(
+            SpotifyTask::Login { official },
+            crate::spotify::Command::SetAuthMode(mode),
+            cx,
+        );
     }
 
     fn spotify_official(&self) -> bool {
         use astrodeck_spotify::spotify::SpotifyAuthMode;
-        self.spotify_client_config.as_ref().is_none_or(|config| config.auth_mode == SpotifyAuthMode::Official)
+        self.spotify_client_config
+            .as_ref()
+            .is_none_or(|config| config.auth_mode == SpotifyAuthMode::Official)
     }
 
-    fn start_spotify_task(&mut self, task: SpotifyTask, command: crate::spotify::Command, cx: &mut Context<Self>) {
+    fn start_spotify_task(
+        &mut self,
+        task: SpotifyTask,
+        command: crate::spotify::Command,
+        cx: &mut Context<Self>,
+    ) {
         self.ui.settings.spotify_hint = None;
         self.ui.settings.spotify_task = Some(task);
         self.send_spotify(command, cx);
@@ -1495,20 +2101,25 @@ impl Home {
                 Some(error)
             }
             (Ok(()), SpotifyTask::Connect) => {
-                self.log("Spotify", "Opened Spotify authorization page in the default browser");
+                self.log(
+                    "Spotify",
+                    "Opened Spotify authorization page in the default browser",
+                );
                 Some("Finish signing in in your browser. When you return here, status updates automatically.".into())
             }
             (Ok(()), SpotifyTask::Disconnect) => {
                 self.log("Spotify", "Disconnected Spotify");
                 None
             }
-            (Ok(()), SpotifyTask::SaveClient { cleared: true }) => Some("Cleared saved Client ID.".into()),
+            (Ok(()), SpotifyTask::SaveClient { cleared: true }) => {
+                Some("Cleared saved Client ID.".into())
+            }
             (Ok(()), SpotifyTask::SaveClient { .. }) => {
                 Some("Client ID saved. Connect Spotify to use your developer app.".into())
             }
-            (Ok(()), SpotifyTask::Login { official: true }) => {
-                Some("Using Spotify desktop login. Connect to sign in — no developer app needed.".into())
-            }
+            (Ok(()), SpotifyTask::Login { official: true }) => Some(
+                "Using Spotify desktop login. Connect to sign in — no developer app needed.".into(),
+            ),
             (Ok(()), SpotifyTask::Login { .. }) => {
                 Some("Using your Spotify developer app. Save a Client ID, then Connect.".into())
             }
@@ -1516,39 +2127,87 @@ impl Home {
         self.ui.settings.spotify_hint = hint;
     }
 
-    fn spotify_section(&mut self, look: Look, width: f32, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn spotify_section(
+        &mut self,
+        look: Look,
+        width: f32,
+        narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         use crate::spotify::Command;
         let task = self.ui.settings.spotify_task;
         let busy = matches!(task, Some(SpotifyTask::Connect | SpotifyTask::Disconnect));
         let saving = matches!(task, Some(SpotifyTask::SaveClient { .. }));
         let status = self.spotify_status.clone();
-        let signed_in = status.as_ref().is_some_and(|status| status.is_authenticated);
+        let signed_in = status
+            .as_ref()
+            .is_some_and(|status| status.is_authenticated);
         let official = self.spotify_official();
-        let locked = self.spotify_client_config.as_ref().is_some_and(|config| config.locked_by_env);
+        let locked = self
+            .spotify_client_config
+            .as_ref()
+            .is_some_and(|config| config.locked_by_env);
         let account = if official {
             "Sign in with your Spotify account. AstroDeck streams playback itself, so the Spotify desktop app is not required — no developer app and no Web API. Premium is required."
         } else {
             "Connect once to enable track liking, shuffle, and Spotify-device volume through the Web API, plus OS media keys."
         };
-        let connect = if busy { "Connecting…" } else if signed_in { "Reconnect" } else { "Connect" };
+        let connect = if busy {
+            "Connecting…"
+        } else if signed_in {
+            "Reconnect"
+        } else {
+            "Connect"
+        };
         let buttons = field_row()
-            .child(self.button(look, "spotify-connect", connect, Tone::Primary, busy, cx, |home, _, cx| {
-                home.start_spotify_task(SpotifyTask::Connect, Command::SignIn, cx)
-            }))
-            .child(self.button(look, "spotify-disconnect", "Disconnect", Tone::Danger, busy || !signed_in, cx, |home, _, cx| {
-                home.start_spotify_task(SpotifyTask::Disconnect, Command::Disconnect, cx)
-            }));
-        let message = match (&status, self.spotify_job.is_none() && !self.spotify_message.is_empty()) {
+            .child(self.button(
+                look,
+                "spotify-connect",
+                connect,
+                Tone::Primary,
+                busy,
+                cx,
+                |home, _, cx| home.start_spotify_task(SpotifyTask::Connect, Command::SignIn, cx),
+            ))
+            .child(self.button(
+                look,
+                "spotify-disconnect",
+                "Disconnect",
+                Tone::Danger,
+                busy || !signed_in,
+                cx,
+                |home, _, cx| {
+                    home.start_spotify_task(SpotifyTask::Disconnect, Command::Disconnect, cx)
+                },
+            ));
+        let message = match (
+            &status,
+            self.spotify_job.is_none() && !self.spotify_message.is_empty(),
+        ) {
             (Some(status), _) => status.message.clone(),
             (None, true) => self.spotify_message.clone(),
             _ => "Waiting for Spotify status…".to_string(),
         };
         let mut page = vec![padded(look)
-            .child(toolbar(div().child(title(look, "Account")).child(description(look, account)), buttons))
+            .child(toolbar(
+                div()
+                    .child(title(look, "Account"))
+                    .child(description(look, account)),
+                buttons,
+            ))
             .child(status_line(look, signed_in, message))
             .when_some(self.ui.settings.spotify_hint.clone(), |card, hint| {
-                let color = if hint.starts_with("Finish") { look.ok } else { look.error };
-                card.child(div().mt(px(10.)).child(para(hint).size(14.08).color(rgb(color))))
+                let color = if hint.starts_with("Finish") {
+                    look.ok
+                } else {
+                    look.error
+                };
+                card.child(
+                    div()
+                        .mt(px(10.))
+                        .child(para(hint).size(14.08).color(rgb(color))),
+                )
             })
             .into_any_element()];
 
@@ -1632,37 +2291,69 @@ impl Home {
             );
         }
 
-        if let Some(status) = status.as_ref().filter(|status| status.current_cover_art_url.is_some() || status.current_track_name.is_some()) {
-            let text = |value: &Option<String>, other: &str| value.clone().unwrap_or_else(|| other.into());
+        if let Some(status) = status.as_ref().filter(|status| {
+            status.current_cover_art_url.is_some() || status.current_track_name.is_some()
+        }) {
+            let text =
+                |value: &Option<String>, other: &str| value.clone().unwrap_or_else(|| other.into());
             page.push(
                 padded(look)
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .when_some(self.spotify_art.as_ref().filter(|_| status.current_cover_art_url.is_some()), |card, art| {
-                        card.child(cover(art, 10.).flex_none().size(px(64.)))
-                    })
+                    .when_some(
+                        self.spotify_art
+                            .as_ref()
+                            .filter(|_| status.current_cover_art_url.is_some()),
+                        |card, art| card.child(cover(art, 10.).flex_none().size(px(64.))),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().mb(px(4.)).child(flat(status.playback_state.to_uppercase()).size(11.52).weight(600.).color(rgb(look.muted))))
-                            .child(title(look, text(&status.current_track_name, "Nothing active")))
-                            .child(description(look, text(&status.current_artist_name, "No artist information"))),
+                            .child(
+                                div().mb(px(4.)).child(
+                                    flat(status.playback_state.to_uppercase())
+                                        .size(11.52)
+                                        .weight(600.)
+                                        .color(rgb(look.muted)),
+                                ),
+                            )
+                            .child(title(
+                                look,
+                                text(&status.current_track_name, "Nothing active"),
+                            ))
+                            .child(description(
+                                look,
+                                text(&status.current_artist_name, "No artist information"),
+                            )),
                     )
                     .into_any_element(),
             );
         }
 
-        let device = status.as_ref().and_then(|status| status.active_device_name.clone()).unwrap_or_else(|| "No active device".into());
-        let volume = status.as_ref().and_then(|status| status.current_volume_percent).map_or("Unavailable".into(), |volume| format!("{volume}%"));
-        let saved = match status.as_ref().and_then(|status| status.is_current_track_saved) {
+        let device = status
+            .as_ref()
+            .and_then(|status| status.active_device_name.clone())
+            .unwrap_or_else(|| "No active device".into());
+        let volume = status
+            .as_ref()
+            .and_then(|status| status.current_volume_percent)
+            .map_or("Unavailable".into(), |volume| format!("{volume}%"));
+        let saved = match status
+            .as_ref()
+            .and_then(|status| status.is_current_track_saved)
+        {
             None => "Unavailable",
             Some(true) => "Saved",
             Some(false) => "Not saved",
         };
         let columns = (((width - 2.) / 140.).floor() as usize).clamp(1, 3);
-        let facts = [("Device", device), ("Volume", volume), ("Saved", saved.into())];
+        let facts = [
+            ("Device", device),
+            ("Volume", volume),
+            ("Saved", saved.into()),
+        ];
         let mut table = card(look);
         for (row, line) in facts.chunks(columns).enumerate() {
             let cells = line.iter().enumerate().map(|(at, (name, value))| {
@@ -1676,13 +2367,33 @@ impl Home {
                     .gap(px(4.))
                     .px(px(18.))
                     .py(px(14.))
-                    .when(at + row > 0, |cell| cell.child(if narrow { edge.right_0().h(px(1.)) } else { edge.bottom_0().w(px(1.)) }))
-                    .child(txt(name.to_uppercase()).size(12.).spacing(0.04).color(rgb(look.muted)))
-                    .child(para(value.clone()).size(15.2).weight(600.).color(rgb(look.ink)))
+                    .when(at + row > 0, |cell| {
+                        cell.child(if narrow {
+                            edge.right_0().h(px(1.))
+                        } else {
+                            edge.bottom_0().w(px(1.))
+                        })
+                    })
+                    .child(
+                        txt(name.to_uppercase())
+                            .size(12.)
+                            .spacing(0.04)
+                            .color(rgb(look.muted)),
+                    )
+                    .child(
+                        para(value.clone())
+                            .size(15.2)
+                            .weight(600.)
+                            .color(rgb(look.ink)),
+                    )
                     .into_any_element()
             });
             let blank = (line.len()..columns).map(|_| div().flex_1().into_any_element());
-            table = table.child(div().flex().children(cells.chain(blank).collect::<Vec<_>>()));
+            table = table.child(
+                div()
+                    .flex()
+                    .children(cells.chain(blank).collect::<Vec<_>>()),
+            );
         }
         page.push(table.into_any_element());
         page
@@ -1691,9 +2402,17 @@ impl Home {
     fn youtube_section(&mut self, look: Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let status = self.youtube_status.as_ref();
         let playing = status.is_some_and(|status| status.has_active_device);
-        let song = status.and_then(|status| status.current_track_name.clone()).unwrap_or_else(|| "YouTube Music".into());
-        let line = if playing { format!("Playing {song}") } else { "Ready — open the YouTube Music scene to search".into() };
-        let (songs, lists) = self.youtube_library.as_ref().map_or((0, 0), |library| (library.saved_tracks.len(), library.playlists.len()));
+        let song = status
+            .and_then(|status| status.current_track_name.clone())
+            .unwrap_or_else(|| "YouTube Music".into());
+        let line = if playing {
+            format!("Playing {song}")
+        } else {
+            "Ready — open the YouTube Music scene to search".into()
+        };
+        let (songs, lists) = self.youtube_library.as_ref().map_or((0, 0), |library| {
+            (library.saved_tracks.len(), library.playlists.len())
+        });
         let account = padded(look)
             .child(toolbar(
                 div().child(title(look, "YouTube Music guest account")).child(description(
@@ -1743,11 +2462,31 @@ impl Home {
                             .mr(px(2.))
                             .rounded_full()
                             .bg(rgb(look.sidebar))
-                            .child(flat((index + 1).to_string()).weight(800.).color(rgb(0xffffff))),
+                            .child(
+                                flat((index + 1).to_string())
+                                    .weight(800.)
+                                    .color(rgb(0xffffff)),
+                            ),
                     )
                     .child(div().flex_1().min_w_0().child(title(look, name)))
-                    .child(self.button(look, format!("{id}-up"), "Up", Tone::Plain, index == 0, cx, swap(index.saturating_sub(1))))
-                    .child(self.button(look, format!("{id}-down"), "Down", Tone::Plain, index == last, cx, swap((index + 1).min(last))))
+                    .child(self.button(
+                        look,
+                        format!("{id}-up"),
+                        "Up",
+                        Tone::Plain,
+                        index == 0,
+                        cx,
+                        swap(index.saturating_sub(1)),
+                    ))
+                    .child(self.button(
+                        look,
+                        format!("{id}-down"),
+                        "Down",
+                        Tone::Plain,
+                        index == last,
+                        cx,
+                        swap((index + 1).min(last)),
+                    ))
             })
             .collect();
         let lyrics = padded(look)
@@ -1759,7 +2498,11 @@ impl Home {
 
     fn teams_section(&mut self, look: Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let status = self.teams_setup_status.clone();
-        let message = if status.message.is_empty() { "Checking Teams setup…".into() } else { status.message };
+        let message = if status.message.is_empty() {
+            "Checking Teams setup…".into()
+        } else {
+            status.message
+        };
         let card = padded(look)
             .child(toolbar(
                 div().child(title(look, "Teams third-party device API")).child(description(
@@ -1787,12 +2530,18 @@ impl Home {
 }
 
 fn field_row() -> Div {
-    div().flex().flex_wrap().items_center().gap(px(10.)).mt(px(12.))
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(10.))
+        .mt(px(12.))
 }
 
 /// `filter: brightness(1.08)`
 pub fn brighter(color: u32) -> u32 {
-    let channel = |shift: u32| ((((color >> shift) & 0xff) as f32 * 1.08).round() as u32).min(255) << shift;
+    let channel =
+        |shift: u32| ((((color >> shift) & 0xff) as f32 * 1.08).round() as u32).min(255) << shift;
     channel(16) | channel(8) | channel(0)
 }
 
@@ -1804,7 +2553,8 @@ mod tests {
     fn every_background_can_be_drawn_and_saved() {
         for (id, _, _) in BACKGROUNDS {
             let preferences = crate::AppPreferences::default();
-            let saved = crate::settings::preview(&preferences, Change::SceneBackground(id.into())).unwrap();
+            let saved =
+                crate::settings::preview(&preferences, Change::SceneBackground(id.into())).unwrap();
             assert_eq!(saved.scene_background, id);
         }
     }

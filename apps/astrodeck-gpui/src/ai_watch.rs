@@ -49,7 +49,9 @@ impl Changes {
     fn step(&mut self, sessions: &[AiSession], now: u64) -> Vec<(AiSession, What)> {
         let mut news = Vec::new();
         self.0.retain(|(provider, id), _| {
-            sessions.iter().any(|session| session.provider == *provider && session.session_id == *id)
+            sessions
+                .iter()
+                .any(|session| session.provider == *provider && session.session_id == *id)
         });
         for session in sessions {
             let key = (session.provider.clone(), session.session_id.clone());
@@ -65,7 +67,9 @@ impl Changes {
                 known.rested = false;
                 continue;
             }
-            let Some(since) = known.working_since else { continue };
+            let Some(since) = known.working_since else {
+                continue;
+            };
             match session.status.as_str() {
                 // The user did this.
                 "stopped" => known.working_since = None,
@@ -100,7 +104,10 @@ pub fn start() -> Watch {
     std::thread::spawn(move || {
         let (mut reader, mut changes) = (Reader::default(), Changes::default());
         loop {
-            let wanted = providers.lock().map(|wanted| wanted.clone()).unwrap_or_default();
+            let wanted = providers
+                .lock()
+                .map(|wanted| wanted.clone())
+                .unwrap_or_default();
             if wanted.is_empty() {
                 changes = Changes::default();
             } else {
@@ -124,7 +131,10 @@ enum Limit {
 }
 
 /// The most important change for an assistant, if there is one.
-fn limit_change<'a>(before: &UsageReport, after: &'a UsageReport) -> Option<(&'a UsageWindow, Limit)> {
+fn limit_change<'a>(
+    before: &UsageReport,
+    after: &'a UsageReport,
+) -> Option<(&'a UsageWindow, Limit)> {
     let level = |window: &UsageWindow| match window.percent_used {
         used if used >= 100.0 => 2,
         used if used >= NEARLY => 1,
@@ -132,7 +142,12 @@ fn limit_change<'a>(before: &UsageReport, after: &'a UsageReport) -> Option<(&'a
     };
     let blocked = after.windows.iter().any(|window| level(window) == 2);
     let changes = after.windows.iter().filter_map(|window| {
-        let old = level(before.windows.iter().find(|old| old.label == window.label)?);
+        let old = level(
+            before
+                .windows
+                .iter()
+                .find(|old| old.label == window.label)?,
+        );
         match (old, level(window)) {
             (0 | 1, 2) => Some((window, Limit::Reached)),
             (0, 1) if !blocked => Some((window, Limit::Nearly)),
@@ -160,7 +175,14 @@ const LASTS: Duration = Duration::from_secs(5);
 
 fn notice(provider: &str, title: String, text: String) -> Notice {
     let (mark, color) = marks::assistant(provider);
-    Notice { app: "aiStatus".into(), mark, color, title, text, lasts: LASTS }
+    Notice {
+        app: "aiStatus".into(),
+        mark,
+        color,
+        title,
+        text,
+        lasts: LASTS,
+    }
 }
 
 fn short_name(provider: &str) -> &str {
@@ -170,9 +192,15 @@ fn short_name(provider: &str) -> &str {
 fn session_notice(session: &AiSession, what: What) -> Notice {
     let name = short_name(&session.provider);
     let (title, text) = match what {
-        What::Finished { ms } => (format!("{name} is done"), format!("{} · {}", length(ms), session.name)),
+        What::Finished { ms } => (
+            format!("{name} is done"),
+            format!("{} · {}", length(ms), session.name),
+        ),
         What::Waiting => (format!("{name} needs your answer"), session.name.clone()),
-        What::Failed => (format!("{name} stopped with an error"), session.name.clone()),
+        What::Failed => (
+            format!("{name} stopped with an error"),
+            session.name.clone(),
+        ),
     };
     notice(&session.provider, title, text)
 }
@@ -180,15 +208,33 @@ fn session_notice(session: &AiSession, what: What) -> Notice {
 fn limit_notice(provider: &str, window: &UsageWindow, limit: Limit, now: i64) -> Notice {
     let name = short_name(provider);
     let reset = crate::ui::ai::reset_text(window.resets_at.as_deref(), now);
-    let with_reset = |text: String| if reset.is_empty() { text } else { format!("{text} · {reset}") };
+    let with_reset = |text: String| {
+        if reset.is_empty() {
+            text
+        } else {
+            format!("{text} · {reset}")
+        }
+    };
     let label = &window.label;
     match limit {
-        Limit::Reached => notice(provider, format!("{name} limit reached"), with_reset(format!("{label} used up"))),
+        Limit::Reached => notice(
+            provider,
+            format!("{name} limit reached"),
+            with_reset(format!("{label} used up")),
+        ),
         Limit::Nearly => {
             let used = window.percent_used.round();
-            notice(provider, format!("{name} limit almost reached"), with_reset(format!("{label} {used}% used")))
+            notice(
+                provider,
+                format!("{name} limit almost reached"),
+                with_reset(format!("{label} {used}% used")),
+            )
         }
-        Limit::Back => notice(provider, format!("{name} is available again"), format!("{label} started over")),
+        Limit::Back => notice(
+            provider,
+            format!("{name} is available again"),
+            format!("{label} started over"),
+        ),
     }
 }
 
@@ -200,7 +246,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { due: Instant::now(), in_use: None }
+        Self {
+            due: Instant::now(),
+            in_use: None,
+        }
     }
 }
 
@@ -208,17 +257,26 @@ impl Home {
     /// The assistants the user wants to see.
     pub fn ai_providers(&self) -> Vec<&'static ai_status::Provider> {
         let wanted = &self.preferences.ai_providers;
-        ai_status::PROVIDERS.iter().filter(|provider| wanted.iter().any(|id| id == provider.id)).collect()
+        ai_status::PROVIDERS
+            .iter()
+            .filter(|provider| wanted.iter().any(|id| id == provider.id))
+            .collect()
     }
 
     /// Takes in what the assistants did.
     pub fn follow_ai(&mut self, cx: &mut Context<Self>) {
-        let (done, limits) = (self.preferences.ai_notify_done, self.preferences.ai_notify_limits);
+        let (done, limits) = (
+            self.preferences.ai_notify_done,
+            self.preferences.ai_notify_limits,
+        );
         let enabled = self.app_enabled("aiStatus");
         let on_screen = self.shown && self.page == Page::AiStatus;
         let Some(watch) = &self.ai_watch else { return };
         let wanted = if on_screen || enabled && (done || limits) {
-            self.ai_providers().iter().map(|provider| provider.id.to_string()).collect()
+            self.ai_providers()
+                .iter()
+                .map(|provider| provider.id.to_string())
+                .collect()
         } else {
             Vec::new()
         };
@@ -235,14 +293,20 @@ impl Home {
             self.ai_sessions = Some(found);
             for (session, what) in news {
                 // It may have ended because a limit was reached.
-                self.ai_limits.due = self.ai_limits.due.min(Instant::now() + ai_status::USAGE_TTL);
+                self.ai_limits.due = self
+                    .ai_limits
+                    .due
+                    .min(Instant::now() + ai_status::USAGE_TTL);
                 if done && enabled {
                     self.notify(session_notice(&session, what), cx);
                 }
             }
         }
         if limits && enabled && self.ai_limits.due <= Instant::now() {
-            let in_use = self.ai_limits.in_use.is_some_and(|at| at.elapsed() < IN_USE);
+            let in_use = self
+                .ai_limits
+                .in_use
+                .is_some_and(|at| at.elapsed() < IN_USE);
             self.ai_limits.due = Instant::now() + if in_use { LIMITS_BUSY } else { LIMITS_CALM };
             self.refresh_ai_usage(false, cx);
         }
@@ -256,7 +320,10 @@ impl Home {
         }
         for (provider, report) in &usage.reports {
             // Look again right after a limit that is used up starts over.
-            let used_up = report.windows.iter().filter(|window| window.percent_used >= 100.0);
+            let used_up = report
+                .windows
+                .iter()
+                .filter(|window| window.percent_used >= 100.0);
             let resets = used_up.filter_map(|window| {
                 let at = chrono::DateTime::parse_from_rfc3339(window.resets_at.as_deref()?).ok()?;
                 u64::try_from(at.timestamp_millis() - now).ok()
@@ -265,7 +332,9 @@ impl Home {
                 let due = Instant::now() + Duration::from_millis(reset) + Duration::from_secs(30);
                 self.ai_limits.due = self.ai_limits.due.min(due);
             }
-            let old = before.as_ref().and_then(|before| before.reports.get(provider));
+            let old = before
+                .as_ref()
+                .and_then(|before| before.reports.get(provider));
             if let Some((window, limit)) = old.and_then(|old| limit_change(old, report)) {
                 self.notify(limit_notice(provider, window, limit, now), cx);
             }
@@ -274,7 +343,10 @@ impl Home {
 
     /// Shows what a notification looks like.
     pub fn show_example_notice(&mut self, cx: &mut Context<Self>) {
-        let provider = self.ai_providers().first().map_or("claude", |provider| provider.id);
+        let provider = self
+            .ai_providers()
+            .first()
+            .map_or("claude", |provider| provider.id);
         let session = AiSession {
             provider: provider.into(),
             session_id: String::new(),
@@ -284,7 +356,10 @@ impl Home {
             status: "idle".into(),
             updated_at: 0,
         };
-        self.notify(session_notice(&session, What::Finished { ms: 4 * 60_000 }), cx);
+        self.notify(
+            session_notice(&session, What::Finished { ms: 4 * 60_000 }),
+            cx,
+        );
     }
 }
 
@@ -316,21 +391,57 @@ mod tests {
     #[test]
     fn a_task_is_done_once_it_stays_idle() {
         let done = |ms| vec![What::Finished { ms }];
-        assert_eq!(run(&[(0, "busy"), (60, "idle"), (62, "idle"), (64, "idle")]), done(62_000));
+        assert_eq!(
+            run(&[(0, "busy"), (60, "idle"), (62, "idle"), (64, "idle")]),
+            done(62_000)
+        );
         // A short pause between two steps is not the end.
-        assert_eq!(run(&[(0, "busy"), (60, "idle"), (62, "busy"), (90, "idle"), (92, "idle")]), done(92_000));
+        assert_eq!(
+            run(&[
+                (0, "busy"),
+                (60, "idle"),
+                (62, "busy"),
+                (90, "idle"),
+                (92, "idle")
+            ]),
+            done(92_000)
+        );
         // Nothing is known about what happened before the app started.
         assert_eq!(run(&[(0, "idle"), (2, "idle")]), []);
-        assert_eq!(run(&[(0, "busy"), (4, "idle"), (6, "idle")]), [], "a quick answer");
-        assert_eq!(run(&[(0, "busy"), (60, "stopped"), (62, "stopped")]), [], "stopped by the user");
-        assert_eq!(run(&[(0, "busy"), (5, "failed"), (7, "failed")]), [What::Failed]);
+        assert_eq!(
+            run(&[(0, "busy"), (4, "idle"), (6, "idle")]),
+            [],
+            "a quick answer"
+        );
+        assert_eq!(
+            run(&[(0, "busy"), (60, "stopped"), (62, "stopped")]),
+            [],
+            "stopped by the user"
+        );
+        assert_eq!(
+            run(&[(0, "busy"), (5, "failed"), (7, "failed")]),
+            [What::Failed]
+        );
     }
 
     #[test]
     fn a_question_is_reported_once() {
-        assert_eq!(run(&[(0, "busy"), (2, "waiting"), (4, "waiting")]), [What::Waiting]);
-        assert_eq!(run(&[(0, "waiting"), (2, "waiting")]), [], "it was already waiting");
-        let answered = run(&[(0, "busy"), (2, "waiting"), (9, "busy"), (30, "idle"), (32, "idle")]);
+        assert_eq!(
+            run(&[(0, "busy"), (2, "waiting"), (4, "waiting")]),
+            [What::Waiting]
+        );
+        assert_eq!(
+            run(&[(0, "waiting"), (2, "waiting")]),
+            [],
+            "it was already waiting"
+        );
+        let answered = run(&[
+            (0, "busy"),
+            (2, "waiting"),
+            (9, "busy"),
+            (30, "idle"),
+            (32, "idle"),
+        ]);
         assert_eq!(answered, [What::Waiting, What::Finished { ms: 32_000 }]);
     }
 
@@ -359,7 +470,8 @@ mod tests {
                 .collect(),
         };
         let change = |before: &[f64], after: &[f64]| {
-            limit_change(&report(before), &report(after)).map(|(window, limit)| (window.label.clone(), limit))
+            limit_change(&report(before), &report(after))
+                .map(|(window, limit)| (window.label.clone(), limit))
         };
         let first = |limit| Some(("limit 0".to_string(), limit));
         assert_eq!(change(&[50.0, 20.0], &[89.0, 21.0]), None);
@@ -377,11 +489,26 @@ mod tests {
     fn notices_say_what_happened() {
         let one = &session("idle")[0];
         let done = session_notice(one, What::Finished { ms: 754_000 });
-        assert_eq!((done.title.as_str(), done.text.as_str()), ("Claude is done", "12 min · Fix the login"));
-        assert_eq!([length(42_000), length(3_600_000 * 2 + 60_000)], ["42 s", "2 h 1 min"]);
-        let resets_at = chrono::DateTime::from_timestamp_millis(95 * 60_000).map(|at| at.to_rfc3339());
-        let window = UsageWindow { label: "Weekly".into(), percent_used: 100.0, detail: None, resets_at };
+        assert_eq!(
+            (done.title.as_str(), done.text.as_str()),
+            ("Claude is done", "12 min · Fix the login")
+        );
+        assert_eq!(
+            [length(42_000), length(3_600_000 * 2 + 60_000)],
+            ["42 s", "2 h 1 min"]
+        );
+        let resets_at =
+            chrono::DateTime::from_timestamp_millis(95 * 60_000).map(|at| at.to_rfc3339());
+        let window = UsageWindow {
+            label: "Weekly".into(),
+            percent_used: 100.0,
+            detail: None,
+            resets_at,
+        };
         let used_up = limit_notice("codex", &window, Limit::Reached, 0);
-        assert_eq!((used_up.title.as_str(), used_up.text.as_str()), ("Codex limit reached", "Weekly used up · Resets in 1h 35m"));
+        assert_eq!(
+            (used_up.title.as_str(), used_up.text.as_str()),
+            ("Codex limit reached", "Weekly used up · Resets in 1h 35m")
+        );
     }
 }

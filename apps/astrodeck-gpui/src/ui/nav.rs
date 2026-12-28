@@ -31,7 +31,11 @@ pub struct NavState {
 
 impl NavState {
     pub fn new() -> Self {
-        Self { open: Transition::new(0.0), scroll: gpui::ScrollHandle::new(), website: None }
+        Self {
+            open: Transition::new(0.0),
+            scroll: gpui::ScrollHandle::new(),
+            website: None,
+        }
     }
 }
 
@@ -74,14 +78,22 @@ impl Home {
             "media" => Page::Media,
             "teams" => Page::Teams,
             "vscode" => Page::Editor,
-            _ => self.plugins.iter().position(|p| p.id == id).map_or(Page::Home, Page::Plugin),
+            _ => self
+                .plugins
+                .iter()
+                .position(|p| p.id == id)
+                .map_or(Page::Home, Page::Plugin),
         }
     }
 
     /// Opens what the user chose, from the side menu or elsewhere.
     pub fn open_app(&mut self, id: &str, cx: &mut Context<Self>) {
         self.ui.sheets.close();
-        let website = self.preferences.custom_views.iter().position(|view| view.id == id);
+        let website = self
+            .preferences
+            .custom_views
+            .iter()
+            .position(|view| view.id == id);
         match (id, website) {
             ("settings", _) => {
                 if self.page != Page::Settings {
@@ -118,7 +130,11 @@ impl Home {
         self.scene = id;
         let in_front = matches!(
             self.page,
-            Page::Settings | Page::Performance | Page::AiStatus | Page::Weather | Page::CustomView(_)
+            Page::Settings
+                | Page::Performance
+                | Page::AiStatus
+                | Page::Weather
+                | Page::CustomView(_)
         );
         if !in_front {
             self.ui.sheets.close();
@@ -165,8 +181,15 @@ impl Home {
 
     pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
         let website = self.ui.nav.website.take();
-        let website = self.preferences.custom_views.iter().position(|view| Some(&view.id) == website.as_ref());
-        self.show(website.map_or_else(|| self.scene_page(&self.scene), Page::CustomView), cx);
+        let website = self
+            .preferences
+            .custom_views
+            .iter()
+            .position(|view| Some(&view.id) == website.as_ref());
+        self.show(
+            website.map_or_else(|| self.scene_page(&self.scene), Page::CustomView),
+            cx,
+        );
         // With Home turned off too, this would lead straight back to Settings.
         if self.app_enabled("clock") {
             self.leave_disabled_app(cx);
@@ -196,7 +219,11 @@ impl Home {
             .justify_center()
             .rounded(px(18.))
             .cursor_pointer()
-            .text_color(if selected { rgb(accent).into() } else { white(0.88) })
+            .text_color(if selected {
+                rgb(accent).into()
+            } else {
+                white(0.88)
+            })
             .when(!selected, |button| {
                 button
                     .when(hover, |button| button.hover(|style| style.bg(white(0.08))))
@@ -228,14 +255,23 @@ impl Home {
             .track_scroll(&self.ui.nav.scroll);
         for (id, name, accent) in APPS {
             if self.app_enabled(id) {
-                apps = apps.child(self.nav_button(id, name, glyphs::app(id), accent, &active, hover, cx));
+                apps = apps.child(self.nav_button(
+                    id,
+                    name,
+                    glyphs::app(id),
+                    accent,
+                    &active,
+                    hover,
+                    cx,
+                ));
             }
         }
         for view in self.preferences.custom_views.clone() {
             if self.app_enabled(&view.id) {
                 let accent = hex(&view.color, 0x38bdf8);
                 let svg = view_icon(&view.icon);
-                apps = apps.child(self.nav_button(&view.id, &view.name, svg, accent, &active, hover, cx));
+                apps = apps
+                    .child(self.nav_button(&view.id, &view.name, svg, accent, &active, hover, cx));
             }
         }
         div()
@@ -253,14 +289,24 @@ impl Home {
             .px(px(12.))
             .py(px(18.))
             .bg(mix_hsla(alpha(0x111113, 0.42), rgb(0x111113).into(), open))
-            .when(open > 0.0, |nav| nav.shadow(vec![shadow(16., 40., black(0.28 * open))]))
+            .when(open > 0.0, |nav| {
+                nav.shadow(vec![shadow(16., 40., black(0.28 * open))])
+            })
             .on_hover(cx.listener(|home, inside: &bool, _, cx| {
                 let (to, ms) = if *inside { (1.0, 180) } else { (0.0, 400) };
                 home.ui.nav.open.set(to, Duration::from_millis(ms));
                 cx.notify();
             }))
             .child(apps)
-            .child(self.nav_button("settings", "Settings", glyphs::SETTINGS, 0xe8e8e8, &active, hover, cx))
+            .child(self.nav_button(
+                "settings",
+                "Settings",
+                glyphs::SETTINGS,
+                0xe8e8e8,
+                &active,
+                hover,
+                cx,
+            ))
             .into_any_element()
     }
 }

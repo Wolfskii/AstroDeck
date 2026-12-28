@@ -80,7 +80,10 @@ impl<T: PartialEq + Copy> Expected<T> {
     }
     /// Forget the expected value once it is reported.
     fn settle(&mut self, reported: T) {
-        if self.0.is_some_and(|(value, at)| value == reported || at.elapsed() > Duration::from_secs(5)) {
+        if self
+            .0
+            .is_some_and(|(value, at)| value == reported || at.elapsed() > Duration::from_secs(5))
+        {
             self.0 = None;
         }
     }
@@ -125,7 +128,9 @@ impl SourceState {
                 self.shown_ms = (self.shown_ms + elapsed).min(duration as f64);
             }
         }
-        let Some(reported) = track.progress else { return };
+        let Some(reported) = track.progress else {
+            return;
+        };
         if self.song == song && self.reported == Some(reported) {
             return;
         }
@@ -149,7 +154,11 @@ impl SourceState {
         }
         let delta = reported - shown;
         let restarted = shown >= 2500.0 && reported <= 1500.0;
-        let jumped = if track.playing { delta >= 4000.0 || delta <= -5000.0 } else { delta.abs() > 4000.0 };
+        let jumped = if track.playing {
+            delta >= 4000.0 || delta <= -5000.0
+        } else {
+            delta.abs() > 4000.0
+        };
         if restarted || jumped {
             self.shown_ms = reported;
         }
@@ -289,7 +298,10 @@ impl Home {
                     playlist: status.current_playlist_id.clone(),
                     in_playlist: status.current_track_in_owned_playlist,
                 },
-                None => Track { volume: 80, ..Default::default() },
+                None => Track {
+                    volume: 80,
+                    ..Default::default()
+                },
             },
             Source::YouTube => match &self.youtube_status {
                 Some(status) if status.current_item_id.is_some() => Track {
@@ -309,7 +321,11 @@ impl Home {
                     playlist: status.current_playlist_id.clone(),
                     in_playlist: self.youtube_track_in_playlist(status),
                 },
-                _ => Track { volume: 80, controllable: true, ..Default::default() },
+                _ => Track {
+                    volume: 80,
+                    controllable: true,
+                    ..Default::default()
+                },
             },
             Source::Media => match &self.media_snapshot {
                 Some(media) => Track {
@@ -325,7 +341,11 @@ impl Home {
                     controllable: true,
                     ..Default::default()
                 },
-                None => Track { volume: 80, controllable: true, ..Default::default() },
+                None => Track {
+                    volume: 80,
+                    controllable: true,
+                    ..Default::default()
+                },
             },
         };
         track.playing = state.playing.resolve(track.playing);
@@ -336,9 +356,11 @@ impl Home {
     }
 
     fn youtube_track_in_playlist(&self, status: &astrodeck_youtube::YouTubeStatus) -> bool {
-        let (Some(playlist), Some(track), Some(library)) =
-            (&status.current_playlist_id, &status.current_item_id, &self.youtube_library)
-        else {
+        let (Some(playlist), Some(track), Some(library)) = (
+            &status.current_playlist_id,
+            &status.current_item_id,
+            &self.youtube_library,
+        ) else {
             return false;
         };
         library
@@ -360,19 +382,33 @@ impl Home {
                     .into()
                 });
                 let subtitle = track.artist.clone().unwrap_or_else(|| {
-                    status.map_or("Tray → Settings: Connect Spotify".into(), |status| status.message.clone())
+                    status.map_or("Tray → Settings: Connect Spotify".into(), |status| {
+                        status.message.clone()
+                    })
                 });
                 (title, subtitle)
             }
             Source::YouTube => (
-                track.name.clone().unwrap_or_else(|| "Search YouTube Music".into()),
-                track.artist.clone().unwrap_or_else(|| "Guest playback".into()),
+                track
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "Search YouTube Music".into()),
+                track
+                    .artist
+                    .clone()
+                    .unwrap_or_else(|| "Guest playback".into()),
             ),
             Source::Media => {
                 let clean = |text: &Option<String>| {
-                    text.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(str::to_string)
+                    text.as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_string)
                 };
-                let source = self.media_snapshot.as_ref().map_or("", |media| media.source.as_str());
+                let source = self
+                    .media_snapshot
+                    .as_ref()
+                    .map_or("", |media| media.source.as_str());
                 (
                     clean(&track.name).unwrap_or_else(|| "Nothing playing".into()),
                     clean(&track.artist).unwrap_or_else(|| friendly_source(source)),
@@ -404,7 +440,9 @@ impl Home {
             Source::YouTube => self.send_youtube(youtube::Command::Toggle, cx),
             Source::Media => self.send_media(media::Command::Toggle, cx),
         }
-        self.ui.player.sources[source as usize].playing.set(!playing);
+        self.ui.player.sources[source as usize]
+            .playing
+            .set(!playing);
     }
 
     pub fn player_previous(&mut self, source: Source, cx: &mut Context<Self>) {
@@ -435,7 +473,9 @@ impl Home {
             Source::YouTube => self.send_youtube(youtube::Command::Shuffle, cx),
             Source::Media => return,
         }
-        self.ui.player.sources[source as usize].shuffle.set(!shuffle);
+        self.ui.player.sources[source as usize]
+            .shuffle
+            .set(!shuffle);
     }
 
     pub fn player_like(&mut self, source: Source, cx: &mut Context<Self>) {
@@ -464,7 +504,9 @@ impl Home {
         if !force && self.ui.player.volume_sent.elapsed() < Duration::from_millis(80) {
             return;
         }
-        let Some(volume) = self.ui.player.volume_wanted.take() else { return };
+        let Some(volume) = self.ui.player.volume_wanted.take() else {
+            return;
+        };
         self.ui.player.volume_sent = Instant::now();
         match source {
             Source::Spotify => self.send_spotify(spotify::Command::Volume(volume), cx),
@@ -482,7 +524,14 @@ impl Home {
             })
     }
 
-    fn load_lyrics(&mut self, source: Source, track: &Track, title: &str, artist: &str, cx: &mut Context<Self>) {
+    fn load_lyrics(
+        &mut self,
+        source: Source,
+        track: &Track,
+        title: &str,
+        artist: &str,
+        cx: &mut Context<Self>,
+    ) {
         let lyrics = &mut self.ui.player.lyrics;
         let Some(id) = &track.id else {
             lyrics.document = None;
@@ -554,17 +603,28 @@ impl Home {
 
     fn step_cover(&mut self, track: &Track) {
         let cover = &mut self.ui.player.cover;
-        let settled = cover.incoming.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_millis(550));
+        let settled = cover
+            .incoming
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= Duration::from_millis(550));
         if settled {
             cover.shown = cover.incoming.take().map(|(image, _)| image);
         }
-        let known = cover.incoming.as_ref().map(|(image, _)| image).or(cover.shown.as_ref());
+        let known = cover
+            .incoming
+            .as_ref()
+            .map(|(image, _)| image)
+            .or(cover.shown.as_ref());
         match (&track.art, track.has_art) {
             (Some(art), _) if known.is_none_or(|known| !Arc::ptr_eq(known, art)) => {
                 let base = media::album_colors(art).first().copied();
                 let fade = Duration::from_millis(700);
-                cover.body.set(base.map_or(BODY, |color| mix(color, 0, 0.78)), fade);
-                cover.footer.set(base.map_or(FOOTER, |color| mix(color, 0, 0.84)), fade);
+                cover
+                    .body
+                    .set(base.map_or(BODY, |color| mix(color, 0, 0.78)), fade);
+                cover
+                    .footer
+                    .set(base.map_or(FOOTER, |color| mix(color, 0, 0.84)), fade);
                 if cover.shown.is_none() {
                     cover.shown = Some(art.clone());
                 } else {
@@ -581,15 +641,38 @@ impl Home {
         }
     }
 
-    pub fn player_view(&mut self, source: Source, view: View, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn player_view(
+        &mut self,
+        source: Source,
+        view: View,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let track = self.track(source);
         self.step_cover(&track);
         let frozen = self.ui.now.is_some();
         {
             let reported = match source {
-                Source::Spotify => self.spotify_status.as_ref().map(|s| (s.is_playing, s.is_shuffle, s.is_current_track_saved == Some(true), s.current_volume_percent.unwrap_or(80))),
-                Source::YouTube => self.youtube_status.as_ref().map(|s| (s.is_playing, s.is_shuffle, s.is_current_track_saved, s.current_volume_percent)),
-                Source::Media => self.media_snapshot.as_ref().map(|s| (s.playing, false, false, s.volume.unwrap_or(80))),
+                Source::Spotify => self.spotify_status.as_ref().map(|s| {
+                    (
+                        s.is_playing,
+                        s.is_shuffle,
+                        s.is_current_track_saved == Some(true),
+                        s.current_volume_percent.unwrap_or(80),
+                    )
+                }),
+                Source::YouTube => self.youtube_status.as_ref().map(|s| {
+                    (
+                        s.is_playing,
+                        s.is_shuffle,
+                        s.is_current_track_saved,
+                        s.current_volume_percent,
+                    )
+                }),
+                Source::Media => self
+                    .media_snapshot
+                    .as_ref()
+                    .map(|s| (s.playing, false, false, s.volume.unwrap_or(80))),
             };
             let song = format!(
                 "{}\0{}",
@@ -626,52 +709,69 @@ impl Home {
         let body = cover.body.value();
         let footer: Hsla = if shader && self.preferences.controls_backdrop {
             let picked = hex(&self.preferences.controls_overlay_color, 0);
-            let custom = self.preferences.controls_overlay_custom.unwrap_or(picked != 0);
-            alpha(if custom { picked } else { 0 }, (100 - self.preferences.controls_transparency.min(100)) as f32 / 100.0)
+            let custom = self
+                .preferences
+                .controls_overlay_custom
+                .unwrap_or(picked != 0);
+            alpha(
+                if custom { picked } else { 0 },
+                (100 - self.preferences.controls_transparency.min(100)) as f32 / 100.0,
+            )
         } else {
             rgb(cover.footer.value()).into()
         };
         let body_height = view.h - PROGRESS - CONTROLS;
         let art = (body_height - 20.0 - 88.0).max(0.0);
 
-        let playing = div()
-            .absolute()
-            .top(px(64.))
-            .left(px(SIDE_INSET + view.vw(4.)))
-            .right(px(36.))
-            .h(px(art))
-            .flex()
-            .items_center()
-            .child({
-                self.ui.backdrop.glow_size = glow.then_some(art);
-                self.cover_view(art, glow)
-            })
-            .child(if self.ui.player.lyrics.open {
-                self.lyrics_view(source, &title, &subtitle, view, window)
-            } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(72.))
-                    .max_w(px(rem(36.).min(view.vw(50.))))
-                    .gap(px(14.))
-                    .children(track.album.clone().filter(|album| !album.is_empty()).map(|album| {
-                        txt(album).size(view.fluid(1., 1.9, 1.35)).weight(500.).color(rgb(0xb3b3b3))
-                    }))
-                    .child(
-                        para(title.clone())
-                            .break_words()
-                            .clamp(2)
-                            .size(view.fluid(2.1, 5., 3.5))
-                            .weight(800.)
-                            .leading(1.2)
-                            .spacing(-0.02),
-                    )
-                    .child(txt(subtitle.clone()).size(view.fluid(1.35, 2.8, 2.1)).weight(500.).color(rgb(0xe8e8e8)))
-                    .into_any_element()
-            });
+        let playing =
+            div()
+                .absolute()
+                .top(px(64.))
+                .left(px(SIDE_INSET + view.vw(4.)))
+                .right(px(36.))
+                .h(px(art))
+                .flex()
+                .items_center()
+                .child({
+                    self.ui.backdrop.glow_size = glow.then_some(art);
+                    self.cover_view(art, glow)
+                })
+                .child(if self.ui.player.lyrics.open {
+                    self.lyrics_view(source, &title, &subtitle, view, window)
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .ml(px(72.))
+                        .max_w(px(rem(36.).min(view.vw(50.))))
+                        .gap(px(14.))
+                        .children(track.album.clone().filter(|album| !album.is_empty()).map(
+                            |album| {
+                                txt(album)
+                                    .size(view.fluid(1., 1.9, 1.35))
+                                    .weight(500.)
+                                    .color(rgb(0xb3b3b3))
+                            },
+                        ))
+                        .child(
+                            para(title.clone())
+                                .break_words()
+                                .clamp(2)
+                                .size(view.fluid(2.1, 5., 3.5))
+                                .weight(800.)
+                                .leading(1.2)
+                                .spacing(-0.02),
+                        )
+                        .child(
+                            txt(subtitle.clone())
+                                .size(view.fluid(1.35, 2.8, 2.1))
+                                .weight(500.)
+                                .color(rgb(0xe8e8e8)),
+                        )
+                        .into_any_element()
+                });
 
         div()
             .absolute()
@@ -682,8 +782,11 @@ impl Home {
             .when(shader, |player| {
                 player
                     .child(
-                        gradient(true, &[(0., black(0.42)), (0.55, black(0.22)), (1., black(0.28))])
-                            .bottom(px(PROGRESS + CONTROLS)),
+                        gradient(
+                            true,
+                            &[(0., black(0.42)), (0.55, black(0.22)), (1., black(0.28))],
+                        )
+                        .bottom(px(PROGRESS + CONTROLS)),
                     )
                     .child(
                         div()
@@ -699,7 +802,12 @@ impl Home {
             .child(self.player_top_buttons(source, cx))
             .child(self.player_controls(source, &track, footer, view, cx))
             .child(self.player_progress(source, &track, footer, cx))
-            .children(self.ui.player.volume_open.then(|| self.volume_fader(source, &track, shader, view, cx)))
+            .children(
+                self.ui
+                    .player
+                    .volume_open
+                    .then(|| self.volume_fader(source, &track, shader, view, cx)),
+            )
             .child(self.volume_button(&track, cx))
             .into_any_element()
     }
@@ -737,18 +845,23 @@ impl Home {
             .relative()
             .size(px(size))
             .children(if glow { self.backdrop_picture() } else { None })
-            .child(
-                div().relative().size(px(plate)).child(base).children(
-                    cover.incoming.as_ref().map(|(image, at)| {
-                        let t = (at.elapsed().as_secs_f32() / 0.55).min(1.0);
-                        layer(image).opacity(bezier(t, 0.25, 0.1, 0.25, 1.0))
-                    }),
-                ),
-            )
+            .child(div().relative().size(px(plate)).child(base).children(
+                cover.incoming.as_ref().map(|(image, at)| {
+                    let t = (at.elapsed().as_secs_f32() / 0.55).min(1.0);
+                    layer(image).opacity(bezier(t, 0.25, 0.1, 0.25, 1.0))
+                }),
+            ))
             .into_any_element()
     }
 
-    fn lyrics_view(&mut self, source: Source, title: &str, artist: &str, view: View, window: &mut Window) -> AnyElement {
+    fn lyrics_view(
+        &mut self,
+        source: Source,
+        title: &str,
+        artist: &str,
+        view: View,
+        window: &mut Window,
+    ) -> AnyElement {
         let at = self.ui.player.sources[source as usize].shown_ms;
         let lyrics = &mut self.ui.player.lyrics;
         let status = |text: String| {
@@ -760,8 +873,15 @@ impl Home {
         };
         let content = if lyrics.busy {
             status("Loading lyrics…".into())
-        } else if let Some(document) = lyrics.document.as_ref().filter(|document| document.available) {
-            let synced = matches!(document.sync_type.as_str(), "LINE_SYNCED" | "SYLLABLE_SYNCED");
+        } else if let Some(document) = lyrics
+            .document
+            .as_ref()
+            .filter(|document| document.available)
+        {
+            let synced = matches!(
+                document.sync_type.as_str(),
+                "LINE_SYNCED" | "SYLLABLE_SYNCED"
+            );
             let current = if synced {
                 document
                     .lines
@@ -776,7 +896,9 @@ impl Home {
                 lyrics.moved = (current == lyrics.line + 1).then(Instant::now);
                 lyrics.line = current;
             }
-            let moved = lyrics.moved.map_or(1.0, |at| at.elapsed().as_secs_f32() / 0.45);
+            let moved = lyrics
+                .moved
+                .map_or(1.0, |at| at.elapsed().as_secs_f32() / 0.45);
             if moved < 1.0 {
                 window.request_animation_frame();
             }
@@ -791,8 +913,11 @@ impl Home {
                 let words = document.lines.get(index)?.words.clone();
                 let (size, opacity, color) = look(role);
                 // Each line had the next role before the song moved on.
-                let (from_size, from_opacity, from_color) =
-                    if role < 2 { look(role + 1) } else { (size, opacity, color) };
+                let (from_size, from_opacity, from_color) = if role < 2 {
+                    look(role + 1)
+                } else {
+                    (size, opacity, color)
+                };
                 let ease = bezier(moved.min(1.0), 0.25, 0.1, 0.25, 1.0);
                 let grow = bezier(moved.min(1.0), 0.22, 1.0, 0.36, 1.0);
                 Some(
@@ -848,8 +973,19 @@ impl Home {
                     .gap(px(4.))
                     .mb(px(34.))
                     .px(px(12.))
-                    .child(txt(title.to_string()).size(view.fluid(1.35, 2.8, 2.)).weight(800.).spacing(-0.02).color(white(1.)))
-                    .child(txt(artist.to_string()).size(view.fluid(1., 2., 1.35)).weight(600.).color(white(0.78))),
+                    .child(
+                        txt(title.to_string())
+                            .size(view.fluid(1.35, 2.8, 2.))
+                            .weight(800.)
+                            .spacing(-0.02)
+                            .color(white(1.)),
+                    )
+                    .child(
+                        txt(artist.to_string())
+                            .size(view.fluid(1., 2., 1.35))
+                            .weight(600.)
+                            .color(white(0.78)),
+                    ),
             )
             .child(content)
             .into_any_element()
@@ -870,7 +1006,9 @@ impl Home {
                 .cursor_pointer()
                 .hover(|style| style.bg(white(0.12)))
                 .tooltip(move |_, cx| cx.new(|_| NavTooltip(title.into())).into())
-                .on_click(cx.listener(move |home, _, window, cx| home.open_sheet(sheet, window, cx)))
+                .on_click(
+                    cx.listener(move |home, _, window, cx| home.open_sheet(sheet, window, cx)),
+                )
         };
         let row = div().absolute().top(px(18.)).right(px(20.));
         match source {
@@ -878,14 +1016,17 @@ impl Home {
                 .flex()
                 .gap(px(10.))
                 .children(
-                    [("Queue", glyphs::QUEUE, Sheet::Queue), ("Playlists", glyphs::PLAYLISTS, Sheet::Playlists)]
-                        .map(|(name, svg, sheet)| {
-                            pill(name, name, sheet)
-                                .px(px(16.))
-                                .gap(px(10.))
-                                .child(icon(svg, 26.))
-                                .child(label(name).size(rem(1.)).weight(650.))
-                        }),
+                    [
+                        ("Queue", glyphs::QUEUE, Sheet::Queue),
+                        ("Playlists", glyphs::PLAYLISTS, Sheet::Playlists),
+                    ]
+                    .map(|(name, svg, sheet)| {
+                        pill(name, name, sheet)
+                            .px(px(16.))
+                            .gap(px(10.))
+                            .child(icon(svg, 26.))
+                            .child(label(name).size(rem(1.)).weight(650.))
+                    }),
                 )
                 .into_any_element(),
             Source::YouTube => div()
@@ -896,7 +1037,12 @@ impl Home {
                         .right(px(180.))
                         .px(px(15.))
                         .gap(px(8.))
-                        .child(label("YT").size(rem(0.78)).weight(900.).color(rgb(0xff0033)))
+                        .child(
+                            label("YT")
+                                .size(rem(0.78))
+                                .weight(900.)
+                                .color(rgb(0xff0033)),
+                        )
                         .child(label("Explore").size(rem(0.95)).weight(700.)),
                 )
                 .child(
@@ -906,7 +1052,12 @@ impl Home {
                         .right(px(20.))
                         .px(px(15.))
                         .gap(px(8.))
-                        .child(label("▦").size(rem(1.25)).weight(900.).color(rgb(SPOTIFY_GREEN)))
+                        .child(
+                            label("▦")
+                                .size(rem(1.25))
+                                .weight(900.)
+                                .color(rgb(SPOTIFY_GREEN)),
+                        )
                         .child(label("Library").size(rem(0.95)).weight(700.)),
                 )
                 .into_any_element(),
@@ -914,12 +1065,25 @@ impl Home {
         }
     }
 
-    fn player_controls(&self, source: Source, track: &Track, footer: Hsla, view: View, cx: &mut Context<Self>) -> AnyElement {
+    fn player_controls(
+        &self,
+        source: Source,
+        track: &Track,
+        footer: Hsla,
+        view: View,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let live = source != Source::Media;
         let has_id = |id: &Option<String>| id.is_some();
         let lyrics = live
-            && (self.spotify_status.as_ref().is_some_and(|status| has_id(&status.current_item_id))
-                || self.youtube_status.as_ref().is_some_and(|status| has_id(&status.current_item_id)));
+            && (self
+                .spotify_status
+                .as_ref()
+                .is_some_and(|status| has_id(&status.current_item_id))
+                || self
+                    .youtube_status
+                    .as_ref()
+                    .is_some_and(|status| has_id(&status.current_item_id)));
         let green: Hsla = rgb(SPOTIFY_GREEN).into();
         let button = |id: &'static str, svg: &'static str, size: f32, on: bool| {
             div()
@@ -931,7 +1095,9 @@ impl Home {
                 .rounded_full()
                 .cursor_pointer()
                 .text_color(if on { green } else { white(0.92) })
-                .when(!on, |button| button.hover(|style| style.text_color(white(1.))))
+                .when(!on, |button| {
+                    button.hover(|style| style.text_color(white(1.)))
+                })
                 .active(|style| style)
                 .child(icon(svg, size).pressable(BUTTON))
         };
@@ -947,14 +1113,23 @@ impl Home {
                         .items_center()
                         .justify_center()
                         .bg(green)
-                        .child(icon(glyphs::CHECK, 28.).color(rgb(self.ui.player.cover.footer.value()))),
+                        .child(
+                            icon(glyphs::CHECK, 28.).color(rgb(self
+                                .ui
+                                .player
+                                .cover
+                                .footer
+                                .value())),
+                        ),
                 )
             } else {
                 button("player-add", glyphs::ADD, 56., false)
             };
             row.push(Some(
                 if track.id.is_some() {
-                    add.on_click(cx.listener(move |home, _, window, cx| home.open_sheet(Sheet::Add(source), window, cx)))
+                    add.on_click(cx.listener(move |home, _, window, cx| {
+                        home.open_sheet(Sheet::Add(source), window, cx)
+                    }))
                 } else {
                     add.opacity(0.35).cursor_default()
                 }
@@ -974,9 +1149,18 @@ impl Home {
                 .into_any_element(),
         ));
         row.push(Some(
-            button("player-toggle", if track.playing { glyphs::PAUSE } else { glyphs::PLAY }, 60., false)
-                .on_click(cx.listener(move |home, _, _, cx| home.player_toggle(source, cx)))
-                .into_any_element(),
+            button(
+                "player-toggle",
+                if track.playing {
+                    glyphs::PAUSE
+                } else {
+                    glyphs::PLAY
+                },
+                60.,
+                false,
+            )
+            .on_click(cx.listener(move |home, _, _, cx| home.player_toggle(source, cx)))
+            .into_any_element(),
         ));
         row.push(Some(
             button("player-next", glyphs::NEXT, 56., false)
@@ -985,17 +1169,38 @@ impl Home {
         ));
         if live {
             row.push(Some(
-                button("player-like", if track.saved { glyphs::HEART_FILLED } else { glyphs::HEART_OUTLINE }, 56., track.saved)
-                    .on_click(cx.listener(move |home, _, _, cx| home.player_like(source, cx)))
-                    .into_any_element(),
+                button(
+                    "player-like",
+                    if track.saved {
+                        glyphs::HEART_FILLED
+                    } else {
+                        glyphs::HEART_OUTLINE
+                    },
+                    56.,
+                    track.saved,
+                )
+                .on_click(cx.listener(move |home, _, _, cx| home.player_like(source, cx)))
+                .into_any_element(),
             ));
         } else {
             row.push(None);
         }
         if lyrics {
             let state = &self.ui.player.lyrics;
-            let missing = state.error.as_deref().is_some_and(|error| error.contains("aren't available"));
-            let toggle = button("player-lyrics", if missing { glyphs::MIC_OFF } else { glyphs::MIC }, 48., state.open);
+            let missing = state
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("aren't available"));
+            let toggle = button(
+                "player-lyrics",
+                if missing {
+                    glyphs::MIC_OFF
+                } else {
+                    glyphs::MIC
+                },
+                48.,
+                state.open,
+            );
             row.push(Some(
                 if track.id.is_some() {
                     toggle.on_click(cx.listener(|home, _, _, cx| {
@@ -1028,21 +1233,43 @@ impl Home {
             .bg(footer)
             .children(row.into_iter().enumerate().filter_map(|(index, button)| {
                 let left = start + index as f32 * (column + 12.0) + (column - BUTTON) / 2.0;
-                Some(div().absolute().top(px((CONTROLS - BUTTON) / 2.0)).left(px(left)).child(button?))
+                Some(
+                    div()
+                        .absolute()
+                        .top(px((CONTROLS - BUTTON) / 2.0))
+                        .left(px(left))
+                        .child(button?),
+                )
             }))
             .into_any_element()
     }
 
-    fn player_progress(&self, source: Source, track: &Track, footer: Hsla, cx: &mut Context<Self>) -> AnyElement {
+    fn player_progress(
+        &self,
+        source: Source,
+        track: &Track,
+        footer: Hsla,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let duration = track.duration.unwrap_or(0) as f64;
         let enabled = track.controllable && duration > 0.0;
         let player = &self.ui.player;
-        let share = |ms: f64| if duration > 0.0 { (ms / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let share = |ms: f64| {
+            if duration > 0.0 {
+                (ms / duration).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
+        };
         let played = share(player.sources[source as usize].shown_ms);
         let scrub = share(player.scrub_ms);
         let active = enabled && (player.progress_hovered || player.progress_dragging);
         let at = |share: f32| {
-            div().absolute().left(gpui::relative(share)).top(px(PROGRESS / 2.)).size(px(0.))
+            div()
+                .absolute()
+                .left(gpui::relative(share))
+                .top(px(PROGRESS / 2.))
+                .size(px(0.))
         };
         let tooltip = SharedString::from(clock_time(player.scrub_ms as u64));
         div()
@@ -1091,36 +1318,39 @@ impl Home {
                 .child(at(scrub).child(progress_tooltip(tooltip)))
             })
             .when(enabled, |bar| {
-                bar.cursor_pointer().child(pointer_area(cx, move |home, pointer, _, cx| {
-                    let duration = home.track(source).duration.unwrap_or(0) as f64;
-                    let player = &mut home.ui.player;
-                    let target = f64::from(pointer.across()) * duration;
-                    match pointer.phase {
-                        Phase::Down if pointer.inside => {
-                            player.progress_dragging = true;
-                            player.scrub_ms = target;
+                bar.cursor_pointer()
+                    .child(pointer_area(cx, move |home, pointer, _, cx| {
+                        let duration = home.track(source).duration.unwrap_or(0) as f64;
+                        let player = &mut home.ui.player;
+                        let target = f64::from(pointer.across()) * duration;
+                        match pointer.phase {
+                            Phase::Down if pointer.inside => {
+                                player.progress_dragging = true;
+                                player.scrub_ms = target;
+                            }
+                            Phase::Move if player.progress_dragging || pointer.inside => {
+                                player.progress_hovered = pointer.inside;
+                                player.scrub_ms = target;
+                            }
+                            Phase::Move if player.progress_hovered => {
+                                player.progress_hovered = false
+                            }
+                            Phase::Up if player.progress_dragging => {
+                                player.progress_dragging = false;
+                                player.progress_hovered = pointer.inside;
+                                player.scrub_ms = target;
+                                home.player_seek(source, target, cx);
+                            }
+                            _ => return,
                         }
-                        Phase::Move if player.progress_dragging || pointer.inside => {
-                            player.progress_hovered = pointer.inside;
-                            player.scrub_ms = target;
+                        let player = &mut home.ui.player;
+                        if player.progress_dragging {
+                            let state = &mut player.sources[source as usize];
+                            state.shown_ms = target;
+                            state.seek_hold = Some(target);
                         }
-                        Phase::Move if player.progress_hovered => player.progress_hovered = false,
-                        Phase::Up if player.progress_dragging => {
-                            player.progress_dragging = false;
-                            player.progress_hovered = pointer.inside;
-                            player.scrub_ms = target;
-                            home.player_seek(source, target, cx);
-                        }
-                        _ => return,
-                    }
-                    let player = &mut home.ui.player;
-                    if player.progress_dragging {
-                        let state = &mut player.sources[source as usize];
-                        state.shown_ms = target;
-                        state.seek_hold = Some(target);
-                    }
-                    cx.notify();
-                }))
+                        cx.notify();
+                    }))
             })
             .into_any_element()
     }
@@ -1150,7 +1380,14 @@ impl Home {
             .into_any_element()
     }
 
-    fn volume_fader(&self, source: Source, track: &Track, shader: bool, view: View, cx: &mut Context<Self>) -> AnyElement {
+    fn volume_fader(
+        &self,
+        source: Source,
+        track: &Track,
+        shader: bool,
+        view: View,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let height = view.h - 16.0 - 166.0;
         // Below the number, which the track overlaps by 10 px.
         let track_top = 10.0 + 20.0 + rem(2.05) - 10.0;
@@ -1159,22 +1396,29 @@ impl Home {
         let thumb_top = f32::from(100 - track.volume.min(100)) / 100.0 * travel;
         let dragging = self.ui.player.fader_dragging;
         let ticks = |right: bool| {
-            div().absolute().inset_0().children((0..21).map(move |index| {
-                let (width, plain, shaded) = match index {
-                    0 | 10 | 20 => (11., 0.3, 0x6a6a6a),
-                    _ if index % 5 == 0 => (8., 0.22, 0x5a5a5a),
-                    _ => (5., 0.14, 0x4a4a4a),
-                };
-                let top = THUMB / 2.0 + index as f32 * (travel - 1.0) / 20.0;
-                let left = if right { 100.0 - 14.0 } else { 14.0 - width };
-                div()
-                    .absolute()
-                    .top(px(top))
-                    .left(px(left))
-                    .w(px(width))
-                    .h(px(1.))
-                    .bg(if shader { rgb(shaded).into() } else { white(plain) })
-            }))
+            div()
+                .absolute()
+                .inset_0()
+                .children((0..21).map(move |index| {
+                    let (width, plain, shaded) = match index {
+                        0 | 10 | 20 => (11., 0.3, 0x6a6a6a),
+                        _ if index % 5 == 0 => (8., 0.22, 0x5a5a5a),
+                        _ => (5., 0.14, 0x4a4a4a),
+                    };
+                    let top = THUMB / 2.0 + index as f32 * (travel - 1.0) / 20.0;
+                    let left = if right { 100.0 - 14.0 } else { 14.0 - width };
+                    div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(left))
+                        .w(px(width))
+                        .h(px(1.))
+                        .bg(if shader {
+                            rgb(shaded).into()
+                        } else {
+                            white(plain)
+                        })
+                }))
         };
         let grow = if dragging { 1.02 } else { 1.0 };
         let panel = div()
@@ -1190,7 +1434,12 @@ impl Home {
             .shadow(vec![shadow(18., 40., black(0.45))])
             .child(
                 div().absolute().top(px(30.)).left_0().right_0().child(
-                    txt(track.volume.to_string()).size(rem(2.05)).weight(750.).leading(1.).center().color(white(1.)),
+                    txt(track.volume.to_string())
+                        .size(rem(2.05))
+                        .weight(750.)
+                        .leading(1.)
+                        .center()
+                        .color(white(1.)),
                 ),
             )
             .child(
@@ -1213,7 +1462,11 @@ impl Home {
                             .rounded(px(10.))
                             .map(|line| {
                                 if shader {
-                                    line.bg(rgb(0x3a3a3a)).border_1().border_color(mix_hsla(rgb(0x3a3a3a).into(), white(1.), 0.06))
+                                    line.bg(rgb(0x3a3a3a)).border_1().border_color(mix_hsla(
+                                        rgb(0x3a3a3a).into(),
+                                        white(1.),
+                                        0.06,
+                                    ))
                                 } else {
                                     line.bg(white(0.16))
                                 }
@@ -1238,32 +1491,43 @@ impl Home {
                             } else {
                                 shadow(2., 5., black(0.38))
                             }])
-                            .child(div().w(gpui::relative(0.72)).h(px(2.)).rounded(px(1.)).bg(white(0.92))),
+                            .child(
+                                div()
+                                    .w(gpui::relative(0.72))
+                                    .h(px(2.))
+                                    .rounded(px(1.))
+                                    .bg(white(0.92)),
+                            ),
                     )
                     .when(track.controllable, |area| {
-                        area.cursor_pointer().child(pointer_area(cx, move |home, pointer, _, cx| {
-                            let player = &mut home.ui.player;
-                            match pointer.phase {
-                                Phase::Down if pointer.inside => player.fader_dragging = true,
-                                Phase::Move | Phase::Up if player.fader_dragging => {}
-                                _ => return,
-                            }
-                            if pointer.phase != Phase::Up {
-                                let height = f32::from(pointer.bounds.size.height);
-                                let y = f32::from(pointer.at.y - pointer.bounds.top()) - THUMB / 2.0;
-                                let share = 1.0 - (y / (height - THUMB).max(1.0)).clamp(0.0, 1.0);
-                                let volume = (share * 100.0).round() as u8;
-                                player.sources[source as usize].volume.set(volume);
-                                player.volume_wanted = Some(volume);
-                                if home.live_volume(source) {
-                                    home.flush_volume(source, false, cx);
+                        area.cursor_pointer().child(pointer_area(
+                            cx,
+                            move |home, pointer, _, cx| {
+                                let player = &mut home.ui.player;
+                                match pointer.phase {
+                                    Phase::Down if pointer.inside => player.fader_dragging = true,
+                                    Phase::Move | Phase::Up if player.fader_dragging => {}
+                                    _ => return,
                                 }
-                            } else {
-                                player.fader_dragging = false;
-                                home.flush_volume(source, true, cx);
-                            }
-                            cx.notify();
-                        }))
+                                if pointer.phase != Phase::Up {
+                                    let height = f32::from(pointer.bounds.size.height);
+                                    let y = f32::from(pointer.at.y - pointer.bounds.top())
+                                        - THUMB / 2.0;
+                                    let share =
+                                        1.0 - (y / (height - THUMB).max(1.0)).clamp(0.0, 1.0);
+                                    let volume = (share * 100.0).round() as u8;
+                                    player.sources[source as usize].volume.set(volume);
+                                    player.volume_wanted = Some(volume);
+                                    if home.live_volume(source) {
+                                        home.flush_volume(source, false, cx);
+                                    }
+                                } else {
+                                    player.fader_dragging = false;
+                                    home.flush_volume(source, true, cx);
+                                }
+                                cx.notify();
+                            },
+                        ))
                     }),
             );
         div()
@@ -1286,7 +1550,6 @@ impl Home {
             .child(panel)
             .into_any_element()
     }
-
 }
 
 fn progress_tooltip(text: SharedString) -> AnyElement {
@@ -1306,7 +1569,13 @@ fn progress_tooltip(text: SharedString) -> AnyElement {
                 .rounded(px(6.))
                 .bg(rgb(0x282828))
                 .shadow(vec![shadow(4., 12., black(0.45))])
-                .child(flat(text).size(rem(1.44)).weight(600.).leading(1.).color(white(1.))),
+                .child(
+                    flat(text)
+                        .size(rem(1.44))
+                        .weight(600.)
+                        .leading(1.)
+                        .color(white(1.)),
+                ),
         )
         .child(
             gpui::canvas(
@@ -1344,12 +1613,19 @@ mod tests {
 
     #[test]
     fn progress_ignores_small_differences_and_follows_seeks() {
-        let track = |progress| Track { progress: Some(progress), duration: Some(200_000), ..Default::default() };
+        let track = |progress| Track {
+            progress: Some(progress),
+            duration: Some(200_000),
+            ..Default::default()
+        };
         let mut state = SourceState::new();
         state.sync(&track(50_000), "a".into(), false, true);
         assert_eq!(state.shown_ms, 50_000.0);
         state.sync(&track(52_000), "a".into(), false, true);
-        assert_eq!(state.shown_ms, 50_000.0, "a small difference is not worth a jump");
+        assert_eq!(
+            state.shown_ms, 50_000.0,
+            "a small difference is not worth a jump"
+        );
         state.sync(&track(90_000), "a".into(), false, true);
         assert_eq!(state.shown_ms, 90_000.0);
         state.sync(&track(500), "a".into(), false, true);

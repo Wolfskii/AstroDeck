@@ -61,9 +61,11 @@ pub fn pointer_area(
                     });
                 }};
             }
-            listen!(MouseDownEvent, Phase::Down, |event| event.button == MouseButton::Left);
+            listen!(MouseDownEvent, Phase::Down, |event| event.button
+                == MouseButton::Left);
             listen!(MouseMoveEvent, Phase::Move, |_| true);
-            listen!(MouseUpEvent, Phase::Up, |event| event.button == MouseButton::Left);
+            listen!(MouseUpEvent, Phase::Up, |event| event.button
+                == MouseButton::Left);
         },
     )
     .absolute()

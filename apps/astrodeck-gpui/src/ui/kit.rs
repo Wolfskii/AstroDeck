@@ -42,7 +42,10 @@ impl View {
         let size = window.viewport_size();
         // Windows reports nonsense for a window that is minimized or not shown yet.
         let sane = |side: gpui::Pixels| f32::from(side).clamp(1.0, 32768.0);
-        Self { w: sane(size.width), h: sane(size.height) }
+        Self {
+            w: sane(size.width),
+            h: sane(size.height),
+        }
     }
     pub fn vw(self, value: f32) -> f32 {
         self.w * value / 100.0
@@ -87,9 +90,19 @@ pub fn mix_hsla(from: Hsla, to: Hsla, amount: f32) -> Hsla {
     let lerp = |x: f32, y: f32| x + (y - x) * amount;
     let alpha = lerp(a.a, b.a);
     let channel = |x: f32, y: f32| {
-        if alpha <= 0.0 { 0.0 } else { lerp(x * a.a, y * b.a) / alpha }
+        if alpha <= 0.0 {
+            0.0
+        } else {
+            lerp(x * a.a, y * b.a) / alpha
+        }
     };
-    gpui::Rgba { r: channel(a.r, b.r), g: channel(a.g, b.g), b: channel(a.b, b.b), a: alpha }.into()
+    gpui::Rgba {
+        r: channel(a.r, b.r),
+        g: channel(a.g, b.g),
+        b: channel(a.b, b.b),
+        a: alpha,
+    }
+    .into()
 }
 
 /// A monochrome SVG in the current text color, so it follows hover styles of its parent.
@@ -106,7 +119,14 @@ pub struct Icon {
 pub static PRESSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn icon(svg: impl Into<SharedString>, size: f32) -> Icon {
-    Icon { svg: svg.into(), w: size, h: size, color: None, turn: 0.0, press: None }
+    Icon {
+        svg: svg.into(),
+        w: size,
+        h: size,
+        color: None,
+        turn: 0.0,
+        press: None,
+    }
 }
 
 impl Icon {
@@ -150,7 +170,10 @@ impl Element for Icon {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let mut style = Style { flex_shrink: 0.0, ..Default::default() };
+        let mut style = Style {
+            flex_shrink: 0.0,
+            ..Default::default()
+        };
         style.size = size(px(self.w).into(), px(self.h).into());
         (window.request_layout(style, [], cx), ())
     }
@@ -214,7 +237,9 @@ pub fn fitted(image: &Arc<RenderImage>, width: f32, height: f32) -> Arc<RenderIm
     }
     let key = (Arc::as_ptr(image) as usize, width, height);
     let cache = CACHE.get_or_init(Default::default);
-    let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((owner, scaled)) = cache.get(&key) {
         if owner.strong_count() > 0 {
             return scaled.clone();
@@ -235,8 +260,12 @@ pub fn fitted(image: &Arc<RenderImage>, width: f32, height: f32) -> Arc<RenderIm
     );
     let cropped =
         image::imageops::crop_imm(&source, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image();
-    let scaled =
-        image::imageops::resize(&cropped, width, height, image::imageops::FilterType::Triangle);
+    let scaled = image::imageops::resize(
+        &cropped,
+        width,
+        height,
+        image::imageops::FilterType::Triangle,
+    );
     let scaled = Arc::new(RenderImage::new(vec![image::Frame::new(scaled)]));
     cache.insert(key, (Arc::downgrade(image), scaled.clone()));
     scaled
@@ -311,7 +340,15 @@ pub fn spread(y: f32, blur: f32, spread: f32, color: Hsla) -> BoxShadow {
 }
 
 /// The part of a black shadow outside a rounded box, `reach` around it, in device pixels.
-fn shadow_picture(w: usize, h: usize, radius: f32, y: f32, blur: f32, opacity: f32, reach: usize) -> Option<RenderImage> {
+fn shadow_picture(
+    w: usize,
+    h: usize,
+    radius: f32,
+    y: f32,
+    blur: f32,
+    opacity: f32,
+    reach: usize,
+) -> Option<RenderImage> {
     let (full_w, full_h) = (w + reach * 2, h + reach * 2);
     // How much of a pixel a rounded box covers, with (0, 0) at its top left corner.
     let cover = |x: f32, y: f32| {
@@ -329,7 +366,9 @@ fn shadow_picture(w: usize, h: usize, radius: f32, y: f32, blur: f32, opacity: f
     let (half_w, half_h) = (full_w.div_ceil(2), full_h.div_ceil(2));
     let blurred = |line: &[f32], at: usize, full: usize| -> f32 {
         let sample = |at: isize| {
-            if at < 0 || at >= full as isize { return 0.0 }
+            if at < 0 || at >= full as isize {
+                return 0.0;
+            }
             let at = at as usize;
             line[at.min(full - 1 - at)]
         };
@@ -350,15 +389,20 @@ fn shadow_picture(w: usize, h: usize, radius: f32, y: f32, blur: f32, opacity: f
     for column in &mut columns {
         let same = column[some_h - 1];
         column[some_h..].fill(same);
-        *column = (0..some_h).map(|row| blurred(column, row, full_h)).collect();
+        *column = (0..some_h)
+            .map(|row| blurred(column, row, full_h))
+            .collect();
     }
     let mut pixels = image::RgbaImage::new(full_w as u32, full_h as u32);
     for (x, row, pixel) in pixels.enumerate_pixels_mut() {
         let (x, row) = (x as usize, row as usize);
         let from = row as isize - y.round() as isize;
-        if from < 0 || from >= full_h as isize { continue }
+        if from < 0 || from >= full_h as isize {
+            continue;
+        }
         let from = from as usize;
-        let shade = columns[x.min(full_w - 1 - x).min(some_w - 1)][from.min(full_h - 1 - from).min(some_h - 1)];
+        let shade = columns[x.min(full_w - 1 - x).min(some_w - 1)]
+            [from.min(full_h - 1 - from).min(some_h - 1)];
         let shown = shade * opacity * (1.0 - cover(inside(x), inside(row)));
         pixel.0[3] = (shown * 255.0).round() as u8;
     }
@@ -376,7 +420,11 @@ pub fn outer_shadow(radius: f32, y: f32, blur: f32, opacity: f32) -> AnyElement 
         move |bounds, (), window, _| {
             let factor = window.scale_factor();
             let area = bounds.map(|part| (f32::from(part) * factor).round() as usize);
-            let key = (area.size.width, area.size.height, [factor, radius, y, blur, opacity].map(f32::to_bits));
+            let key = (
+                area.size.width,
+                area.size.height,
+                [factor, radius, y, blur, opacity].map(f32::to_bits),
+            );
             let reach = ((blur * 1.5 + y) * factor).ceil() as usize;
             let Ok(mut made) = MADE.lock() else { return };
             if let Some(index) = made.iter().position(|(known, _)| *known == key) {
@@ -384,7 +432,13 @@ pub fn outer_shadow(radius: f32, y: f32, blur: f32, opacity: f32) -> AnyElement 
                 made.push(known);
             } else {
                 let picture = shadow_picture(
-                    key.0, key.1, radius * factor, y * factor, blur * factor, opacity, reach,
+                    key.0,
+                    key.1,
+                    radius * factor,
+                    y * factor,
+                    blur * factor,
+                    opacity,
+                    reach,
                 );
                 let Some(picture) = picture else { return };
                 made.push((key, Arc::new(picture)));
@@ -392,11 +446,16 @@ pub fn outer_shadow(radius: f32, y: f32, blur: f32, opacity: f32) -> AnyElement 
                     let _ = window.drop_image(made.remove(0).1);
                 }
             }
-            let Some((_, picture)) = made.last().cloned() else { return };
+            let Some((_, picture)) = made.last().cloned() else {
+                return;
+            };
             let place = |at: usize, by: usize| px((at as f32 - by as f32) / factor);
             let whole = Bounds::new(
                 point(place(area.origin.x, reach), place(area.origin.y, reach)),
-                size(place(area.size.width + reach * 2, 0), place(area.size.height + reach * 2, 0)),
+                size(
+                    place(area.size.width + reach * 2, 0),
+                    place(area.size.height + reach * 2, 0),
+                ),
             );
             let _ = window.paint_image(whole, Corners::default(), picture, 0, false);
         },
@@ -442,9 +501,14 @@ pub fn radial(
         move |bounds, (), window, _| {
             // A soft glow has no detail, so a quarter of the resolution is enough.
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let (iw, ih) = ((w / 4.0).ceil().max(1.0) as u32, (h / 4.0).ceil().max(1.0) as u32);
+            let (iw, ih) = (
+                (w / 4.0).ceil().max(1.0) as u32,
+                (h / 4.0).ceil().max(1.0) as u32,
+            );
             let cache = CACHE.get_or_init(Default::default);
-            let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut cache = cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let image = cache.entry((key, color, iw, ih)).or_insert_with(|| {
                 let (cx, cy, rx, ry) = geometry(w, h);
                 let buffer = image::RgbaImage::from_fn(iw, ih, |x, y| {
@@ -476,7 +540,13 @@ pub struct Transition {
 
 impl Transition {
     pub fn new(value: f32) -> Self {
-        Self { from: value, to: value, started: Instant::now(), duration: Duration::ZERO, curve: [0.25, 0.1, 0.25, 1.0] }
+        Self {
+            from: value,
+            to: value,
+            started: Instant::now(),
+            duration: Duration::ZERO,
+            curve: [0.25, 0.1, 0.25, 1.0],
+        }
     }
     /// A `cubic-bezier` other than `ease`.
     pub fn curve(mut self, curve: [f32; 4]) -> Self {
@@ -488,7 +558,13 @@ impl Transition {
     }
     pub fn set(&mut self, to: f32, duration: Duration) {
         if self.to != to {
-            *self = Self { from: self.value(), to, started: Instant::now(), duration, curve: self.curve };
+            *self = Self {
+                from: self.value(),
+                to,
+                started: Instant::now(),
+                duration,
+                curve: self.curve,
+            };
         }
     }
     pub fn active(&self) -> bool {
@@ -500,7 +576,15 @@ impl Transition {
             return self.to;
         }
         let t = (self.started.elapsed().as_secs_f32() / self.duration.as_secs_f32()).min(1.0);
-        self.from + (self.to - self.from) * bezier(t, self.curve[0], self.curve[1], self.curve[2], self.curve[3])
+        self.from
+            + (self.to - self.from)
+                * bezier(
+                    t,
+                    self.curve[0],
+                    self.curve[1],
+                    self.curve[2],
+                    self.curve[3],
+                )
     }
 }
 
@@ -514,13 +598,21 @@ pub struct ColorFade {
 
 impl ColorFade {
     pub fn new(color: u32) -> Self {
-        Self { from: color, to: color, step: Transition::new(1.0) }
+        Self {
+            from: color,
+            to: color,
+            step: Transition::new(1.0),
+        }
     }
     pub fn set(&mut self, color: u32, duration: Duration) {
         if self.to != color {
             let mut step = Transition::new(0.0);
             step.set(1.0, duration);
-            *self = Self { from: self.value(), to: color, step };
+            *self = Self {
+                from: self.value(),
+                to: color,
+                step,
+            };
         }
     }
     pub fn active(&self) -> bool {
@@ -540,7 +632,11 @@ pub fn bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     let (mut low, mut high) = (0.0_f32, 1.0_f32);
     for _ in 0..18 {
         let mid = (low + high) / 2.0;
-        if curve(x1, x2, mid) < t { low = mid } else { high = mid }
+        if curve(x1, x2, mid) < t {
+            low = mid
+        } else {
+            high = mid
+        }
     }
     curve(y1, y2, (low + high) / 2.0)
 }

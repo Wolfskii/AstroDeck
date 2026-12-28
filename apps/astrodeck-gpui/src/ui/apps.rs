@@ -1,11 +1,19 @@
 //! The Apps section of Settings: what the side menu shows, and the user's own websites.
 use super::{glyphs, kit::*, nav, scroll, settings::*, text::*};
-use crate::{settings::{self, Change}, text_input::{InputEvent, TextInput}, Home};
+use crate::{
+    settings::{self, Change},
+    text_input::{InputEvent, TextInput},
+    Home,
+};
 use astrodeck_core::preferences::CustomViewPref;
-use gpui::{div, prelude::*, px, rgb, AnyElement, Context, Div, Entity, ScrollHandle, SharedString, Stateful, Window};
+use gpui::{
+    div, prelude::*, px, rgb, AnyElement, Context, Div, Entity, ScrollHandle, SharedString,
+    Stateful, Window,
+};
 
 const COLORS: [u32; 12] = [
-    0x38bdf8, 0xf3d37a, 0x1db954, 0xff0033, 0xf59e0b, 0x7b83eb, 0x3794ff, 0xf472b6, 0xa78bfa, 0x34d399, 0xfb7185, 0xe8e8e8,
+    0x38bdf8, 0xf3d37a, 0x1db954, 0xff0033, 0xf59e0b, 0x7b83eb, 0x3794ff, 0xf472b6, 0xa78bfa,
+    0x34d399, 0xfb7185, 0xe8e8e8,
 ];
 
 pub struct AppsState {
@@ -24,7 +32,8 @@ impl AppsState {
     pub fn new(cx: &mut Context<Home>) -> Self {
         let mut input = |placeholder: &str| {
             let input = cx.new(|cx| TextInput::new(placeholder, cx));
-            cx.subscribe(&input, |_: &mut Home, _, _: &InputEvent, cx| cx.notify()).detach();
+            cx.subscribe(&input, |_: &mut Home, _, _: &InputEvent, cx| cx.notify())
+                .detach();
             input
         };
         let state = Self {
@@ -72,7 +81,9 @@ fn small(look: Look, id: impl Into<SharedString>, text: &'static str, tone: Tone
 }
 
 fn note(look: Look, text: impl Into<SharedString>) -> Div {
-    div().mt(px(8.)).child(para(text).size(14.08).leading(1.45).color(rgb(look.muted)))
+    div()
+        .mt(px(8.))
+        .child(para(text).size(14.08).leading(1.45).color(rgb(look.muted)))
 }
 
 fn named(look: Look, name: &'static str) -> Div {
@@ -100,8 +111,12 @@ impl Home {
         state.error = None;
         self.ui.settings.settle = 3;
         if let Some(view) = view {
-            state.name.update(cx, |input, cx| input.set_text(&view.name, cx));
-            state.url.update(cx, |input, cx| input.set_text(&view.url, cx));
+            state
+                .name
+                .update(cx, |input, cx| input.set_text(&view.name, cx));
+            state
+                .url
+                .update(cx, |input, cx| input.set_text(&view.url, cx));
             state.color = hex(&view.color, COLORS[0]);
             state.icon = view.icon;
             state.editing = Some(view.id);
@@ -117,7 +132,8 @@ impl Home {
         } else if name.chars().count() > 40 {
             Err("Use a name of 40 characters or fewer.")
         } else {
-            settings::normalize_custom_url(&state.url.read(cx).text()).map_err(|_| "Enter an http or https website address.")
+            settings::normalize_custom_url(&state.url.read(cx).text())
+                .map_err(|_| "Enter an http or https website address.")
         };
         let url = match checked {
             Ok(url) => url,
@@ -127,7 +143,13 @@ impl Home {
             }
         };
         let id = state.editing.clone().unwrap_or_else(new_id);
-        let view = CustomViewPref { id, name, url, icon: state.icon.clone(), color: format!("#{:06x}", state.color) };
+        let view = CustomViewPref {
+            id,
+            name,
+            url,
+            icon: state.icon.clone(),
+            color: format!("#{:06x}", state.color),
+        };
         let mut views = self.preferences.custom_views.clone();
         views.retain(|known| known.id != view.id);
         views.push(view);
@@ -147,17 +169,35 @@ impl Home {
     }
 
     fn remove_app(&mut self, id: &str, cx: &mut Context<Self>) {
-        let views = self.preferences.custom_views.iter().filter(|view| view.id != id).cloned().collect();
+        let views = self
+            .preferences
+            .custom_views
+            .iter()
+            .filter(|view| view.id != id)
+            .cloned()
+            .collect();
         self.store_views(views, cx);
         if self.ui.settings.apps.editing.as_deref() == Some(id) {
             self.close_app_form(cx);
         }
     }
 
-    fn app_switch(&mut self, look: Look, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn app_switch(
+        &mut self,
+        look: Look,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let on = self.app_enabled(id);
         let key = SharedString::from(format!("switch-{id}"));
-        let at = self.step(key.clone(), f32::from(u8::from(on)), 220, [0.2, 0.8, 0.2, 1.], window);
+        let at = self.step(
+            key.clone(),
+            f32::from(u8::from(on)),
+            220,
+            [0.2, 0.8, 0.2, 1.],
+            window,
+        );
         let id = id.to_string();
         div()
             .id(key)
@@ -169,7 +209,13 @@ impl Home {
             .bg(rgb(if on { look.ink } else { look.track }))
             .cursor_pointer()
             .on_click(cx.listener(move |home, _, _, cx| {
-                home.save_setting(Change::AppEnabled { id: id.clone(), enabled: !on }, cx)
+                home.save_setting(
+                    Change::AppEnabled {
+                        id: id.clone(),
+                        enabled: !on,
+                    },
+                    cx,
+                )
             }))
             .child(
                 div()
@@ -179,20 +225,36 @@ impl Home {
                     .size(px(26.))
                     .rounded_full()
                     .bg(rgb(look.thumb))
-                    .shadow(vec![shadow(1., 2., alpha(0x111827, 0.28)), shadow(4., 10., alpha(0x111827, 0.16))]),
+                    .shadow(vec![
+                        shadow(1., 2., alpha(0x111827, 0.28)),
+                        shadow(4., 10., alpha(0x111827, 0.16)),
+                    ]),
             )
     }
 
-    pub fn apps_section(&mut self, look: Look, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn apps_section(
+        &mut self,
+        look: Look,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let item = |svg: &'static str, color: u32, text: Div| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .child(icon(svg, 36.).color(rgb(color)))
-                .child(div().flex().flex_auto().min_w_0().child(text.flex().flex_col().flex_1().gap(px(2.))))
+                .child(
+                    div()
+                        .flex()
+                        .flex_auto()
+                        .min_w_0()
+                        .child(text.flex().flex_col().flex_1().gap(px(2.))),
+                )
         };
-        let name = |name: &str| div().child(para(name.to_string()).weight(600.).color(rgb(look.ink)));
+        let name =
+            |name: &str| div().child(para(name.to_string()).weight(600.).color(rgb(look.ink)));
         let mut list = Vec::new();
         for (id, title, color) in nav::APPS {
             let switch = self.app_switch(look, id, window, cx);
@@ -205,19 +267,41 @@ impl Home {
                 .flex()
                 .flex_none()
                 .gap(px(8.))
-                .child(small(look, format!("open-{open}"), "Open", Tone::Plain).on_click(cx.listener(move |home, _, _, cx| {
-                    if home.app_enabled(&open) {
-                        home.open_app(&open, cx);
-                    }
-                })))
-                .child(small(look, format!("edit-{}", edit.id), "Edit", Tone::Plain).on_click(
-                    cx.listener(move |home, _, _, cx| home.open_app_form(Some(edit.clone()), cx)),
-                ))
-                .child(small(look, format!("remove-{remove}"), "Remove", Tone::Danger).on_click(
-                    cx.listener(move |home, _, _, cx| home.remove_app(&remove, cx)),
-                ));
-            let text = name(&view.name).child(div().w_0().min_w_full().child(txt(view.url.clone()).size(13.12).color(rgb(look.muted))));
-            list.push(item(nav::view_icon(&view.icon), hex(&view.color, COLORS[0]), text).child(actions).child(switch));
+                .child(
+                    small(look, format!("open-{open}"), "Open", Tone::Plain).on_click(cx.listener(
+                        move |home, _, _, cx| {
+                            if home.app_enabled(&open) {
+                                home.open_app(&open, cx);
+                            }
+                        },
+                    )),
+                )
+                .child(
+                    small(look, format!("edit-{}", edit.id), "Edit", Tone::Plain).on_click(
+                        cx.listener(move |home, _, _, cx| {
+                            home.open_app_form(Some(edit.clone()), cx)
+                        }),
+                    ),
+                )
+                .child(
+                    small(look, format!("remove-{remove}"), "Remove", Tone::Danger)
+                        .on_click(cx.listener(move |home, _, _, cx| home.remove_app(&remove, cx))),
+                );
+            let text = name(&view.name).child(
+                div()
+                    .w_0()
+                    .min_w_full()
+                    .child(txt(view.url.clone()).size(13.12).color(rgb(look.muted))),
+            );
+            list.push(
+                item(
+                    nav::view_icon(&view.icon),
+                    hex(&view.color, COLORS[0]),
+                    text,
+                )
+                .child(actions)
+                .child(switch),
+            );
         }
         let apps = card(look)
             .p(px(18.))
@@ -233,7 +317,10 @@ impl Home {
                 .justify_between()
                 .gap(px(16.))
                 .p(px(18.))
-                .child(div().child(title(look, "Add a website")).child(description(look, "Show any site as its own app in the sidebar.")))
+                .child(div().child(title(look, "Add a website")).child(description(
+                    look,
+                    "Show any site as its own app in the sidebar.",
+                )))
                 .child(
                     small(look, "add-website", "+ Add website", Tone::Primary)
                         .on_click(cx.listener(|home, _, _, cx| home.open_app_form(None, cx))),
@@ -242,7 +329,13 @@ impl Home {
         vec![apps.into_any_element(), second.mb_0().into_any_element()]
     }
 
-    fn app_form(&mut self, look: Look, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn app_form(
+        &mut self,
+        look: Look,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let state = &self.ui.settings.apps;
         let (chosen, color, editing) = (state.icon.clone(), state.color, state.editing.is_some());
         let (name, url, search) = (state.name.clone(), state.url.clone(), state.search.clone());
@@ -255,7 +348,11 @@ impl Home {
                 .rounded_full()
                 .bg(rgb(swatch))
                 .border_2()
-                .border_color(if swatch == color { rgb(look.ink).into() } else { clear() })
+                .border_color(if swatch == color {
+                    rgb(look.ink).into()
+                } else {
+                    clear()
+                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |home, _, _, cx| {
                     home.ui.settings.apps.color = swatch;
@@ -269,7 +366,13 @@ impl Home {
             .px(px(2.))
             .py(px(4.))
             .cursor_pointer()
-            .child(div().size_full().border_1().border_color(rgb(0x777777)).bg(rgb(color)))
+            .child(
+                div()
+                    .size_full()
+                    .border_1()
+                    .border_color(rgb(0x777777))
+                    .bg(rgb(color)),
+            )
             .on_click(cx.listener(|home, _, _, cx| {
                 home.ui.settings.pickers.website_open ^= true;
                 home.ui.settings.settle = 3;
@@ -277,38 +380,57 @@ impl Home {
             }));
 
         let query = search.read(cx).text();
-        let found: Vec<_> = glyphs::VIEW_ICONS.iter().filter(|icon| matches_icon(icon, &query)).collect();
+        let found: Vec<_> = glyphs::VIEW_ICONS
+            .iter()
+            .filter(|icon| matches_icon(icon, &query))
+            .collect();
         let room = width - 4. - if scroll::overflows(&handle) { 15. } else { 0. };
         let columns = (((room + 6.) / 58.).floor() as usize).max(1);
         let side = (room - 6. * (columns - 1) as f32) / columns as f32;
         let icons = found.chunks(columns).map(|line| {
-            div().flex().gap(px(6.)).children(line.iter().map(|&&(id, name, svg)| {
-                let selected = chosen == id;
-                let hint = name.to_string();
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(side))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(if selected { rgb(color).into() } else { look.line })
-                    .when(selected, |cell| cell.bg(alpha(color, 0.16)))
-                    .cursor_pointer()
-                    .tooltip(move |_, cx| cx.new(|_| crate::NavTooltip(hint.clone())).into())
-                    .on_click(cx.listener(move |home, _, _, cx| {
-                        home.ui.settings.apps.icon = id.into();
-                        cx.notify();
-                    }))
-                    .child(icon(svg, side - 18.).color(rgb(color)))
-            }))
+            div()
+                .flex()
+                .gap(px(6.))
+                .children(line.iter().map(|&&(id, name, svg)| {
+                    let selected = chosen == id;
+                    let hint = name.to_string();
+                    div()
+                        .id(id)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(side))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(if selected {
+                            rgb(color).into()
+                        } else {
+                            look.line
+                        })
+                        .when(selected, |cell| cell.bg(alpha(color, 0.16)))
+                        .cursor_pointer()
+                        .tooltip(move |_, cx| cx.new(|_| crate::NavTooltip(hint.clone())).into())
+                        .on_click(cx.listener(move |home, _, _, cx| {
+                            home.ui.settings.apps.icon = id.into();
+                            cx.notify();
+                        }))
+                        .child(icon(svg, side - 18.).color(rgb(color)))
+                }))
         });
-        let icons = div().id("icons").child(div().flex().flex_col().gap(px(6.)).p(px(2.)).children(icons.collect::<Vec<_>>()));
+        let icons = div().id("icons").child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(2.))
+                .children(icons.collect::<Vec<_>>()),
+        );
         let rows = found.len().div_ceil(columns) as f32;
         let tall = (rows * (side + 6.) - 6. + 4.).clamp(4., 280.);
-        let field = |home: &Self, input: &Entity<TextInput>, cx: &mut Context<Self>| home.text_field(look, input, false, window, cx).w(px(width));
+        let field = |home: &Self, input: &Entity<TextInput>, cx: &mut Context<Self>| {
+            home.text_field(look, input, false, window, cx).w(px(width))
+        };
 
         let form = card(look)
             .p(px(18.))
@@ -319,14 +441,36 @@ impl Home {
         let search = field(self, &search, cx);
         let icon_list = scroll::scroller("icons", &handle, look.bar(), icons, cx).h(px(tall));
         let color_field = named(look, "Sidebar color")
-            .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(swatches).child(custom))
-            .when(custom_open, |field| field.child(self.website_picker(window, cx)));
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(swatches)
+                    .child(custom),
+            )
+            .when(custom_open, |field| {
+                field.child(self.website_picker(window, cx))
+            });
         form.child(color_field)
-            .child(named(look, "Icon").child(search).child(icon_list).when(found.is_empty(), |field| {
-                field.child(note(look, "No icons match that search."))
-            }))
+            .child(
+                named(look, "Icon")
+                    .child(search)
+                    .child(icon_list)
+                    .when(found.is_empty(), |field| {
+                        field.child(note(look, "No icons match that search."))
+                    }),
+            )
             .when_some(error, |form, error| {
-                form.child(div().mt(px(8.)).child(para(error).size(14.08).leading(1.45).color(rgb(look.danger))))
+                form.child(
+                    div().mt(px(8.)).child(
+                        para(error)
+                            .size(14.08)
+                            .leading(1.45)
+                            .color(rgb(look.danger)),
+                    ),
+                )
             })
             .child(
                 div()
@@ -334,10 +478,18 @@ impl Home {
                     .flex_wrap()
                     .gap(px(10.))
                     .mt(px(16.))
-                    .child(small(look, "cancel-app", "Cancel", Tone::Plain).on_click(cx.listener(|home, _, _, cx| home.close_app_form(cx))))
                     .child(
-                        small(look, "save-app", if editing { "Save app" } else { "Add app" }, Tone::Primary)
-                            .on_click(cx.listener(|home, _, _, cx| home.save_app_form(cx))),
+                        small(look, "cancel-app", "Cancel", Tone::Plain)
+                            .on_click(cx.listener(|home, _, _, cx| home.close_app_form(cx))),
+                    )
+                    .child(
+                        small(
+                            look,
+                            "save-app",
+                            if editing { "Save app" } else { "Add app" },
+                            Tone::Primary,
+                        )
+                        .on_click(cx.listener(|home, _, _, cx| home.save_app_form(cx))),
                     ),
             )
     }
@@ -345,7 +497,13 @@ impl Home {
 
 fn new_id() -> String {
     let part = || (crate::chance() * 65535.) as u32;
-    format!("view-{:04x}{:04x}{:04x}{:04x}", part(), part(), part(), part())
+    format!(
+        "view-{:04x}{:04x}{:04x}{:04x}",
+        part(),
+        part(),
+        part(),
+        part()
+    )
 }
 
 #[cfg(test)]
@@ -354,7 +512,12 @@ mod tests {
 
     #[test]
     fn icons_are_found_by_id_or_name() {
-        let count = |query| glyphs::VIEW_ICONS.iter().filter(|icon| matches_icon(icon, query)).count();
+        let count = |query| {
+            glyphs::VIEW_ICONS
+                .iter()
+                .filter(|icon| matches_icon(icon, query))
+                .count()
+        };
         assert_eq!(count("  "), glyphs::VIEW_ICONS.len());
         assert!(count("Music Notes") >= 1);
         assert!(count("music-notes") >= 1);
@@ -365,6 +528,8 @@ mod tests {
     fn new_ids_are_accepted_by_both_apps() {
         let id = new_id();
         assert_eq!(id.len(), "view-0000000000000001".len());
-        assert!(id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
+        assert!(id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
     }
 }

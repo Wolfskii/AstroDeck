@@ -89,7 +89,14 @@ trait Style {
     fn set_palette(&mut self, palette: &[u32], fade: Duration);
     fn set_cover(&mut self, gl: &glow::Context, cover: Option<&Cover>);
     /// `real` is the time since the last frame, `step` the same but never more than 50 ms.
-    fn draw(&mut self, gl: &glow::Context, view: Viewport, real: f32, step: f32, bands: Option<&[f32]>);
+    fn draw(
+        &mut self,
+        gl: &glow::Context,
+        view: Viewport,
+        real: f32,
+        step: f32,
+        bands: Option<&[f32]>,
+    );
     fn transparent(&self) -> bool {
         false
     }
@@ -141,7 +148,9 @@ fn run(
                 Ok(Message::Bands(next)) => bands = next,
                 Ok(Message::Look(next)) => {
                     done = false;
-                    if look.as_ref().map(|look| &look.style) != next.as_ref().map(|look| &look.style) {
+                    if look.as_ref().map(|look| &look.style)
+                        != next.as_ref().map(|look| &look.style)
+                    {
                         if let (Some(mut old), Some(canvas)) = (style.take(), &canvas) {
                             old.dispose(&canvas.gl);
                         }
@@ -179,7 +188,11 @@ fn run(
                 real = 0.0;
                 // The app starts with the default colors and fades to the ones of the screen.
                 let start = Look {
-                    palette: if first { DEFAULT_COLORS.to_vec() } else { look.palette.clone() },
+                    palette: if first {
+                        DEFAULT_COLORS.to_vec()
+                    } else {
+                        look.palette.clone()
+                    },
                     ..look.clone()
                 };
                 let mut style = if three::STYLES.contains(&look.style.as_str()) {
@@ -213,7 +226,11 @@ fn run(
 
 /// `t` of 0 to 1 slowed down at both ends.
 fn ease_in_out(t: f32) -> f32 {
-    if t < 0.5 { 2.0 * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(2) / 2.0 }
+    if t < 0.5 {
+        2.0 * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+    }
 }
 
 /// Random numbers from 0 to 1. Comparisons with the Svelte app use the same number everywhere.
@@ -227,7 +244,10 @@ impl Random {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |time| time.as_nanos() as u64);
-        Self { state: seed | 1, fixed }
+        Self {
+            state: seed | 1,
+            fixed,
+        }
     }
 
     fn next(&mut self) -> f32 {

@@ -26,7 +26,9 @@ fn rgba(color: u32) -> [f32; 4] {
 }
 
 fn hex(color: Rgb) -> u32 {
-    color.iter().fold(0, |hex, part| hex << 8 | (part * 255.0).round() as u32)
+    color
+        .iter()
+        .fold(0, |hex, part| hex << 8 | (part * 255.0).round() as u32)
 }
 
 fn luma([r, g, b]: Rgb) -> f32 {
@@ -117,7 +119,11 @@ fn aurora_pair(colors: &[u32]) -> (u32, u32, f32) {
     }
     if hue_distance(hue(base), hue(high)) < 42.0 {
         let (h, s, v) = hsv(high);
-        high = from_hsv((h + 72.0 + random * 108.0 + 360.0) % 360.0, s.max(0.48), v.max(0.52));
+        high = from_hsv(
+            (h + 72.0 + random * 108.0 + 360.0) % 360.0,
+            s.max(0.48),
+            v.max(0.52),
+        );
     }
     if luma(rgb(base)) > luma(rgb(high)) {
         std::mem::swap(&mut base, &mut high);
@@ -127,7 +133,11 @@ fn aurora_pair(colors: &[u32]) -> (u32, u32, f32) {
 
 /// The values for a style, and how fast its time runs.
 pub fn uniforms(style: &str, palette: &[u32]) -> (Uniforms, f32) {
-    let colors = if palette.is_empty() { &DEFAULT_COLORS[..] } else { palette };
+    let colors = if palette.is_empty() {
+        &DEFAULT_COLORS[..]
+    } else {
+        palette
+    };
     let last = colors[colors.len() - 1];
     let color = |index: usize| colors.get(index).copied();
     let mut all = Uniforms::new();
@@ -137,7 +147,8 @@ pub fn uniforms(style: &str, palette: &[u32]) -> (Uniforms, f32) {
     macro_rules! vectors {
         ($($name:ident: $value:expr),* $(,)?) => { $(all.insert(stringify!($name), Value::Vector($value.to_vec()));)* };
     }
-    let list = |most: usize| Value::Colors(colors.iter().take(most).map(|&color| rgba(color)).collect());
+    let list =
+        |most: usize| Value::Colors(colors.iter().take(most).map(|&color| rgba(color)).collect());
     numbers! {
         u_fit: if style == "pulsing-border" { 1 } else { 2 },
         u_scale: 1, u_rotation: 0, u_originX: 0.5, u_originY: 0.5, u_offsetX: 0, u_offsetY: 0,
@@ -286,7 +297,10 @@ fn between(from: &Uniforms, to: &Uniforms, t: f32) -> Uniforms {
 fn mix_palette(from: &[u32], to: &[u32], t: f32) -> Vec<u32> {
     (0..from.len().max(to.len()))
         .map(|i| {
-            let (a, b) = (rgb(from[i.min(from.len() - 1)]), rgb(to[i.min(to.len() - 1)]));
+            let (a, b) = (
+                rgb(from[i.min(from.len() - 1)]),
+                rgb(to[i.min(to.len() - 1)]),
+            );
             hex([0, 1, 2].map(|part| a[part] + (b[part] - a[part]) * t))
         })
         .collect()
@@ -297,8 +311,21 @@ fn fragment(style: &str) -> Option<&'static str> {
         ($($name:literal),*) => { match style { $($name => Some(include_str!(concat!("shaders/", $name, ".frag"))),)* _ => None } };
     }
     shaders!(
-        "mesh-gradient", "dithering", "neuro-noise", "grain-gradient", "metaballs", "pulsing-border",
-        "fluted-glass", "water", "liquid-gradient", "aurora", "plasma", "kaleido", "silk", "vortex", "mosaic"
+        "mesh-gradient",
+        "dithering",
+        "neuro-noise",
+        "grain-gradient",
+        "metaballs",
+        "pulsing-border",
+        "fluted-glass",
+        "water",
+        "liquid-gradient",
+        "aurora",
+        "plasma",
+        "kaleido",
+        "silk",
+        "vortex",
+        "mosaic"
     )
 }
 
@@ -320,7 +347,13 @@ struct Paper {
     fade: Option<(f32, f32)>,
 }
 
-fn texture(gl: &glow::Context, width: i32, height: i32, format: u32, bytes: &[u8]) -> Result<glow::Texture, String> {
+fn texture(
+    gl: &glow::Context,
+    width: i32,
+    height: i32,
+    format: u32,
+    bytes: &[u8],
+) -> Result<glow::Texture, String> {
     unsafe {
         let texture = gl.create_texture()?;
         gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -333,7 +366,14 @@ fn texture(gl: &glow::Context, width: i32, height: i32, format: u32, bytes: &[u8
             gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
         }
         gl.tex_image_2d(
-            glow::TEXTURE_2D, 0, glow::RGBA8 as i32, width, height, 0, format, glow::UNSIGNED_BYTE,
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            width,
+            height,
+            0,
+            format,
+            glow::UNSIGNED_BYTE,
             glow::PixelUnpackData::Slice(Some(bytes)),
         );
         Ok(texture)
@@ -341,20 +381,30 @@ fn texture(gl: &glow::Context, width: i32, height: i32, format: u32, bytes: &[u8
 }
 
 pub fn create(gl: &glow::Context, look: &Look) -> Result<Box<dyn Style>, String> {
-    let shader = fragment(&look.style).ok_or_else(|| format!("unknown background {}", look.style))?;
+    let shader =
+        fragment(&look.style).ok_or_else(|| format!("unknown background {}", look.style))?;
     let program = gl::program(gl, include_str!("shaders/paper.vert"), shader)?;
     let corners = unsafe {
         let buffer = gl.create_buffer()?;
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
         let corners = [-1.0_f32, -1., 1., -1., -1., 1., -1., 1., 1., -1., 1., 1.];
-        let bytes: Vec<u8> = corners.iter().flat_map(|corner| corner.to_ne_bytes()).collect();
+        let bytes: Vec<u8> = corners
+            .iter()
+            .flat_map(|corner| corner.to_ne_bytes())
+            .collect();
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
         buffer
     };
     let noise = image::load_from_memory(include_bytes!("shaders/noise.png"))
         .map_err(|error| error.to_string())?
         .into_rgba8();
-    let noise = texture(gl, noise.width() as i32, noise.height() as i32, glow::RGBA, &noise)?;
+    let noise = texture(
+        gl,
+        noise.width() as i32,
+        noise.height() as i32,
+        glow::RGBA,
+        &noise,
+    )?;
     let (values, speed) = uniforms(&look.style, &look.palette);
     let mut paper = Paper {
         style: look.style.clone(),
@@ -401,7 +451,14 @@ impl Style for Paper {
         self.cover = texture(gl, width, height, glow::BGRA, bytes).ok();
     }
 
-    fn draw(&mut self, gl: &glow::Context, view: Viewport, real: f32, step: f32, _: Option<&[f32]>) {
+    fn draw(
+        &mut self,
+        gl: &glow::Context,
+        view: Viewport,
+        real: f32,
+        step: f32,
+        _: Option<&[f32]>,
+    ) {
         if let Some((at, length)) = &mut self.fade {
             *at += real;
             let t = (*at / *length).min(1.0);
@@ -421,8 +478,12 @@ impl Style for Paper {
         self.time += f64::from(step * self.speed);
         let seconds = self.time as f32;
         if self.style == "fluted-glass" {
-            self.values.insert("u_shift", Value::Number((seconds * 0.45).sin() * 0.22));
-            self.values.insert("u_angle", Value::Number(10.0 + (seconds * 0.18).sin() * 14.0));
+            self.values
+                .insert("u_shift", Value::Number((seconds * 0.45).sin() * 0.22));
+            self.values.insert(
+                "u_angle",
+                Value::Number(10.0 + (seconds * 0.18).sin() * 14.0),
+            );
         }
         unsafe {
             gl.disable(glow::BLEND);
@@ -433,21 +494,30 @@ impl Style for Paper {
             gl.use_program(Some(self.program));
             let place = |name: &str| gl.get_uniform_location(self.program, name);
             gl.uniform_1_f32(place("u_time").as_ref(), seconds);
-            gl.uniform_2_f32(place("u_resolution").as_ref(), view.width as f32, view.height as f32);
+            gl.uniform_2_f32(
+                place("u_resolution").as_ref(),
+                view.width as f32,
+                view.height as f32,
+            );
             gl.uniform_1_f32(place("u_pixelRatio").as_ref(), view.scale);
             gl.uniform_1_f32(place("u_imageAspectRatio").as_ref(), self.cover_ratio);
             for (name, value) in &self.values {
                 let Some(place) = place(name) else { continue };
                 match value {
                     Value::Number(value) => gl.uniform_1_f32(Some(&place), *value),
-                    Value::Vector(value) if value.len() == 3 => gl.uniform_3_f32_slice(Some(&place), value),
+                    Value::Vector(value) if value.len() == 3 => {
+                        gl.uniform_3_f32_slice(Some(&place), value)
+                    }
                     Value::Vector(value) => gl.uniform_4_f32_slice(Some(&place), value),
-                    Value::Colors(value) => gl.uniform_4_f32_slice(Some(&place), value.as_flattened()),
+                    Value::Colors(value) => {
+                        gl.uniform_4_f32_slice(Some(&place), value.as_flattened())
+                    }
                 }
             }
-            for (unit, name, texture) in
-                [(0, "u_noiseTexture", Some(self.noise)), (1, "u_image", self.cover)]
-            {
+            for (unit, name, texture) in [
+                (0, "u_noiseTexture", Some(self.noise)),
+                (1, "u_image", self.cover),
+            ] {
                 gl.active_texture(glow::TEXTURE0 + unit);
                 gl.bind_texture(glow::TEXTURE_2D, texture);
                 gl.uniform_1_i32(place(name).as_ref(), unit as i32);
@@ -483,7 +553,8 @@ mod tests {
     /// `gen-scenes.mjs` writes what the Svelte app passes to each shader.
     #[test]
     fn uniforms_match_the_svelte_app() {
-        let golden: serde_json::Value = serde_json::from_str(include_str!("shaders/uniforms.json")).unwrap();
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("shaders/uniforms.json")).unwrap();
         for (style, cases) in golden.as_object().unwrap() {
             for case in cases.as_array().unwrap() {
                 let palette: Vec<u32> = case["palette"]
@@ -493,9 +564,17 @@ mod tests {
                     .map(|color| u32::from_str_radix(&color.as_str().unwrap()[1..], 16).unwrap())
                     .collect();
                 let (ours, speed) = uniforms(style, &palette);
-                assert!((speed as f64 - case["speed"].as_f64().unwrap()).abs() < 1e-5, "{style} speed");
+                assert!(
+                    (speed as f64 - case["speed"].as_f64().unwrap()).abs() < 1e-5,
+                    "{style} speed"
+                );
                 let theirs = case["uniforms"].as_object().unwrap();
-                assert_eq!(ours.len(), theirs.len(), "{style}: {:?}", theirs.keys().collect::<Vec<_>>());
+                assert_eq!(
+                    ours.len(),
+                    theirs.len(),
+                    "{style}: {:?}",
+                    theirs.keys().collect::<Vec<_>>()
+                );
                 for (name, value) in &ours {
                     let ours: Vec<f32> = match value {
                         Value::Number(value) => vec![*value],
@@ -506,7 +585,10 @@ mod tests {
                     flatten(&theirs[*name], &mut numbers);
                     assert_eq!(ours.len(), numbers.len(), "{style} {name}");
                     for (a, b) in ours.iter().zip(&numbers) {
-                        assert!((a - b).abs() < 2e-3 * b.abs().max(1.0), "{style} {name}: {a} is not {b}");
+                        assert!(
+                            (a - b).abs() < 2e-3 * b.abs().max(1.0),
+                            "{style} {name}: {a} is not {b}"
+                        );
                     }
                 }
             }
@@ -522,11 +604,17 @@ mod tests {
 
     #[test]
     fn colors_fade_through_the_middle() {
-        assert_eq!(mix_palette(&[0x000000], &[0xffffff, 0x000000], 0.5), [0x808080, 0x000000]);
+        assert_eq!(
+            mix_palette(&[0x000000], &[0xffffff, 0x000000], 0.5),
+            [0x808080, 0x000000]
+        );
         let from = palette_uniforms("mesh-gradient", &[0, 0, 0, 0]);
         let to = palette_uniforms("mesh-gradient", &[0xffffff; 5]);
         let half = between(&from, &to, 0.5);
         assert_eq!(half["u_colorsCount"], Value::Number(4.5));
-        assert_eq!(half["u_colors"], Value::Colors(vec![[0.5, 0.5, 0.5, 1.0]; 5]));
+        assert_eq!(
+            half["u_colors"],
+            Value::Colors(vec![[0.5, 0.5, 0.5, 1.0]; 5])
+        );
     }
 }

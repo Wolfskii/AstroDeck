@@ -45,7 +45,10 @@ thread_local! {
 #[cfg(windows)]
 pub fn typing(window: &Window) -> bool {
     TYPING_IN.with_borrow_mut(|field| {
-        if field.as_ref().is_some_and(|field| !field.is_focused(window)) {
+        if field
+            .as_ref()
+            .is_some_and(|field| !field.is_focused(window))
+        {
             *field = None;
         }
         field.is_some()
@@ -121,7 +124,10 @@ impl TextInput {
     fn unshown(&self, offset: usize) -> usize {
         if self.masked {
             let count = offset / "•".len();
-            self.content.char_indices().nth(count).map_or(self.content.len(), |(at, _)| at)
+            self.content
+                .char_indices()
+                .nth(count)
+                .map_or(self.content.len(), |(at, _)| at)
         } else {
             offset
         }
@@ -283,7 +289,11 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        self.unshown(closest(line, position.x - bounds.left() + self.scroll, self.spacing))
+        self.unshown(closest(
+            line,
+            position.x - bounds.left() + self.scroll,
+            self.spacing,
+        ))
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -541,8 +551,8 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let content = input.shown();
-        let selected_range = input.to_shown(input.selected_range.start)
-            ..input.to_shown(input.selected_range.end);
+        let selected_range =
+            input.to_shown(input.selected_range.start)..input.to_shown(input.selected_range.end);
         let cursor = input.to_shown(input.cursor_offset());
         let marked_range = input
             .marked_range
@@ -601,7 +611,11 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
-        let cursor_pos = if content_empty { px(0.) } else { x_at(&line, cursor, input.spacing) };
+        let cursor_pos = if content_empty {
+            px(0.)
+        } else {
+            x_at(&line, cursor, input.spacing)
+        };
         let room = bounds.size.width - px(1.);
         let mut scroll = if focused { input.scroll } else { px(0.) };
         scroll = scroll.max(cursor_pos - room).min(cursor_pos).max(px(0.));
@@ -680,8 +694,18 @@ impl Element for TextElement {
             } else {
                 let room = window.line_height() - line.ascent - line.descent;
                 let base = origin + point(px(0.), (room / 2. + line.ascent).round());
-                let (color, spacing) = (window.text_style().color, spacing * f32::from(line.font_size));
-                crate::ui::text::paint_glyphs(&line, 0..line.text.len(), base, spacing, color, window);
+                let (color, spacing) = (
+                    window.text_style().color,
+                    spacing * f32::from(line.font_size),
+                );
+                crate::ui::text::paint_glyphs(
+                    &line,
+                    0..line.text.len(),
+                    base,
+                    spacing,
+                    color,
+                    window,
+                );
             }
             if let Some(cursor) = prepaint.cursor.take().filter(|_| focused) {
                 window.paint_quad(cursor);
@@ -706,8 +730,13 @@ fn closest(line: &ShapedLine, x: Pixels, spacing: f32) -> usize {
     if spacing == 0.0 {
         return line.closest_index_for_x(x);
     }
-    let ends = line.text.char_indices().map(|(at, _)| at).chain([line.text.len()]);
-    ends.min_by_key(|&at| (f32::from(x_at(line, at, spacing) - x).abs() * 100.) as i32).unwrap_or(0)
+    let ends = line
+        .text
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain([line.text.len()]);
+    ends.min_by_key(|&at| (f32::from(x_at(line, at, spacing) - x).abs() * 100.) as i32)
+        .unwrap_or(0)
 }
 
 impl Render for TextInput {

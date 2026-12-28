@@ -31,16 +31,25 @@ fn number(value: &Value, key: &str) -> u64 {
 }
 
 fn folder_name(path: &str) -> String {
-    path.rsplit(['\\', '/']).find(|part| !part.is_empty()).unwrap_or_default().to_string()
+    path.rsplit(['\\', '/'])
+        .find(|part| !part.is_empty())
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn modified_ms(path: &Path) -> u64 {
-    let modified = std::fs::metadata(path).and_then(|data| data.modified()).unwrap_or(UNIX_EPOCH);
-    modified.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
+    let modified = std::fs::metadata(path)
+        .and_then(|data| data.modified())
+        .unwrap_or(UNIX_EPOCH);
+    modified
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
 }
 
 fn event_ms(event: &Value) -> u64 {
-    let at = event["timestamp"].as_str().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+    let at = event["timestamp"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
     at.map_or(0, |at| at.timestamp_millis().max(0) as u64)
 }
 
@@ -82,7 +91,9 @@ impl Log {
         let mut added = Vec::new();
         file.take(size - self.read).read_to_end(&mut added)?;
         // The last line may still be being written.
-        let Some(end) = added.iter().rposition(|&byte| byte == b'\n') else { return Ok(()) };
+        let Some(end) = added.iter().rposition(|&byte| byte == b'\n') else {
+            return Ok(());
+        };
         for (index, line) in added[..end].split(|&byte| byte == b'\n').enumerate() {
             if index > 0 || !skip_part {
                 take(self, &String::from_utf8_lossy(line));
@@ -95,7 +106,14 @@ impl Log {
     /// The last thing in the log, or `busy` when a long task began before the part that was read.
     fn status(&self, now: u64) -> &'static str {
         match self.status {
-            "busy" | "" if self.asked.values().any(|asked| now.saturating_sub(*asked) > ANSWER_MS) => "waiting",
+            "busy" | ""
+                if self
+                    .asked
+                    .values()
+                    .any(|asked| now.saturating_sub(*asked) > ANSWER_MS) =>
+            {
+                "waiting"
+            }
             "" => "busy",
             status => status,
         }
@@ -104,14 +122,26 @@ impl Log {
 
 /// Text inside strings has its quotes escaped, so this only finds real event names.
 fn is_event(line: &str, names: &[&str]) -> bool {
-    names.iter().any(|name| line.contains(&format!("\"type\":\"{name}\"")))
+    names
+        .iter()
+        .any(|name| line.contains(&format!("\"type\":\"{name}\"")))
 }
 
 fn codex_line(log: &mut Log, line: &str) {
-    if !is_event(line, &["session_meta", "task_started", "task_complete", "turn_aborted"]) {
+    if !is_event(
+        line,
+        &[
+            "session_meta",
+            "task_started",
+            "task_complete",
+            "turn_aborted",
+        ],
+    ) {
         return;
     }
-    let Ok(event) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     let payload = &event["payload"];
     if event["type"] == "session_meta" {
         log.cwd = text(payload, "cwd");
@@ -142,7 +172,9 @@ fn copilot_line(log: &mut Log, line: &str) {
     if !is_event(line, &NAMES) {
         return;
     }
-    let Ok(event) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     if event["agentId"].is_string() {
         return;
     }
@@ -161,7 +193,13 @@ fn copilot_line(log: &mut Log, line: &str) {
         Some("session.error") => "failed",
         Some("abort") => "stopped",
         // What came before the end stays true.
-        Some("session.shutdown") => if log.status == "busy" { "stopped" } else { log.status },
+        Some("session.shutdown") => {
+            if log.status == "busy" {
+                "stopped"
+            } else {
+                log.status
+            }
+        }
         _ => return,
     };
     log.status = status;
@@ -170,19 +208,26 @@ fn copilot_line(log: &mut Log, line: &str) {
 
 /// The top-level `key: value` lines of a simple YAML file.
 fn yaml_value(yaml: &str, key: &str) -> String {
-    let line = yaml.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(':'));
+    let line = yaml
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'));
     let value = line.unwrap_or_default().trim();
     if value.starts_with('"') {
         return serde_json::from_str(value).unwrap_or_default();
     }
-    match value.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')) {
+    match value
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
         Some(quoted) => quoted.replace("''", "'"),
         None => value.to_string(),
     }
 }
 
 pub fn codex_home() -> Option<PathBuf> {
-    std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| Some(home_dir()?.join(".codex")))
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(home_dir()?.join(".codex")))
 }
 
 /// The logs of Codex, `sessions/<year>/<month>/<day>/rollout-*.jsonl`.
@@ -192,7 +237,10 @@ pub fn codex_logs(home: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             if depth > 0 {
                 collect(&path, depth - 1, found);
-            } else if path.extension().is_some_and(|extension| extension == "jsonl") {
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+            {
                 found.push(path);
             }
         }
@@ -228,7 +276,11 @@ pub struct Reader {
 impl Reader {
     fn scan(&mut self) {
         self.scanned = Some(Instant::now());
-        self.system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
         // Asking every process for its path would take long too.
         let claude: Vec<_> = self
             .system
@@ -249,7 +301,10 @@ impl Reader {
         let id = sysinfo::Pid::from_u32(pid);
         if self.system.process(id).is_none() && !self.gone.contains(&pid) {
             // It may have started since the last look.
-            if !self.scanned.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            if !self
+                .scanned
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+            {
                 self.scan();
             }
             if self.system.process(id).is_none() {
@@ -260,7 +315,10 @@ impl Reader {
     }
 
     pub fn read(&mut self, providers: &[String]) -> AiSessions {
-        if !self.scanned.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+        if !self
+            .scanned
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+        {
             self.scan();
         }
         let home = home_dir().unwrap_or_default();
@@ -275,16 +333,29 @@ impl Reader {
             sessions.extend(self.codex(&home, now, &mut used));
         }
         if wanted("copilot") {
-            sessions.extend(self.copilot(&home.join(".copilot").join("session-state"), now, &mut used));
+            sessions.extend(self.copilot(
+                &home.join(".copilot").join("session-state"),
+                now,
+                &mut used,
+            ));
         }
         if wanted("opencode") && self.runs(&["opencode"]) {
-            let data = std::env::var_os("XDG_DATA_HOME").map_or(home.join(".local").join("share"), PathBuf::from);
-            sessions.extend(opencode(&data.join("opencode").join("opencode.db"), now).unwrap_or_default());
+            let data = std::env::var_os("XDG_DATA_HOME")
+                .map_or(home.join(".local").join("share"), PathBuf::from);
+            sessions.extend(
+                opencode(&data.join("opencode").join("opencode.db"), now).unwrap_or_default(),
+            );
         }
         self.logs.retain(|path, _| used.contains(path));
         sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
-        if !self.copilot.is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(60)) {
-            self.copilot = Some((Instant::now(), crate::ai_status::copilot_extension_installed()));
+        if !self
+            .copilot
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(60))
+        {
+            self.copilot = Some((
+                Instant::now(),
+                crate::ai_status::copilot_extension_installed(),
+            ));
         }
         AiSessions {
             sessions,
@@ -295,25 +366,44 @@ impl Reader {
     }
 
     fn runs(&self, names: &[&str]) -> bool {
-        self.system.processes().values().any(|process| named(process, names))
+        self.system
+            .processes()
+            .values()
+            .any(|process| named(process, names))
     }
 
     /// The Claude Code CLI is also called claude.exe, so tell them apart by install path.
     fn claude_desktop_runs(&self) -> bool {
-        self.system.processes().values().filter(|process| named(process, &["claude"])).any(|process| {
-            process.exe().is_some_and(|path| {
-                let path = path.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
-                ["\\windowsapps\\claude_", "\\anthropicclaude\\", "\\applications\\claude.app\\"]
+        self.system
+            .processes()
+            .values()
+            .filter(|process| named(process, &["claude"]))
+            .any(|process| {
+                process.exe().is_some_and(|path| {
+                    let path = path
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .replace('/', "\\");
+                    [
+                        "\\windowsapps\\claude_",
+                        "\\anthropicclaude\\",
+                        "\\applications\\claude.app\\",
+                    ]
                     .iter()
                     .any(|part| path.contains(part))
+                })
             })
-        })
     }
 
     fn claude(&mut self, folder: &Path) -> Vec<AiSession> {
         let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
         files
-            .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "json"))
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+            })
             .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
             .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
             .filter_map(|value| {
@@ -336,7 +426,11 @@ impl Reader {
     }
 
     fn codex(&mut self, home: &Path, now: u64, used: &mut HashSet<PathBuf>) -> Vec<AiSession> {
-        if !self.codex_logs.as_ref().is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(6)) {
+        if !self
+            .codex_logs
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(6))
+        {
             self.codex_logs = Some((Instant::now(), codex_logs(home)));
         }
         let running = self.runs(&["codex"]);
@@ -359,7 +453,10 @@ impl Reader {
             }
             // rollout-2026-11-27T23-01-18-<id>
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let id = stem.get(stem.len().saturating_sub(36)..).unwrap_or_default().to_string();
+            let id = stem
+                .get(stem.len().saturating_sub(36)..)
+                .unwrap_or_default()
+                .to_string();
             let cut_off = !running || now.saturating_sub(updated_at) > SILENT_MS;
             let status = match log.status(now) {
                 "busy" if cut_off => "stopped",
@@ -367,7 +464,11 @@ impl Reader {
             };
             sessions.push(AiSession {
                 provider: "codex".into(),
-                name: names.get(&id).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| folder_name(&log.cwd)),
+                name: names
+                    .get(&id)
+                    .filter(|name| !name.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| folder_name(&log.cwd)),
                 session_id: id,
                 cwd: log.cwd.clone(),
                 entrypoint: log.entrypoint.clone(),
@@ -383,15 +484,24 @@ impl Reader {
         let mut sessions = Vec::new();
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let folder = entry.path();
-            let open = std::fs::read_dir(&folder).into_iter().flatten().flatten().any(|file| {
-                let name = file.file_name().to_string_lossy().into_owned();
-                let pid = name.strip_prefix("inuse.").and_then(|name| name.strip_suffix(".lock"));
-                let pid = pid.and_then(|pid| pid.parse().ok());
-                pid.and_then(|pid| self.program(pid)).is_some_and(|process| {
-                    let name = process.name().to_string_lossy().to_ascii_lowercase();
-                    ["copilot", "node", "code"].iter().any(|start| name.starts_with(start))
-                })
-            });
+            let open = std::fs::read_dir(&folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|file| {
+                    let name = file.file_name().to_string_lossy().into_owned();
+                    let pid = name
+                        .strip_prefix("inuse.")
+                        .and_then(|name| name.strip_suffix(".lock"));
+                    let pid = pid.and_then(|pid| pid.parse().ok());
+                    pid.and_then(|pid| self.program(pid))
+                        .is_some_and(|process| {
+                            let name = process.name().to_string_lossy().to_ascii_lowercase();
+                            ["copilot", "node", "code"]
+                                .iter()
+                                .any(|start| name.starts_with(start))
+                        })
+                });
             let events = folder.join("events.jsonl");
             if !open || !events.is_file() {
                 continue;
@@ -410,7 +520,12 @@ impl Reader {
                 session_id: entry.file_name().to_string_lossy().into_owned(),
                 name: name.unwrap_or_else(|| folder_name(&cwd)),
                 cwd,
-                entrypoint: if yaml_value(&about, "client_name").contains("vscode") { "vscode" } else { "cli" }.into(),
+                entrypoint: if yaml_value(&about, "client_name").contains("vscode") {
+                    "vscode"
+                } else {
+                    "cli"
+                }
+                .into(),
                 status: log.status(now).into(),
                 updated_at: modified_ms(&events),
             });
@@ -444,7 +559,9 @@ fn opencode(path: &Path, now: u64) -> rusqlite::Result<Vec<AiSession>> {
         let updated_at = row.get::<_, i64>(3)?.max(0) as u64;
         let last: Option<String> = row.get(4)?;
         let end: Option<String> = row.get(5)?;
-        let outcome = end.and_then(|end| serde_json::from_str::<Value>(&end).ok()).map(|end| text(&end, "outcome"));
+        let outcome = end
+            .and_then(|end| serde_json::from_str::<Value>(&end).ok())
+            .map(|end| text(&end, "outcome"));
         let status = match (last.as_deref(), outcome.as_deref()) {
             (Some("user" | "assistant"), _) if now.saturating_sub(updated_at) < SILENT_MS => "busy",
             (Some("idle"), Some("succeeded")) | (None, _) => "idle",
@@ -454,7 +571,11 @@ fn opencode(path: &Path, now: u64) -> rusqlite::Result<Vec<AiSession>> {
         Ok(AiSession {
             provider: "opencode".into(),
             session_id: row.get(0)?,
-            name: if title.is_empty() { folder_name(&cwd) } else { title },
+            name: if title.is_empty() {
+                folder_name(&cwd)
+            } else {
+                title
+            },
             cwd,
             entrypoint: "cli".into(),
             status: status.into(),
@@ -480,15 +601,21 @@ mod tests {
             log.status(0)
         };
         add(&mut log, "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"C:\\\\Work\",\"source\":\"vscode\"}}\n");
-        assert_eq!((log.cwd.as_str(), log.entrypoint.as_str(), log.helper), ("C:\\Work", "vscode", false));
-        let event = |name: &str| format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"{name}\"}}}}\n");
+        assert_eq!(
+            (log.cwd.as_str(), log.entrypoint.as_str(), log.helper),
+            ("C:\\Work", "vscode", false)
+        );
+        let event = |name: &str| {
+            format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"{name}\"}}}}\n")
+        };
         assert_eq!(add(&mut log, &event("task_started")), "busy");
         // Half a line counts once it is complete.
         let done = event("task_complete");
         assert_eq!(add(&mut log, &done[..30]), "busy");
         assert_eq!(add(&mut log, &done[30..]), "idle");
         assert_eq!(add(&mut log, &event("turn_aborted")), "stopped");
-        let quoted = serde_json::json!({ "type": "item", "text": event("task_started") }).to_string() + "\n";
+        let quoted =
+            serde_json::json!({ "type": "item", "text": event("task_started") }).to_string() + "\n";
         assert_eq!(add(&mut log, &quoted), "stopped");
     }
 
@@ -496,25 +623,40 @@ mod tests {
     fn only_the_end_of_a_long_log_is_read() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         writeln!(file, r#"{{"type":"session_meta","payload":{{"cwd":"/work","source":{{"subagent":"review"}}}}}}"#).unwrap();
-        writeln!(file, r#"{{"type":"event_msg","payload":{{"type":"task_complete"}}}}"#).unwrap();
+        writeln!(
+            file,
+            r#"{{"type":"event_msg","payload":{{"type":"task_complete"}}}}"#
+        )
+        .unwrap();
         let filler = format!("{{\"type\":\"item\",\"text\":\"{}\"}}\n", "x".repeat(1000));
         file.write_all(filler.repeat(1200).as_bytes()).unwrap();
         let mut log = Log::default();
         log.follow(file.path(), codex_line).unwrap();
         assert!(log.helper);
         assert_eq!(log.cwd, "/work");
-        assert_eq!(log.status(0), "busy", "it began before the part that was read");
+        assert_eq!(
+            log.status(0),
+            "busy",
+            "it began before the part that was read"
+        );
         assert_eq!(log.read, file.as_file().metadata().unwrap().len());
     }
 
     #[test]
     fn copilot_waits_for_answers_and_ends_with_a_checkpoint() {
         let mut log = Log::default();
-        let line = |name: &str| format!(r#"{{"type":"{name}","timestamp":"2026-12-01T22:00:00Z","data":{{"requestId":"r"}}}}"#);
+        let line = |name: &str| {
+            format!(
+                r#"{{"type":"{name}","timestamp":"2026-12-01T22:00:00Z","data":{{"requestId":"r"}}}}"#
+            )
+        };
         let asked = event_ms(&serde_json::from_str(&line("abort")).unwrap());
         copilot_line(&mut log, &line("user.message"));
         copilot_line(&mut log, &line("permission.requested"));
-        assert_eq!([log.status(asked + 1000), log.status(asked + 6000)], ["busy", "waiting"]);
+        assert_eq!(
+            [log.status(asked + 1000), log.status(asked + 6000)],
+            ["busy", "waiting"]
+        );
         copilot_line(&mut log, &line("permission.completed"));
         assert_eq!(log.status(asked + 6000), "busy");
         copilot_line(&mut log, &line("assistant.turn_end"));
@@ -531,7 +673,14 @@ mod tests {
     fn yaml_names_may_be_quoted() {
         let yaml = "id: 1\ncwd: c:\\Work\nuser_named: false\nname: \"Fix: the \\\"login\\\"\"\nother: 'it''s'\n";
         assert_eq!(yaml_value(yaml, "name"), "Fix: the \"login\"");
-        assert_eq!([yaml_value(yaml, "cwd"), yaml_value(yaml, "other"), yaml_value(yaml, "x")], ["c:\\Work", "it's", ""]);
+        assert_eq!(
+            [
+                yaml_value(yaml, "cwd"),
+                yaml_value(yaml, "other"),
+                yaml_value(yaml, "x")
+            ],
+            ["c:\\Work", "it's", ""]
+        );
     }
 
     #[test]
@@ -551,8 +700,14 @@ mod tests {
             ))
             .unwrap();
         let found = opencode(&path, now).unwrap();
-        let found: Vec<_> = found.iter().map(|one| (one.name.as_str(), one.status.as_str())).collect();
-        assert_eq!(found, [("Busy", "busy"), ("b", "idle"), ("Cut short", "stopped")]);
+        let found: Vec<_> = found
+            .iter()
+            .map(|one| (one.name.as_str(), one.status.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [("Busy", "busy"), ("b", "idle"), ("Cut short", "stopped")]
+        );
     }
 
     /// Run by hand on a computer with assistants: `cargo test real_sessions -- --ignored --nocapture`.
@@ -567,14 +722,22 @@ mod tests {
             println!("{:?}, {} sessions", from.elapsed(), found.sessions.len());
         }
         for session in reader.read(&all).sessions {
-            println!("{} {} {} {}", session.provider, session.status, session.entrypoint, session.name);
+            println!(
+                "{} {} {} {}",
+                session.provider, session.status, session.entrypoint, session.name
+            );
         }
         let now = now_ms();
         let home = codex_home().unwrap();
         for path in codex_logs(&home) {
             let mut log = Log::default();
             log.follow(&path, codex_line).unwrap();
-            println!("codex log: {} {} helper {}", log.status(now), log.entrypoint, log.helper);
+            println!(
+                "codex log: {} {} helper {}",
+                log.status(now),
+                log.entrypoint,
+                log.helper
+            );
         }
         let folder = home_dir().unwrap().join(".copilot/session-state");
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -583,7 +746,12 @@ mod tests {
                 println!("copilot log: {}", log.status(now));
             }
         }
-        let database = home_dir().unwrap().join(".local/share/opencode/opencode.db");
-        println!("opencode: {:?}", opencode(&database, RECENT_MS).map(|found| found.len()));
+        let database = home_dir()
+            .unwrap()
+            .join(".local/share/opencode/opencode.db");
+        println!(
+            "opencode: {:?}",
+            opencode(&database, RECENT_MS).map(|found| found.len())
+        );
     }
 }

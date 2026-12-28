@@ -94,15 +94,24 @@ impl Home {
         #[cfg(windows)]
         let (holes, corner) = {
             let pixels = |side: f32| (side * window.scale_factor()).round() as i32;
-            let holes = notice.iter().map(|[x, y, w, h]| [x - NAV_WIDTH, *y, *w, *h].map(pixels));
-            (holes.collect::<Vec<_>>(), pixels(crate::ui::notices::RADIUS))
+            let holes = notice
+                .iter()
+                .map(|[x, y, w, h]| [x - NAV_WIDTH, *y, *w, *h].map(pixels));
+            (
+                holes.collect::<Vec<_>>(),
+                pixels(crate::ui::notices::RADIUS),
+            )
         };
         // Elsewhere the website is in front of everything, so it makes room.
         let lowest = notice.map_or(0.0, |[_, top, _, height]| top + height + 18.0);
         let top = if cfg!(windows) { 0.0 } else { lowest };
         for kept in &mut self.websites.kept {
             let active = shown.as_ref() == Some(&kept.id);
-            kept.left = if active { None } else { kept.left.or(Some(now)) };
+            kept.left = if active {
+                None
+            } else {
+                kept.left.or(Some(now))
+            };
             let show = active && !covered;
             if show {
                 let _ = kept.view.set_bounds(bounds(size, top));
@@ -198,7 +207,14 @@ impl Home {
                 websites.context = Some(context);
                 match made {
                     Ok(view) => {
-                        websites.kept.push(Kept { id, url, view, shown: true, left: None, holes: Vec::new() });
+                        websites.kept.push(Kept {
+                            id,
+                            url,
+                            view,
+                            shown: true,
+                            left: None,
+                            holes: Vec::new(),
+                        });
                     }
                     Err(error) => {
                         websites.failed = Some(id);

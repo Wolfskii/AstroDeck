@@ -20,9 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow, TrackPopupMenu,
-    TranslateMessage, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
+    TranslateMessage, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_LBUTTONUP,
+    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
 
 // Adapted from Desqu's native GPUI tray implementation.
@@ -52,8 +52,12 @@ pub static WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 /// The menu; `None` is a line between entries. Command ids are positions plus one, as 0 means that
 /// nothing was chosen.
-const MENU: [Option<Entry>; 4] =
-    [Some(Entry::Toggle), Some(Entry::Settings), None, Some(Entry::Quit)];
+const MENU: [Option<Entry>; 4] = [
+    Some(Entry::Toggle),
+    Some(Entry::Settings),
+    None,
+    Some(Entry::Quit),
+];
 
 fn label(entry: Entry, shown: bool) -> PCWSTR {
     match entry {
@@ -222,7 +226,9 @@ fn show_menu(hwnd: HWND) {
         );
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        let chosen = (cmd.0 as usize).checked_sub(1).and_then(|at| MENU.get(at).copied().flatten());
+        let chosen = (cmd.0 as usize)
+            .checked_sub(1)
+            .and_then(|at| MENU.get(at).copied().flatten());
         if let Some(entry) = chosen {
             send(Event::Menu(entry));
         }
@@ -335,5 +341,8 @@ pub fn start(id: &Identity, events: Sender<Event>) -> Result<Tray, String> {
         })
         .map_err(|e| e.to_string())?;
     let hwnd = ready_rx.recv().map_err(|e| e.to_string())??;
-    Ok(Tray { hwnd, thread: Some(thread) })
+    Ok(Tray {
+        hwnd,
+        thread: Some(thread),
+    })
 }

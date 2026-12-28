@@ -1,7 +1,15 @@
 //! Color pickers: a field for saturation and brightness, a hue bar and a hex value.
 use super::{kit::*, pointer::*, settings::Look, text::*};
-use crate::{color_hsv, hsv_color, settings::Change, text_input::{InputEvent, TextInput}, Home};
-use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, Context, Div, Entity, Stateful, Window};
+use crate::{
+    color_hsv, hsv_color,
+    settings::Change,
+    text_input::{InputEvent, TextInput},
+    Home,
+};
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, Context, Div, Entity,
+    Stateful, Window,
+};
 
 const PANEL: u32 = 0x12141a;
 const PRESETS: [u32; 5] = [0xf3d37a, 0xf5f5f7, 0x7eb6ff, 0x5ee0a0, 0xff8a6a];
@@ -16,7 +24,13 @@ pub enum Target {
     Website,
 }
 
-const TARGETS: [Target; 5] = [Target::Digit, Target::Border, Target::Background, Target::Overlay, Target::Website];
+const TARGETS: [Target; 5] = [
+    Target::Digit,
+    Target::Border,
+    Target::Background,
+    Target::Overlay,
+    Target::Website,
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
@@ -54,9 +68,18 @@ impl Pickers {
                 cx.notify();
             })
             .detach();
-            Picker { hsv: (0., 0., 0.), draft, typing: false }
+            Picker {
+                hsv: (0., 0., 0.),
+                draft,
+                typing: false,
+            }
         });
-        Self { each: each.into(), drag: None, overlay_open: false, website_open: false }
+        Self {
+            each: each.into(),
+            drag: None,
+            overlay_open: false,
+            website_open: false,
+        }
     }
 }
 
@@ -79,7 +102,12 @@ fn halo(gap: f32, width: f32, radius: f32, color: gpui::Hsla) -> Div {
 }
 
 fn inner_line(radius: f32, color: gpui::Hsla) -> Div {
-    div().absolute().inset_0().rounded(px(radius)).border_1().border_color(color)
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .border_1()
+        .border_color(color)
 }
 
 /// The parts in which the pickers of the clock and of the control bar differ.
@@ -163,16 +191,27 @@ impl Home {
         let color = hsv_color(hsv.0, hsv.1, hsv.2);
         let picker = &mut self.ui.settings.pickers.each[target as usize];
         picker.hsv = hsv;
-        picker.draft.update(cx, |input, cx| input.set_text(&written(color).to_uppercase(), cx));
+        picker.draft.update(cx, |input, cx| {
+            input.set_text(&written(color).to_uppercase(), cx)
+        });
         self.preview_color(target, color);
         cx.notify();
     }
 
     fn commit_draft(&mut self, target: Target, cx: &mut Context<Self>) {
-        let text = self.ui.settings.pickers.each[target as usize].draft.read(cx).text();
+        let text = self.ui.settings.pickers.each[target as usize]
+            .draft
+            .read(cx)
+            .text();
         let digits = text.trim().trim_start_matches('#');
-        let color = (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten();
-        self.pick(target, color_hsv(color.unwrap_or_else(|| self.picker_color(target))), cx);
+        let color = (digits.len() == 6)
+            .then(|| u32::from_str_radix(digits, 16).ok())
+            .flatten();
+        self.pick(
+            target,
+            color_hsv(color.unwrap_or_else(|| self.picker_color(target))),
+            cx,
+        );
         if color.is_some() {
             self.save_color(target, cx);
         }
@@ -195,7 +234,9 @@ impl Home {
         if left && text != shown {
             self.commit_draft(target, cx);
         } else if text != shown && (changed || !focused) {
-            picker.draft.update(cx, |input, cx| input.set_text(&shown, cx));
+            picker
+                .draft
+                .update(cx, |input, cx| input.set_text(&shown, cx));
         }
     }
 
@@ -233,7 +274,11 @@ impl Home {
                 .absolute()
                 .inset_0()
                 .rounded(px(shape.radius))
-                .bg(linear_gradient(angle, linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+                .bg(linear_gradient(
+                    angle,
+                    linear_color_stop(from, 0.),
+                    linear_color_stop(to, 1.),
+                ))
         };
         div()
             .relative()
@@ -252,7 +297,11 @@ impl Home {
                     .mt(px(-9.))
                     .size(px(18.))
                     .rounded_full()
-                    .shadow(vec![shadow(shape.dot_fall.0, shape.dot_fall.1, shape.dot[1])])
+                    .shadow(vec![shadow(
+                        shape.dot_fall.0,
+                        shape.dot_fall.1,
+                        shape.dot[1],
+                    )])
                     .border_2()
                     .border_color(rgb(0xffffff))
                     .bg(rgb(hsv_color(hue, saturation, brightness)))
@@ -263,14 +312,20 @@ impl Home {
 
     fn hue_bar(&self, target: Target, shape: Shape, cx: &mut Context<Self>) -> Div {
         let hue = self.ui.settings.pickers.each[target as usize].hsv.0;
-        const STOPS: [u32; 7] = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000];
+        const STOPS: [u32; 7] = [
+            0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000,
+        ];
         let parts = STOPS.windows(2).enumerate().map(|(at, pair)| {
             div()
                 .flex_1()
                 .h_full()
                 .when(at == 0, |part| part.rounded_l(px(shape.hue / 2.)))
                 .when(at == 5, |part| part.rounded_r(px(shape.hue / 2.)))
-                .bg(linear_gradient(90., linear_color_stop(rgb(pair[0]), 0.), linear_color_stop(rgb(pair[1]), 1.)))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgb(pair[0]), 0.),
+                    linear_color_stop(rgb(pair[1]), 1.),
+                ))
         });
         div()
             .relative()
@@ -297,7 +352,13 @@ impl Home {
     }
 
     /// The large picker of the Home section.
-    pub fn color_picker(&mut self, target: Target, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub fn color_picker(
+        &mut self,
+        target: Target,
+        room: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.sync_picker(target, window, cx);
         let color = self.picker_color(target);
         let draft = self.ui.settings.pickers.each[target as usize].draft.clone();
@@ -309,8 +370,13 @@ impl Home {
                 .rounded_full()
                 .bg(rgb(preset))
                 .cursor_pointer()
-                .child(inner_line(14., white(if color == preset { 0.2 } else { 0.16 })))
-                .when(color == preset, |dot| dot.child(halo(2., 2., 14., rgb(0xf5f5f7).into())))
+                .child(inner_line(
+                    14.,
+                    white(if color == preset { 0.2 } else { 0.16 }),
+                ))
+                .when(color == preset, |dot| {
+                    dot.child(halo(2., 2., 14., rgb(0xf5f5f7).into()))
+                })
                 .on_click(cx.listener(move |home, _, _, cx| {
                     home.pick(target, color_hsv(preset), cx);
                     home.save_color(target, cx);
@@ -363,7 +429,13 @@ impl Home {
                             .border_1()
                             .border_color(white(0.1))
                             .bg(rgb(0x0c0e13))
-                            .child(flat("HEX").size(12.48).weight(700.).spacing(0.08).color(alpha(0xf5f5f7, 0.55)))
+                            .child(
+                                flat("HEX")
+                                    .size(12.48)
+                                    .weight(700.)
+                                    .spacing(0.08)
+                                    .color(alpha(0xf5f5f7, 0.55)),
+                            )
                             .child(field),
                     ),
             )
@@ -388,21 +460,34 @@ impl Home {
             .border_1()
             .border_color(alpha(0x111827, 0.16))
             .child(inner_line(9., white(0.35)))
-            .when(open, |swatch| swatch.child(halo(1., 2., 9., rgb(look.blue).into())))
+            .when(open, |swatch| {
+                swatch.child(halo(1., 2., 9., rgb(look.blue).into()))
+            })
             .when(enabled, |swatch| {
-                swatch.cursor_pointer().on_click(cx.listener(|home, _, _, cx| {
-                    home.ui.settings.pickers.overlay_open ^= true;
-                    cx.notify();
-                }))
+                swatch
+                    .cursor_pointer()
+                    .on_click(cx.listener(|home, _, _, cx| {
+                        home.ui.settings.pickers.overlay_open ^= true;
+                        cx.notify();
+                    }))
             });
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(
-                div().flex().items_center().gap(px(12.)).child(swatch).child(
-                    flat(written(color).to_uppercase()).size(14.72).weight(650.).spacing(0.04).color(rgb(look.ink)),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(swatch)
+                    .child(
+                        flat(written(color).to_uppercase())
+                            .size(14.72)
+                            .weight(650.)
+                            .spacing(0.04)
+                            .color(rgb(look.ink)),
+                    ),
             )
             .when(open, |view| {
                 view.child(self.plane(Target::Overlay, bar_shape(), cx))
@@ -422,9 +507,17 @@ mod tests {
 
     #[test]
     fn colors_survive_the_way_through_hue_and_saturation() {
-        for color in PRESETS.into_iter().chain([0, 0xffffff, 0x3b82f6, 0x7b2d8e, 0x111111]) {
+        for color in PRESETS
+            .into_iter()
+            .chain([0, 0xffffff, 0x3b82f6, 0x7b2d8e, 0x111111])
+        {
             let (hue, saturation, brightness) = color_hsv(color);
-            assert_eq!(hsv_color(hue, saturation, brightness), color, "{}", written(color));
+            assert_eq!(
+                hsv_color(hue, saturation, brightness),
+                color,
+                "{}",
+                written(color)
+            );
         }
     }
 }

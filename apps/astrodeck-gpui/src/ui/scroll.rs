@@ -2,8 +2,8 @@
 use super::{pointer::*, rem};
 use crate::Home;
 use gpui::{
-    canvas, div, fill, point, prelude::*, px, rgb, size, AnyElement, Bounds, Context, Corners, Hsla,
-    PathBuilder, ScrollHandle, Stateful,
+    canvas, div, fill, point, prelude::*, px, rgb, size, AnyElement, Bounds, Context, Corners,
+    Hsla, PathBuilder, ScrollHandle, Stateful,
 };
 
 const WIDTH: f32 = 15.0;
@@ -18,7 +18,10 @@ pub struct Bar {
 
 impl Bar {
     pub fn dark() -> Self {
-        Self { thumb: rgb(0x77808d).into(), track: rgb(0x242424).into() }
+        Self {
+            thumb: rgb(0x77808d).into(),
+            track: rgb(0x242424).into(),
+        }
     }
 }
 
@@ -36,7 +39,12 @@ fn thumb(handle: &ScrollHandle, height: f32) -> Thumb {
     let length = (rail * page / (page + limit)).max(rem(1.0)).min(rail);
     let travel = rail - length;
     let at = (-f32::from(handle.offset().y) / limit.max(1.0)).clamp(0.0, 1.0);
-    Thumb { top: ARROW + travel * at, height: length, travel, limit }
+    Thumb {
+        top: ARROW + travel * at,
+        height: length,
+        travel,
+        limit,
+    }
 }
 
 /// Whether the content was taller than its box in the last frame.
@@ -70,7 +78,9 @@ pub fn scroller(
                 .overflow_y_scroll()
                 .track_scroll(handle),
         )
-        .when(overflows(handle), |view| view.child(scrollbar(id, handle, bar, cx)))
+        .when(overflows(handle), |view| {
+            view.child(scrollbar(id, handle, bar, cx))
+        })
 }
 
 pub fn scrollbar(
@@ -133,7 +143,11 @@ pub fn scrollbar(
                         scroll_to(now + 40.0);
                     } else if at < shape.top || at > shape.top + shape.height {
                         let page = f32::from(drag_handle.bounds().size.height) * 0.875;
-                        scroll_to(if at < shape.top { now - page } else { now + page });
+                        scroll_to(if at < shape.top {
+                            now - page
+                        } else {
+                            now + page
+                        });
                     } else {
                         home.ui.scroll_drag = Some((id, at - shape.top));
                     }

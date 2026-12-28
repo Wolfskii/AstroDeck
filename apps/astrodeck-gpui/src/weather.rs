@@ -178,8 +178,16 @@ fn parse_place(value: &Value, local: bool) -> Option<Spot> {
     if name.trim().is_empty() {
         return None;
     }
-    let country = item.get("country").and_then(Value::as_str).unwrap_or_default();
-    Some(Spot { city: name.trim().into(), country: country.trim().into(), latitude, longitude })
+    let country = item
+        .get("country")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(Spot {
+        city: name.trim().into(),
+        country: country.trim().into(),
+        latitude,
+        longitude,
+    })
 }
 
 #[cfg(windows)]
@@ -376,9 +384,17 @@ pub(crate) fn parse_weather(city: &str, country: &str, value: &Value) -> Result<
 }
 
 /// Looks up the place and its weather; `status` hears what is going on.
-pub fn fetch(location: &str, unit: &str, status: impl Fn(&'static str)) -> Result<Weather, &'static str> {
+pub fn fetch(
+    location: &str,
+    unit: &str,
+    status: impl Fn(&'static str),
+) -> Result<Weather, &'static str> {
     let location = location.trim();
-    status(if location.is_empty() { "Finding this computer…" } else { "Looking up location…" });
+    status(if location.is_empty() {
+        "Finding this computer…"
+    } else {
+        "Looking up location…"
+    });
     let client = Client::builder()
         .timeout(Duration::from_secs(12))
         .build()
@@ -507,7 +523,8 @@ mod tests {
             "cloudy",
         ] {
             assert!(
-                crate::icons::decode_svg(icon_svg(name).replace("currentColor", "#fff").as_bytes()).is_some(),
+                crate::icons::decode_svg(icon_svg(name).replace("currentColor", "#fff").as_bytes())
+                    .is_some(),
                 "weather icon {name} should render"
             );
         }

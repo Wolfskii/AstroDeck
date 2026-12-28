@@ -37,8 +37,8 @@ fn info(kind: u32) -> Option<String> {
 fn icu_date(date: chrono::NaiveDate, skeleton: &str) -> Option<String> {
     use windows::core::{HSTRING, PCSTR};
     use windows::Win32::Globalization::{
-        udat_close, udat_format, udat_open, udatpg_close, udatpg_getBestPattern, udatpg_open, UDAT_PATTERN,
-        U_ZERO_ERROR,
+        udat_close, udat_format, udat_open, udatpg_close, udatpg_getBestPattern, udatpg_open,
+        UDAT_PATTERN, U_ZERO_ERROR,
     };
 
     let locale = std::ffi::CString::new(language()?).ok()?;
@@ -62,8 +62,16 @@ fn icu_date(date: chrono::NaiveDate, skeleton: &str) -> Option<String> {
             udatpg_close(patterns);
         }
         let style = UDAT_PATTERN;
-        let format =
-            udat_open(style, style, locale, zone.as_ptr(), zone.len() as i32, pattern.as_ptr(), length, &mut status);
+        let format = udat_open(
+            style,
+            style,
+            locale,
+            zone.as_ptr(),
+            zone.len() as i32,
+            pattern.as_ptr(),
+            length,
+            &mut status,
+        );
         let length = udat_format(
             format.cast(),
             noon,
@@ -103,7 +111,11 @@ pub fn twelve_hour() -> bool {
 
 /// The time now, with seconds.
 pub fn time_of_day() -> String {
-    let format = if twelve_hour() { "%-I:%M:%S %p" } else { "%H:%M:%S" };
+    let format = if twelve_hour() {
+        "%-I:%M:%S %p"
+    } else {
+        "%H:%M:%S"
+    };
     chrono::Local::now().format(format).to_string()
 }
 

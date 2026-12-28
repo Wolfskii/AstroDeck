@@ -43,7 +43,10 @@ impl Geometry {
     fn from_tauri(bytes: &[u8]) -> Option<Self> {
         let data: serde_json::Value = serde_json::from_slice(bytes).ok()?;
         let saved: Self = serde_json::from_value(data.get("main")?.clone()).ok()?;
-        Some(Self { without_frame: true, ..saved })
+        Some(Self {
+            without_frame: true,
+            ..saved
+        })
     }
 
     fn valid(&self) -> bool {
@@ -54,7 +57,9 @@ impl Geometry {
     }
 
     pub fn save(&self) {
-        let Some(directory) = directory().filter(|_| self.valid()) else { return };
+        let Some(directory) = directory().filter(|_| self.valid()) else {
+            return;
+        };
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(&directory)?;
             let mut file = tempfile::NamedTempFile::new_in(&directory)?;
@@ -90,7 +95,11 @@ mod native {
     #[derive(Clone, Copy)]
     pub struct NativeWindow(HWND);
 
-    unsafe extern "system" fn refuse_activation(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn refuse_activation(
+        code: i32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         if code == HCBT_ACTIVATE as i32 {
             return LRESULT(1);
         }
@@ -100,7 +109,9 @@ mod native {
     impl NativeWindow {
         pub fn of(window: &gpui::Window) -> Option<Self> {
             let handle = HasWindowHandle::window_handle(window).ok()?;
-            let RawWindowHandle::Win32(handle) = handle.as_raw() else { return None };
+            let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+                return None;
+            };
             Some(Self(HWND(handle.hwnd.get() as *mut std::ffi::c_void)))
         }
 
@@ -141,8 +152,7 @@ mod native {
                     );
                     rect = placement.rcNormalPosition;
                     let _ = OffsetRect(&mut rect, dx, dy);
-                    IsZoomed(self.0).as_bool()
-                        || placement.flags.contains(WPF_RESTORETOMAXIMIZED)
+                    IsZoomed(self.0).as_bool() || placement.flags.contains(WPF_RESTORETOMAXIMIZED)
                 }
             };
             Some(Geometry {
@@ -177,7 +187,12 @@ mod native {
                     height += (outer.bottom - outer.top) - inner.bottom;
                 }
                 let (x, y) = (target.x as i32, target.y as i32);
-                let wanted = RECT { left: x, top: y, right: x + width, bottom: y + height };
+                let wanted = RECT {
+                    left: x,
+                    top: y,
+                    right: x + width,
+                    bottom: y + height,
+                };
                 let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
                 // Its monitor may be gone.
                 if MonitorFromRect(&wanted, MONITOR_DEFAULTTONULL).is_invalid() {
@@ -208,7 +223,8 @@ mod native {
                     return;
                 }
                 // Windows wants to activate what it maximizes; this hook turns that down.
-                let hook = SetWindowsHookExW(WH_CBT, Some(refuse_activation), None, GetCurrentThreadId());
+                let hook =
+                    SetWindowsHookExW(WH_CBT, Some(refuse_activation), None, GetCurrentThreadId());
                 let _ = ShowWindow(self.0, SW_SHOWMAXIMIZED);
                 if let Ok(hook) = hook {
                     let _ = UnhookWindowsHookEx(hook);
@@ -233,9 +249,14 @@ mod native {
             let (tool, app) = (WS_EX_TOOLWINDOW.0 as isize, WS_EX_APPWINDOW.0 as isize);
             unsafe {
                 let style = GetWindowLongPtrW(self.0, GWL_EXSTYLE);
-                let next = if hide { (style | tool) & !app } else { (style & !tool) | app };
+                let next = if hide {
+                    (style | tool) & !app
+                } else {
+                    (style & !tool) | app
+                };
                 SetWindowLongPtrW(self.0, GWL_EXSTYLE, next);
-                let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
+                let flags =
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
                 let _ = SetWindowPos(self.0, None, 0, 0, 0, 0, flags);
             }
         }
@@ -348,7 +369,20 @@ mod tests {
         unsafe {
             // Never shown.
             let style = WINDOW_EX_STYLE(0);
-            let made = CreateWindowExW(style, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 1100, 700, None, None, None, None);
+            let made = CreateWindowExW(
+                style,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1100,
+                700,
+                None,
+                None,
+                None,
+                None,
+            );
             let target = made.unwrap();
             let takes = |x, y| {
                 let region = CreateRectRgn(0, 0, 0, 0);

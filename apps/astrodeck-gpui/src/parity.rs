@@ -57,32 +57,34 @@ pub fn run(path: PathBuf) {
     let _ = crate::locale::OVERRIDE.set("sv-SE".into());
     // One physical pixel per layout pixel, whatever the monitor is set to.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE) };
-    gpui::Application::new().with_assets(ui::kit::InlineSvgs).run(move |cx: &mut App| {
-        text_input::bind_keys(cx);
-        let plan = Rc::new(plan);
-        const WINDOWS: usize = 6;
-        let mut captures = Vec::new();
-        for at in 0..plan.sizes.len() {
-            for lane in 0..WINDOWS {
-                let plan = plan.clone();
-                captures.push(cx.spawn(async move |cx| {
-                    let screens = plan.screens.iter().skip(lane).step_by(WINDOWS);
-                    capture(&plan, &plan.sizes[at], screens, cx).await
-                }));
+    gpui::Application::new()
+        .with_assets(ui::kit::InlineSvgs)
+        .run(move |cx: &mut App| {
+            text_input::bind_keys(cx);
+            let plan = Rc::new(plan);
+            const WINDOWS: usize = 6;
+            let mut captures = Vec::new();
+            for at in 0..plan.sizes.len() {
+                for lane in 0..WINDOWS {
+                    let plan = plan.clone();
+                    captures.push(cx.spawn(async move |cx| {
+                        let screens = plan.screens.iter().skip(lane).step_by(WINDOWS);
+                        capture(&plan, &plan.sizes[at], screens, cx).await
+                    }));
+                }
             }
-        }
-        cx.spawn(async move |cx| {
-            let mut failed = 0;
-            for capture in captures {
-                failed += capture.await;
-            }
-            if failed > 0 {
-                std::process::exit(1);
-            }
-            let _ = cx.update(|cx| cx.quit());
-        })
-        .detach();
-    });
+            cx.spawn(async move |cx| {
+                let mut failed = 0;
+                for capture in captures {
+                    failed += capture.await;
+                }
+                if failed > 0 {
+                    std::process::exit(1);
+                }
+                let _ = cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
 }
 
 async fn capture(
@@ -118,7 +120,9 @@ async fn capture(
         .unwrap();
     show_cloaked(hwnd, frame.width, frame.height);
     // The first frames of a new window come late.
-    cx.background_executor().timer(Duration::from_millis(600)).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(600))
+        .await;
     let mut failed = 0;
     for screen in screens {
         let shown = window.update(cx, |_, window, cx| {
@@ -137,7 +141,9 @@ async fn capture(
         }
         // Keeps drawing so fades and other animations finish.
         for _ in 0..plan.settle_ms.div_ceil(50) {
-            cx.background_executor().timer(Duration::from_millis(50)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
             let _ = window.update(cx, |_, window, _| window.refresh());
             paint(hwnd);
         }
@@ -148,7 +154,9 @@ async fn capture(
                 root.ui.backdrop.ready()
             });
             paint(hwnd);
-            cx.background_executor().timer(Duration::from_millis(50)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
             if ready.unwrap_or(true) {
                 break;
             }
@@ -287,19 +295,29 @@ impl Home {
             });
         }
         self.spotify_status = read(data, "spotify")?;
-        let url = self.spotify_status.as_ref().and_then(|s| s.current_cover_art_url.clone());
+        let url = self
+            .spotify_status
+            .as_ref()
+            .and_then(|s| s.current_cover_art_url.clone());
         self.spotify_art = cover(self, url.as_ref());
         self.spotify_palette = self.spotify_art.as_deref().map(media::album_palette);
         self.spotify_client_config = read(data, "spotifyClientConfig")?;
         self.youtube_status = read(data, "youtube")?;
-        let url = self.youtube_status.as_ref().and_then(|s| s.current_cover_art_url.clone());
+        let url = self
+            .youtube_status
+            .as_ref()
+            .and_then(|s| s.current_cover_art_url.clone());
         self.youtube_art = cover(self, url.as_ref());
         self.youtube_palette = self.youtube_art.as_deref().map(media::album_palette);
         self.youtube_library = read(data, "youtubeLibrary")?;
         self.spotify_playlists = read(data, "spotifyPlaylists")?;
 
         if let Some(forecast) = data.get("forecast") {
-            self.weather = Some(weather::parse_weather(&screen.city, &screen.country, forecast)?);
+            self.weather = Some(weather::parse_weather(
+                &screen.city,
+                &screen.country,
+                forecast,
+            )?);
             self.weather_status.clear();
         }
         self.snapshot = read(data, "system")?;
@@ -351,7 +369,10 @@ impl Home {
             self.settings_section = section.clone();
             self.ui.settings.scroll_to = Some(screen.scroll);
             let place = self.preferences.clock_location.clone();
-            self.ui.settings.location.update(cx, |input, cx| input.set_text(&place, cx));
+            self.ui
+                .settings
+                .location
+                .update(cx, |input, cx| input.set_text(&place, cx));
             self.update_prompt = false;
             for (source, message) in [
                 ("App", "App mounted in Tauri environment (main)"),
@@ -360,7 +381,12 @@ impl Home {
             ] {
                 let timestamp = screen.now.format("%H:%M:%S").to_string();
                 let (message, source) = (message.into(), source.into());
-                self.ui.logs.entries.push(crate::log_bus::LogEntry { level: "info", message, timestamp, source });
+                self.ui.logs.entries.push(crate::log_bus::LogEntry {
+                    level: "info",
+                    message,
+                    timestamp,
+                    source,
+                });
             }
         }
         let source = match self.page {

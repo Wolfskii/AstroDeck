@@ -11,7 +11,9 @@ use std::{
 #[derive(Clone)]
 pub enum Command {
     /// `fresh` asks Spotify again even when it answered a moment ago.
-    Status { fresh: bool },
+    Status {
+        fresh: bool,
+    },
     /// Drops what is remembered about playback and the queue.
     Forget,
     Playlists(u32),
@@ -143,7 +145,10 @@ fn song_lyrics(
         lines: lyrics
             .lines
             .into_iter()
-            .map(|line| LyricLine { start_time_ms: line.start_time_ms, words: line.words })
+            .map(|line| LyricLine {
+                start_time_ms: line.start_time_ms,
+                words: line.words,
+            })
             .collect(),
     });
     let has_own = own.as_ref().is_ok_and(|lyrics| lyrics.available);
@@ -284,7 +289,8 @@ pub fn start(
                         let _ = tx.send(Update::Status(service::get_status(&state)));
                     }
                     Command::CreatePlaylistWith(name, track) => {
-                        let result = service::create_owned_playlist(&state, &name, track.as_deref());
+                        let result =
+                            service::create_owned_playlist(&state, &name, track.as_deref());
                         let _ = tx.send(Update::AddPlaylists(track.unwrap_or_default(), result));
                         let _ = tx.send(Update::Playlists(service::list_playlists(&state, 0, 50)));
                     }
@@ -373,7 +379,12 @@ pub fn start(
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(SpotifyJob { changes, questions, updates, state: shared })
+    Ok(SpotifyJob {
+        changes,
+        questions,
+        updates,
+        state: shared,
+    })
 }
 
 /// Does what a button or slider of the player asks.
@@ -416,17 +427,23 @@ fn answer(
             .build();
         while let Ok(question) = questions.recv() {
             let update = match question {
-                Command::Status { fresh: true } => Update::Status(service::get_status_fresh(&state)),
+                Command::Status { fresh: true } => {
+                    Update::Status(service::get_status_fresh(&state))
+                }
                 Command::Status { .. } => Update::Status(service::get_status(&state)),
-                Command::Playlists(from) => Update::Playlists(service::list_playlists(&state, from, 50)),
+                Command::Playlists(from) => {
+                    Update::Playlists(service::list_playlists(&state, from, 50))
+                }
                 Command::Queue(from) => Update::Queue(service::get_queue(&state, from, 50)),
                 Command::AddPlaylists(track) => {
                     let result = service::list_add_playlists(&state, &track);
                     Update::AddPlaylists(track, result)
                 }
                 Command::Artwork(url, size) => {
-                    let image =
-                        covers.as_ref().ok().and_then(|client| fetch_artwork(client, &url, size));
+                    let image = covers
+                        .as_ref()
+                        .ok()
+                        .and_then(|client| fetch_artwork(client, &url, size));
                     Update::Artwork(url, image)
                 }
                 _ => continue,

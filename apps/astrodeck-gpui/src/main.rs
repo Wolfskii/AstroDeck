@@ -66,9 +66,8 @@ const IDENTITY: Identity = Identity {
 
 use chrono::{Datelike, Local};
 use gpui::{
-    div, point, prelude::*, px, rgb, size, App, AppContext,
-    Application, Bounds, Context, Window, WindowBounds,
-    WindowOptions,
+    div, point, prelude::*, px, rgb, size, App, AppContext, Application, Bounds, Context, Window,
+    WindowBounds, WindowOptions,
 };
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -718,7 +717,8 @@ impl Home {
     }
 
     fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        if !self.live || self.update_check_result.is_some() || self.update_install_result.is_some() {
+        if !self.live || self.update_check_result.is_some() || self.update_install_result.is_some()
+        {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -734,9 +734,16 @@ impl Home {
         if self.update_install_result.is_some() {
             return;
         }
-        let Some(info) = &self.update_info else { return };
-        let Some(download_url) = info.download_url.clone().filter(|_| info.available) else { return };
-        let name = info.installer_name.clone().unwrap_or_else(|| "release asset".into());
+        let Some(info) = &self.update_info else {
+            return;
+        };
+        let Some(download_url) = info.download_url.clone().filter(|_| info.available) else {
+            return;
+        };
+        let name = info
+            .installer_name
+            .clone()
+            .unwrap_or_else(|| "release asset".into());
         self.log("Updater", format!("Downloading update from {name}"));
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -753,7 +760,11 @@ impl Home {
             return;
         }
         let token = self.preferences.copilot_token.clone();
-        let providers: Vec<_> = self.ai_providers().iter().map(|provider| provider.id.to_string()).collect();
+        let providers: Vec<_> = self
+            .ai_providers()
+            .iter()
+            .map(|provider| provider.id.to_string())
+            .collect();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(ai_status::get_ai_usage(&providers, &token, force));
@@ -864,7 +875,11 @@ impl Home {
         if !self.live {
             return cx.notify();
         }
-        if self.settings_queue.back().is_some_and(|last| change.replaces(last)) {
+        if self
+            .settings_queue
+            .back()
+            .is_some_and(|last| change.replaces(last))
+        {
             self.settings_queue.pop_back();
         }
         self.settings_queue.push_back(change);
@@ -877,7 +892,9 @@ impl Home {
         if self.settings_result.is_some() {
             return;
         }
-        let Some(change) = self.settings_queue.pop_front() else { return };
+        let Some(change) = self.settings_queue.pop_front() else {
+            return;
+        };
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let result = settings::path()
@@ -910,7 +927,10 @@ impl Home {
     fn choose_location(&mut self, place: String, cx: &mut Context<Self>) {
         self.location_matches.clear();
         self.location_error.clear();
-        self.ui.settings.location.update(cx, |input, cx| input.set_text(&place, cx));
+        self.ui
+            .settings
+            .location
+            .update(cx, |input, cx| input.set_text(&place, cx));
         self.save_setting(settings::Change::ClockLocation(place), cx);
     }
 
@@ -936,7 +956,10 @@ impl Home {
         if let (Next | Previous, Some(song)) = (command, &self.media_snapshot) {
             self.media_skip = Some((song.key(), Instant::now() + Duration::from_secs(4)));
         }
-        let sent = self.media_job.as_ref().is_some_and(|job| job.commands.send(command).is_ok());
+        let sent = self
+            .media_job
+            .as_ref()
+            .is_some_and(|job| job.commands.send(command).is_ok());
         if !sent {
             self.media_done(command, Err("OS media listener is not running".into()));
         }
@@ -973,7 +996,8 @@ impl Home {
             media::Update::Done(command, result) => return self.media_done(command, result),
         };
         let playing = snapshot.as_ref().map(|snapshot| snapshot.playing);
-        self.scenes.set_media((playing.is_some(), playing.unwrap_or(false)));
+        self.scenes
+            .set_media((playing.is_some(), playing.unwrap_or(false)));
         // After a skip, players keep reporting the old song for a moment.
         let old = self.media_skip.as_ref().is_some_and(|(song, until)| {
             Instant::now() < *until && snapshot.as_ref().is_some_and(|now| now.key() == *song)
@@ -1073,7 +1097,6 @@ impl Home {
         });
         self.plugin_image_updates = Some(rx);
     }
-
 }
 
 impl Render for Home {
@@ -1118,7 +1141,8 @@ impl Home {
         );
         if let Some(rx) = &self.audio_updates {
             while let Ok(frame) = rx.try_recv() {
-                self.ui.settings.audio_error = frame.error.clone().filter(|error| !error.is_empty());
+                self.ui.settings.audio_error =
+                    frame.error.clone().filter(|error| !error.is_empty());
                 self.audio_frame = Some(frame);
             }
         }
@@ -1130,8 +1154,9 @@ impl Home {
             self.speed_updates = None;
             self.speed_progress = None;
         }
-        let youtube_visible =
-            self.shown && self.youtube_job.is_some() && matches!(self.page, Page::YouTube | Page::Home);
+        let youtube_visible = self.shown
+            && self.youtube_job.is_some()
+            && matches!(self.page, Page::YouTube | Page::Home);
         if self.youtube_visible != youtube_visible {
             self.youtube_visible = youtube_visible;
             if let Some(job) = &self.youtube_job {
@@ -1146,7 +1171,11 @@ impl Home {
                 self.snapshot = Some(snapshot);
             }
         }
-        let updates: Vec<_> = self.media_job.iter().flat_map(|job| job.updates.try_iter()).collect();
+        let updates: Vec<_> = self
+            .media_job
+            .iter()
+            .flat_map(|job| job.updates.try_iter())
+            .collect();
         for update in updates {
             self.media_update(update);
         }
@@ -1190,7 +1219,13 @@ impl Home {
             match result {
                 Ok(info) => {
                     if let Some(version) = info.latest_version.as_ref().filter(|_| info.available) {
-                        self.log("Updater", format!("Update available: {version} (current {})", info.current_version));
+                        self.log(
+                            "Updater",
+                            format!(
+                                "Update available: {version} (current {})",
+                                info.current_version
+                            ),
+                        );
                         self.update_prompt = std::mem::take(&mut self.update_ask)
                             && self.preferences.show_update_popups
                             && self.preferences.skipped_update_version.as_ref() != Some(version);
@@ -1333,7 +1368,10 @@ impl Home {
                 match update {
                     spotify::Update::Status(Ok(status)) => self.spotify_status_arrived(status),
                     spotify::Update::Status(Err(error)) => {
-                        self.log_error("Spotify", format!("Failed to fetch Spotify status: {error}"));
+                        self.log_error(
+                            "Spotify",
+                            format!("Failed to fetch Spotify status: {error}"),
+                        );
                         self.spotify_message = error;
                     }
                     spotify::Update::Preview(song) => self.spotify_preview_arrived(song),
@@ -1393,7 +1431,10 @@ impl Home {
             match result {
                 Ok(status) => self.teams_setup_status = status,
                 Err(error) => {
-                    self.log_error("Teams", format!("Failed to enable the Teams integration: {error}"));
+                    self.log_error(
+                        "Teams",
+                        format!("Failed to enable the Teams integration: {error}"),
+                    );
                     self.ui.settings.teams_error = Some(error);
                 }
             }
@@ -1408,12 +1449,18 @@ impl Home {
                 Ok(places) if places.is_empty() => {
                     self.location_error = "No matching place. Try a city name.".into();
                 }
-                Ok(places) if places.len() == 1 => self.choose_location(places[0].display_name(), cx),
+                Ok(places) if places.len() == 1 => {
+                    self.choose_location(places[0].display_name(), cx)
+                }
                 Ok(places) => self.location_matches = places,
                 Err(error) => self.location_error = error,
             }
         }
-        if let Some(result) = self.settings_result.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some(result) = self
+            .settings_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
             self.settings_result = None;
             if let Err(error) = result {
                 self.log_error("Settings", format!("Failed to save preferences: {error}"));
@@ -1429,19 +1476,29 @@ impl Home {
             }
             self.write_settings();
         }
-        if let Some(result) = self.autostart_result.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some(result) = self
+            .autostart_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
             self.autostart_result = None;
             match result {
                 Ok(enabled) => {
                     self.autostart_enabled = Some(enabled);
-                    self.log("Settings", if enabled {
-                        "Enabled start on computer sign-in"
-                    } else {
-                        "Disabled start on computer sign-in"
-                    });
+                    self.log(
+                        "Settings",
+                        if enabled {
+                            "Enabled start on computer sign-in"
+                        } else {
+                            "Disabled start on computer sign-in"
+                        },
+                    );
                 }
                 Err(error) => {
-                    self.log_error("Settings", format!("Failed to update start on boot: {error}"));
+                    self.log_error(
+                        "Settings",
+                        format!("Failed to update start on boot: {error}"),
+                    );
                     self.ui.settings.error = Some(error);
                 }
             }
@@ -1534,24 +1591,23 @@ impl Home {
                                 .is_some_and(|status| status.is_playing));
                     if !view.shown {
                         Duration::from_secs(1)
-                    } else if home_wave_active
-                        || (cfg!(target_os = "linux") && view.websites.any())
+                    } else if home_wave_active || (cfg!(target_os = "linux") && view.websites.any())
                     {
                         Duration::from_millis(16)
                     } else if view.audio_capture_active
                         || view.preferences.scene_background != "off"
-                        && matches!(
-                            view.page,
-                            Page::Home
-                                | Page::Performance
-                                | Page::Weather
-                                | Page::Media
-                                | Page::Editor
-                                | Page::Teams
-                                | Page::YouTube
-                                | Page::Spotify
-                                | Page::Plugin(_)
-                        )
+                            && matches!(
+                                view.page,
+                                Page::Home
+                                    | Page::Performance
+                                    | Page::Weather
+                                    | Page::Media
+                                    | Page::Editor
+                                    | Page::Teams
+                                    | Page::YouTube
+                                    | Page::Spotify
+                                    | Page::Plugin(_)
+                            )
                     {
                         Duration::from_millis(33)
                     } else {
@@ -1577,23 +1633,29 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> Self {
         let home_hue = Local::now().timestamp_millis().unsigned_abs() as u16 % 360;
-        let youtube_search =
-            cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
+        let youtube_search = cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
         let youtube_playlist_name =
             cx.new(|cx| text_input::TextInput::new("New local playlist", cx));
         cx.subscribe(&youtube_search, |home: &mut Home, input, event, cx| {
-            if matches!(event, text_input::InputEvent::Submitted) && !input.read(cx).text().trim().is_empty() {
+            if matches!(event, text_input::InputEvent::Submitted)
+                && !input.read(cx).text().trim().is_empty()
+            {
                 home.search_youtube(cx);
             }
             cx.notify();
         })
         .detach();
-        cx.subscribe(&youtube_playlist_name, |home: &mut Home, input, event, cx| {
-            if matches!(event, text_input::InputEvent::Submitted) && !input.read(cx).text().trim().is_empty() {
-                home.create_youtube_playlist(cx);
-            }
-            cx.notify();
-        })
+        cx.subscribe(
+            &youtube_playlist_name,
+            |home: &mut Home, input, event, cx| {
+                if matches!(event, text_input::InputEvent::Submitted)
+                    && !input.read(cx).text().trim().is_empty()
+                {
+                    home.create_youtube_playlist(cx);
+                }
+                cx.notify();
+            },
+        )
         .detach();
         let (plugin_tx, plugin_refresh) = mpsc::sync_channel(1);
         if live {
@@ -1620,7 +1682,11 @@ impl Home {
             weather_job: None,
             weather: None,
             weather_status: "Finding location…".into(),
-            plugins: if live { plugins::load_external() } else { Vec::new() },
+            plugins: if live {
+                plugins::load_external()
+            } else {
+                Vec::new()
+            },
             plugin_refresh: live.then_some(plugin_refresh),
             scenes: detection::Scenes::start(live, settings::path().filter(|_| live)),
             scene: "clock".into(),
@@ -1716,7 +1782,10 @@ impl Home {
             }
             home.log("Scenes", "Active scene: clock");
             let place = home.preferences.clock_location.clone();
-            home.ui.settings.location.update(cx, |input, cx| input.set_text(&place, cx));
+            home.ui
+                .settings
+                .location
+                .update(cx, |input, cx| input.set_text(&place, cx));
             home.update_ask = true;
             home.check_for_updates(cx);
         }
@@ -1814,7 +1883,9 @@ async fn keep_window(
     let mut button_hidden = None;
     let mut shown_at = None::<Instant>;
     for tick in 0u64.. {
-        cx.background_executor().timer(Duration::from_millis(if tick == 0 { 0 } else { 100 })).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(if tick == 0 { 0 } else { 100 }))
+            .await;
         let slow = tick % 10 == 0;
         let news = handle.update(cx, |home, window, cx| {
             while let Ok(event) = events.try_recv() {
@@ -1841,10 +1912,17 @@ async fn keep_window(
                 Some(Wish::Quit) | None => {}
             }
             let hide_button = home.tray_available && home.preferences.hide_taskbar_icon;
-            (wish, text_input::typing(window), home.websites.any(), hide_button)
+            (
+                wish,
+                text_input::typing(window),
+                home.websites.any(),
+                hide_button,
+            )
         });
         // Fails while a dialog of the system waits inside the app.
-        let Ok((wish, typing, websites, hide_button)) = news else { continue };
+        let Ok((wish, typing, websites, hide_button)) = news else {
+            continue;
+        };
         focus::set_typing(typing);
         if slow && websites {
             focus::cover(native.key());
@@ -1914,7 +1992,10 @@ impl Home {
             self.leave_settings(cx);
         }
         self.wish = Some(Wish::Show);
-        self.log("Tray", format!("Showed AstroDeck window from tray ({})", self.scene));
+        self.log(
+            "Tray",
+            format!("Showed AstroDeck window from tray ({})", self.scene),
+        );
     }
 }
 
@@ -1936,29 +2017,31 @@ fn main() {
         }
         return;
     };
-    Application::new().with_assets(ui::kit::InlineSvgs).run(move |cx: &mut App| {
-        text_input::bind_keys(cx);
-        #[cfg(windows)]
-        {
-            let (tx, events) = mpsc::channel();
-            let tray = tray::start(&IDENTITY, tx)
-                .map_err(|error| eprintln!("Could not start tray: {error}"))
-                .ok();
-            let window = open_window(cx, tray.is_some());
-            let force_show = std::env::args().any(|argument| argument == "--show");
-            cx.spawn(async move |cx| {
-                let _ = keep_window(window, events, force_show, cx).await;
-                drop(tray);
-                let _ = cx.update(|cx| cx.quit());
-            })
-            .detach();
-        }
-        #[cfg(not(windows))]
-        {
-            open_window(cx, false);
-            cx.activate(true);
-        }
-    });
+    Application::new()
+        .with_assets(ui::kit::InlineSvgs)
+        .run(move |cx: &mut App| {
+            text_input::bind_keys(cx);
+            #[cfg(windows)]
+            {
+                let (tx, events) = mpsc::channel();
+                let tray = tray::start(&IDENTITY, tx)
+                    .map_err(|error| eprintln!("Could not start tray: {error}"))
+                    .ok();
+                let window = open_window(cx, tray.is_some());
+                let force_show = std::env::args().any(|argument| argument == "--show");
+                cx.spawn(async move |cx| {
+                    let _ = keep_window(window, events, force_show, cx).await;
+                    drop(tray);
+                    let _ = cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+            #[cfg(not(windows))]
+            {
+                open_window(cx, false);
+                cx.activate(true);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -1966,7 +2049,8 @@ mod tests {
     use gpui::AppContext;
 
     use super::{
-        format_home_date, home_shader_palette, parse_color, AppPreferences, Home, Page, X11WebViewParent,
+        format_home_date, home_shader_palette, parse_color, AppPreferences, Home, Page,
+        X11WebViewParent,
     };
 
     #[cfg(target_os = "linux")]
@@ -2009,8 +2093,10 @@ mod tests {
 
     #[test]
     fn home_shader_palette_uses_neutral_accent_hue_and_custom_background() {
-        let mut preferences =
-            AppPreferences { clock_digit_color: "#f5f5f7".into(), ..Default::default() };
+        let mut preferences = AppPreferences {
+            clock_digit_color: "#f5f5f7".into(),
+            ..Default::default()
+        };
         assert_ne!(
             home_shader_palette(&preferences, 35),
             home_shader_palette(&preferences, 220)

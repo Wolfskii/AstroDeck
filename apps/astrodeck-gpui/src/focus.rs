@@ -25,7 +25,9 @@ fn window(key: isize) -> HWND {
 }
 
 fn before() -> MutexGuard<'static, Option<HashMap<isize, isize>>> {
-    BEFORE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    BEFORE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Call once with the app's window, on the thread that owns it.
@@ -66,7 +68,11 @@ fn cover_one(target: HWND) {
         let style = GetWindowLongPtrW(target, GWL_EXSTYLE);
         SetWindowLongPtrW(target, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
         // Fails with 0 for the parts of a web view that live in another process.
-        let previous = SetWindowLongPtrW(target, GWLP_WNDPROC, procedure as Procedure as usize as isize);
+        let previous = SetWindowLongPtrW(
+            target,
+            GWLP_WNDPROC,
+            procedure as Procedure as usize as isize,
+        );
         before().get_or_insert_default().insert(key, previous);
     }
 }
@@ -94,7 +100,11 @@ unsafe extern "system" fn procedure(
         let mut before = before();
         let windows = before.get_or_insert_default();
         // The number of a closed window can come back for a new one.
-        let found = if message == WM_NCDESTROY { windows.remove(&key) } else { windows.get(&key).copied() };
+        let found = if message == WM_NCDESTROY {
+            windows.remove(&key)
+        } else {
+            windows.get(&key).copied()
+        };
         found.unwrap_or(0)
     };
     unsafe {
@@ -113,7 +123,8 @@ unsafe extern "system" fn procedure(
 
 fn ours(target: HWND) -> bool {
     let main = MAIN.load(SeqCst);
-    main != 0 && (target.0 as isize == main || unsafe { GetAncestor(target, GA_ROOT) }.0 as isize == main)
+    main != 0
+        && (target.0 as isize == main || unsafe { GetAncestor(target, GA_ROOT) }.0 as isize == main)
 }
 
 fn remember_other() {

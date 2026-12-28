@@ -70,7 +70,11 @@ impl Home {
         let backdrop = &mut self.ui.backdrop;
         match track.art {
             Some(art) => {
-                if backdrop.seen.as_ref().is_some_and(|seen| Arc::ptr_eq(seen, &art)) {
+                if backdrop
+                    .seen
+                    .as_ref()
+                    .is_some_and(|seen| Arc::ptr_eq(seen, &art))
+                {
                     return;
                 }
                 let palette = media::album_palette(&art);
@@ -108,9 +112,15 @@ impl Home {
         let home = self.page == Page::Home;
         let playing = if home { self.home_now_playing() } else { None };
         let (palette, cover) = if !home || playing.as_ref().is_some_and(|playing| playing.playing) {
-            (self.ui.backdrop.colors.clone(), self.ui.backdrop.cover.clone())
+            (
+                self.ui.backdrop.colors.clone(),
+                self.ui.backdrop.cover.clone(),
+            )
         } else {
-            (home_shader_palette(&self.preferences, self.home_hue).to_vec(), None)
+            (
+                home_shader_palette(&self.preferences, self.home_hue).to_vec(),
+                None,
+            )
         };
         let fade = match (home, playing) {
             (true, Some(_)) => 6500,
@@ -149,8 +159,17 @@ impl Home {
             backdrop.sent = look;
         }
         if let Some(worker) = &backdrop.worker {
-            if backdrop.sent.as_ref().is_some_and(|look| look.style == "spectrum") {
-                worker.hear(self.audio_frame.as_ref().filter(|frame| frame.active).map(|frame| frame.bands.to_vec()));
+            if backdrop
+                .sent
+                .as_ref()
+                .is_some_and(|look| look.style == "spectrum")
+            {
+                worker.hear(
+                    self.audio_frame
+                        .as_ref()
+                        .filter(|frame| frame.active)
+                        .map(|frame| frame.bands.to_vec()),
+                );
             }
             if let Some(frame) = worker.take_frame() {
                 if let Some((_, old)) = backdrop.frame.replace(frame) {
@@ -160,7 +179,11 @@ impl Home {
         }
         // A picture of another style, or from before the background was off, is out of date.
         let style = backdrop.sent.as_ref().map(|look| look.style.as_str());
-        if backdrop.frame.as_ref().is_some_and(|(shown, _)| Some(shown.as_str()) != style) {
+        if backdrop
+            .frame
+            .as_ref()
+            .is_some_and(|(shown, _)| Some(shown.as_str()) != style)
+        {
             if let Some((_, old)) = backdrop.frame.take() {
                 cx.drop_image(old, Some(window));
             }

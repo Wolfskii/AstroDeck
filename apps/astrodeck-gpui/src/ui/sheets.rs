@@ -1,8 +1,12 @@
 //! Full-screen lists and dialogs opened from the player: queue, playlists, add to playlist, and
 //! the YouTube Music search and library.
-use super::{glyphs, kit::*, player::Source, player::Track, pointer::*, scroll::*, text::*, SIDE_INSET};
+use super::{
+    glyphs, kit::*, player::Source, player::Track, pointer::*, scroll::*, text::*, SIDE_INSET,
+};
 use crate::{settings, spotify, text_input, youtube, Home, NavTooltip};
-use astrodeck_spotify::spotify::{SpotifyAddPlaylist, SpotifyPlaylist, SpotifyQueueView, TrackPreview};
+use astrodeck_spotify::spotify::{
+    SpotifyAddPlaylist, SpotifyPlaylist, SpotifyQueueView, TrackPreview,
+};
 use astrodeck_youtube::YouTubeSearchTrack;
 use gpui::{
     div, prelude::*, px, rgb, AnyElement, Context, Div, Entity, Hsla, MouseButton, Pixels, Point,
@@ -200,7 +204,12 @@ pub fn field(input: &Entity<TextInput>, cx: &mut Context<Home>) -> Div {
         .child(input.clone())
 }
 
-fn outline_button(id: impl Into<gpui::ElementId>, text: &str, size: f32, weight: f32) -> Stateful<Div> {
+fn outline_button(
+    id: impl Into<gpui::ElementId>,
+    text: &str,
+    size: f32,
+    weight: f32,
+) -> Stateful<Div> {
     div()
         .id(id.into())
         .flex()
@@ -273,10 +282,9 @@ impl Home {
                 if let Some(input) = self.youtube_search.clone() {
                     clear(&input, cx);
                 }
-                let empty = self
-                    .youtube_library
-                    .as_ref()
-                    .is_some_and(|library| library.saved_tracks.is_empty() && library.playlists.is_empty());
+                let empty = self.youtube_library.as_ref().is_some_and(|library| {
+                    library.saved_tracks.is_empty() && library.playlists.is_empty()
+                });
                 if live && empty {
                     self.discover_youtube(self.ui.sheets.discover, cx);
                 }
@@ -307,18 +315,31 @@ impl Home {
 
     /// Fetches the next page of playlists: near the end of the list, or all of them for a search.
     fn more_playlists(&mut self, cx: &mut Context<Self>) {
-        let next = self.spotify_playlists.as_ref().and_then(|page| page.next_offset);
+        let next = self
+            .spotify_playlists
+            .as_ref()
+            .and_then(|page| page.next_offset);
         let Some(next) = next.filter(|_| !self.ui.sheets.playlists_busy && self.live) else {
             return;
         };
-        let searching = !self.ui.sheets.playlist_search.read(cx).text().trim().is_empty();
+        let searching = !self
+            .ui
+            .sheets
+            .playlist_search
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty();
         if searching || remaining(&self.ui.sheets.scroll) <= 320.0 {
             self.ui.sheets.playlists_busy = true;
             self.send_spotify(spotify::Command::Playlists(next), cx);
         }
     }
 
-    pub fn playlists_arrived(&mut self, result: Result<astrodeck_spotify::spotify::SpotifyPlaylistPage, String>) {
+    pub fn playlists_arrived(
+        &mut self,
+        result: Result<astrodeck_spotify::spotify::SpotifyPlaylistPage, String>,
+    ) {
         self.ui.sheets.playlists_busy = false;
         match result {
             Ok(page) => {
@@ -337,7 +358,8 @@ impl Home {
                 }
             }
             Err(error) => {
-                if self.spotify_playlists.is_none() || self.ui.sheets.open == Some(Sheet::Playlists) {
+                if self.spotify_playlists.is_none() || self.ui.sheets.open == Some(Sheet::Playlists)
+                {
                     self.ui.sheets.playlists_error = Some(error);
                 }
             }
@@ -355,7 +377,10 @@ impl Home {
                 }
                 for track in tracks {
                     sheets.next_uid += 1;
-                    sheets.rows.push(QueueRow { uid: sheets.next_uid, track });
+                    sheets.rows.push(QueueRow {
+                        uid: sheets.next_uid,
+                        track,
+                    });
                 }
                 sheets.queue_total = queue.total as usize;
                 if queue.offset == 0 || sheets.queue.is_none() {
@@ -368,12 +393,18 @@ impl Home {
         }
     }
 
-    pub fn add_playlists_arrived(&mut self, track: String, result: Result<Vec<SpotifyAddPlaylist>, String>) {
+    pub fn add_playlists_arrived(
+        &mut self,
+        track: String,
+        result: Result<Vec<SpotifyAddPlaylist>, String>,
+    ) {
         let sheets = &mut self.ui.sheets;
         sheets.add_busy = None;
         match result {
             Ok(items) => {
-                let member = items.iter().any(|item| item.is_current && item.contains_track);
+                let member = items
+                    .iter()
+                    .any(|item| item.is_current && item.contains_track);
                 sheets.member = Some((track.clone(), member));
                 sheets.add_items = Some((track, items));
                 sheets.add_error = None;
@@ -418,7 +449,12 @@ impl Home {
         }
     }
 
-    pub fn sheet_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn sheet_view(
+        &mut self,
+        view: View,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         // The playlist lists are looked up ahead of time, so the menu opens without waiting.
         if self.page == crate::Page::Spotify && self.live {
             let track = self.track(Source::Spotify).id;
@@ -437,7 +473,14 @@ impl Home {
         })
     }
 
-    fn list_sheet(&self, title: &str, subtitle: String, gap: f32, view: View, cx: &mut Context<Self>) -> Div {
+    fn list_sheet(
+        &self,
+        title: &str,
+        subtitle: String,
+        gap: f32,
+        view: View,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .absolute()
             .inset_0()
@@ -468,8 +511,17 @@ impl Home {
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .child(txt(title.to_string()).size(view.fluid(1.8, 3., 2.7)).weight(700.).leading(1.1))
-                            .child(div().mt(px(4.)).child(para(subtitle).size(rem(1.)).color(rgb(SOFT)))),
+                            .child(
+                                txt(title.to_string())
+                                    .size(view.fluid(1.8, 3., 2.7))
+                                    .weight(700.)
+                                    .leading(1.1),
+                            )
+                            .child(
+                                div()
+                                    .mt(px(4.))
+                                    .child(para(subtitle).size(rem(1.)).color(rgb(SOFT))),
+                            ),
                     )
                     .child(
                         outline_button("sheet-close", "Close", rem(1.), 650.)
@@ -480,7 +532,14 @@ impl Home {
             )
     }
 
-    fn square_art(&self, image: Option<Arc<RenderImage>>, size: f32, radius: f32, back: u32, note: &str) -> Div {
+    fn square_art(
+        &self,
+        image: Option<Arc<RenderImage>>,
+        size: f32,
+        radius: f32,
+        back: u32,
+        note: &str,
+    ) -> Div {
         match image {
             Some(image) => cover(&image, radius).size(px(size)).flex_none(),
             None => div()
@@ -539,11 +598,27 @@ impl Home {
             .flex_1()
             .min_w_0()
             .gap(px(4.))
-            .child(txt(name.to_string()).family(family).size(rem(1.08)).weight(700.).color(color))
-            .child(txt(artist.unwrap_or("").to_string()).family(family).size(rem(0.95)).color(rgb(MUTED)))
+            .child(
+                txt(name.to_string())
+                    .family(family)
+                    .size(rem(1.08))
+                    .weight(700.)
+                    .color(color),
+            )
+            .child(
+                txt(artist.unwrap_or("").to_string())
+                    .family(family)
+                    .size(rem(0.95))
+                    .color(rgb(MUTED)),
+            )
     }
 
-    fn queue_sheet(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn queue_sheet(
+        &mut self,
+        view: View,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // A new track moves the queue along, so show it again.
         let playing = self.track(Source::Spotify).id;
         let sheets = &self.ui.sheets;
@@ -559,7 +634,10 @@ impl Home {
         // Holding a dragged row near the top or bottom edge scrolls the list under it.
         if let Some(drag) = &self.ui.sheets.drag {
             let handle = &self.ui.sheets.scroll;
-            let (top, bottom) = (f32::from(handle.bounds().top()), f32::from(handle.bounds().bottom()));
+            let (top, bottom) = (
+                f32::from(handle.bounds().top()),
+                f32::from(handle.bounds().bottom()),
+            );
             let step = if drag.pointer < top + 72.0 {
                 14.0
             } else if drag.pointer > bottom - 72.0 {
@@ -581,7 +659,9 @@ impl Home {
         let editable = queue.as_ref().is_some_and(|queue| queue.editable);
         let mut subtitle = match queue.as_ref().and_then(|queue| queue.context_name.clone()) {
             Some(name) => format!("Playing from {name}"),
-            None if total > 0 => format!("{total} track{} up next", if total == 1 { "" } else { "s" }),
+            None if total > 0 => {
+                format!("{total} track{} up next", if total == 1 { "" } else { "s" })
+            }
             None => "What plays next".into(),
         };
         if editable && self.ui.sheets.rows.len() > 1 {
@@ -604,10 +684,20 @@ impl Home {
 
         let section = |text: String| {
             div().flex_none().mt(px(12.)).mb(px(2.)).child(
-                txt(text.to_uppercase()).size(rem(0.95)).weight(700.).spacing(0.04).color(rgb(MUTED)),
+                txt(text.to_uppercase())
+                    .size(rem(0.95))
+                    .weight(700.)
+                    .spacing(0.04)
+                    .color(rgb(MUTED)),
             )
         };
-        let mut list = div().id("queue-list").flex().flex_col().gap(px(8.)).pr(px(16.)).pb(px(20.));
+        let mut list = div()
+            .id("queue-list")
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pr(px(16.))
+            .pb(px(20.));
         if let Some(current) = &queue.current {
             let art = self.web_image(current.cover_art_url.as_deref());
             list = list.child(section("Now playing".into())).child(
@@ -624,11 +714,24 @@ impl Home {
                     .rounded(px(14.))
                     .bg(rgb(0x1c1c1c))
                     .child(self.square_art(art, 56., 8., 0x2a2a2a, "♪"))
-                    .child(Self::queue_copy(&current.track_name, current.artist_name.as_deref(), false, rgb(0x1ed760).into()))
-                    .children(current.duration_ms.map(|ms| flat(clock_time(ms)).size(rem(0.95)).color(rgb(MUTED)))),
+                    .child(Self::queue_copy(
+                        &current.track_name,
+                        current.artist_name.as_deref(),
+                        false,
+                        rgb(0x1ed760).into(),
+                    ))
+                    .children(
+                        current
+                            .duration_ms
+                            .map(|ms| flat(clock_time(ms)).size(rem(0.95)).color(rgb(MUTED))),
+                    ),
             );
         }
-        list = list.child(section(if total > 0 { format!("Next up · {total}") } else { "Next up".into() }));
+        list = list.child(section(if total > 0 {
+            format!("Next up · {total}")
+        } else {
+            "Next up".into()
+        }));
         if self.ui.sheets.rows.is_empty() {
             list = list.child(status("Nothing is queued after this track.".into(), SOFT));
         }
@@ -645,7 +748,12 @@ impl Home {
                     } else {
                         0.0
                     };
-                    let shift = self.ui.sheets.shifts.entry(row.uid).or_insert(Transition::new(0.0));
+                    let shift = self
+                        .ui
+                        .sheets
+                        .shifts
+                        .entry(row.uid)
+                        .or_insert(Transition::new(0.0));
                     shift.set(target, Duration::from_millis(160));
                     shift.value()
                 }
@@ -657,18 +765,32 @@ impl Home {
         if self.ui.sheets.queue_more {
             list = list.child(
                 div().flex_none().mt(px(8.)).mb(px(4.)).p(px(18.)).child(
-                    para("Loading more tracks…").weight(650.).center().color(rgb(SOFT)),
+                    para("Loading more tracks…")
+                        .weight(650.)
+                        .center()
+                        .color(rgb(SOFT)),
                 ),
             );
         } else if self.ui.sheets.rows.len() < total {
             let left = total - self.ui.sheets.rows.len();
             list = list.child(
-                div().flex().flex_none().justify_center().mt(px(8.)).mb(px(4.)).child(
-                    outline_button("queue-more", &format!("Show more ({left} more)"), rem(1.), 650.)
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .mt(px(8.))
+                    .mb(px(4.))
+                    .child(
+                        outline_button(
+                            "queue-more",
+                            &format!("Show more ({left} more)"),
+                            rem(1.),
+                            650.,
+                        )
                         .h(px(52.))
                         .px(px(18.))
                         .on_click(cx.listener(|home, _, _, cx| home.load_more_queue(cx))),
-                ),
+                    ),
             );
         }
         let handle = self.ui.sheets.scroll.clone();
@@ -690,7 +812,16 @@ impl Home {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn queue_row(&self, index: usize, row: QueueRow, art: Option<Arc<RenderImage>>, editable: bool, held: bool, shift: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn queue_row(
+        &self,
+        index: usize,
+        row: QueueRow,
+        art: Option<Arc<RenderImage>>,
+        editable: bool,
+        held: bool,
+        shift: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let sheets = &self.ui.sheets;
         let busy = sheets.busy_row;
         let tool = |id: (&'static str, usize), svg: &'static str, title: &'static str| {
@@ -730,20 +861,24 @@ impl Home {
             .bg(rgb(if held { 0x2a2a2a } else { 0x1c1c1c }))
             .when(held, |row| row.shadow(vec![shadow(14., 30., black(0.5))]))
             .when(editable, |view| {
-                view.child(tool(("queue-handle", index), glyphs::DRAG, "Drag to move").cursor_grab().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |home, event: &gpui::MouseDownEvent, _, cx| {
-                        let y = f32::from(event.position.y);
-                        home.ui.sheets.shifts.clear();
-                        home.ui.sheets.drag = Some(Drag {
-                            index,
-                            start: y,
-                            pointer: y,
-                            start_scroll: -f32::from(home.ui.sheets.scroll.offset().y),
-                        });
-                        cx.notify();
-                    }),
-                ))
+                view.child(
+                    tool(("queue-handle", index), glyphs::DRAG, "Drag to move")
+                        .cursor_grab()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |home, event: &gpui::MouseDownEvent, _, cx| {
+                                let y = f32::from(event.position.y);
+                                home.ui.sheets.shifts.clear();
+                                home.ui.sheets.drag = Some(Drag {
+                                    index,
+                                    start: y,
+                                    pointer: y,
+                                    start_scroll: -f32::from(home.ui.sheets.scroll.offset().y),
+                                });
+                                cx.notify();
+                            }),
+                        ),
+                )
             })
             .child(
                 div()
@@ -764,26 +899,41 @@ impl Home {
                             .on_click(cx.listener(move |home, _, _, cx| {
                                 home.ui.sheets.busy_row = Some(uid);
                                 home.ui.sheets.waiting = Some(Waiting::PlayQueueRow);
-                                home.send_spotify(spotify::Command::QueuePlay(index, id.clone(), 0), cx);
+                                home.send_spotify(
+                                    spotify::Command::QueuePlay(index, id.clone(), 0),
+                                    cx,
+                                );
                             }))
                     })
                     .when(editable, |track| {
-                        track.tooltip(|_, cx| cx.new(|_| NavTooltip("Play this track now".into())).into())
+                        track.tooltip(|_, cx| {
+                            cx.new(|_| NavTooltip("Play this track now".into())).into()
+                        })
                     })
                     .child(self.square_art(art, 56., 8., 0x2a2a2a, "♪"))
-                    .child(Self::queue_copy(&row.track.track_name, row.track.artist_name.as_deref(), true, rgb(0xf8fafc).into()))
+                    .child(Self::queue_copy(
+                        &row.track.track_name,
+                        row.track.artist_name.as_deref(),
+                        true,
+                        rgb(0xf8fafc).into(),
+                    ))
                     .child(flat(time).family("Arial").size(rem(0.95)).color(rgb(MUTED))),
             )
             .when(editable, |view| {
                 let id = row.track.item_id.clone();
-                view.child(tool(("queue-remove", index), glyphs::CLOSE, "Remove from queue").cursor_pointer().on_click(
-                    cx.listener(move |home, _, _, cx| {
-                        let sheets = &mut home.ui.sheets;
-                        sheets.rows.retain(|row| row.uid != uid);
-                        sheets.queue_total = sheets.queue_total.saturating_sub(1);
-                        home.send_spotify(spotify::Command::QueueRemove(index, id.clone(), 0), cx);
-                    }),
-                ))
+                view.child(
+                    tool(("queue-remove", index), glyphs::CLOSE, "Remove from queue")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |home, _, _, cx| {
+                            let sheets = &mut home.ui.sheets;
+                            sheets.rows.retain(|row| row.uid != uid);
+                            sheets.queue_total = sheets.queue_total.saturating_sub(1);
+                            home.send_spotify(
+                                spotify::Command::QueueRemove(index, id.clone(), 0),
+                                cx,
+                            );
+                        })),
+                )
             });
         if held {
             gpui::deferred(view).into_any_element()
@@ -795,14 +945,31 @@ impl Home {
     // ---- Playlists ----
 
     fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
-        let pinned = !self.preferences.pinned_playlists.iter().any(|pin| pin == id);
-        self.save_setting(settings::Change::PinPlaylist { id: id.to_string(), pinned }, cx);
+        let pinned = !self
+            .preferences
+            .pinned_playlists
+            .iter()
+            .any(|pin| pin == id);
+        self.save_setting(
+            settings::Change::PinPlaylist {
+                id: id.to_string(),
+                pinned,
+            },
+            cx,
+        );
     }
 
     fn playlist_sheet(&mut self, view: View, cx: &mut Context<Self>) -> AnyElement {
         self.more_playlists(cx);
         let total = self.spotify_playlists.as_ref().map_or(0, |page| page.total);
-        let query = self.ui.sheets.playlist_search.read(cx).text().trim().to_lowercase();
+        let query = self
+            .ui
+            .sheets
+            .playlist_search
+            .read(cx)
+            .text()
+            .trim()
+            .to_lowercase();
         let playlists: Vec<SpotifyPlaylist> = self
             .spotify_playlists
             .iter()
@@ -810,7 +977,10 @@ impl Home {
             .filter(|playlist| {
                 query.is_empty()
                     || playlist.name.to_lowercase().contains(&query)
-                    || playlist.owner_name.as_ref().is_some_and(|owner| owner.to_lowercase().contains(&query))
+                    || playlist
+                        .owner_name
+                        .as_ref()
+                        .is_some_and(|owner| owner.to_lowercase().contains(&query))
             })
             .cloned()
             .collect();
@@ -823,9 +993,20 @@ impl Home {
         let busy = self.ui.sheets.playlists_busy;
         let error = self.ui.sheets.playlists_error.clone();
         let search = self.ui.sheets.playlist_search.clone();
-        let status = |text: String, color: u32| div().flex_none().mt(px(12.)).child(para(text).color(rgb(color)));
+        let status = |text: String, color: u32| {
+            div()
+                .flex_none()
+                .mt(px(12.))
+                .child(para(text).color(rgb(color)))
+        };
         let sheet = self
-            .list_sheet("Playlists", format!("{count} · Press and hold a playlist to pin it"), 20., view, cx)
+            .list_sheet(
+                "Playlists",
+                format!("{count} · Press and hold a playlist to pin it"),
+                20.,
+                view,
+                cx,
+            )
             .child(
                 field(&search, cx)
                     .flex_none()
@@ -861,26 +1042,42 @@ impl Home {
             };
             return sheet.child(status(text.into(), SOFT)).into_any_element();
         }
-        let bar = if overflows(&self.ui.sheets.scroll) { 15.0 } else { 0.0 };
+        let bar = if overflows(&self.ui.sheets.scroll) {
+            15.0
+        } else {
+            0.0
+        };
         let width = view.w - (SIDE_INSET + 12.0) - 32.0 - bar - 16.0;
         let columns = (((width + 18.0) / 238.0).floor()).max(1.0);
         let card = (width - (columns - 1.0) * 18.0) / columns;
         let current = self.track(Source::Spotify).playlist;
-        let mut grid = div()
-            .grid()
-            .grid_cols(columns as u16)
-            .gap(px(18.));
+        let mut grid = div().grid().grid_cols(columns as u16).gap(px(18.));
         for (index, playlist) in playlists.into_iter().enumerate() {
             let playing = current.as_ref() == Some(&playlist.id);
             grid = grid.child(self.playlist_card(index, playlist, card, playing, cx));
         }
-        let mut list = div().id("playlist-list").pr(px(16.)).pb(px(20.)).child(grid);
+        let mut list = div()
+            .id("playlist-list")
+            .pr(px(16.))
+            .pb(px(20.))
+            .child(grid);
         if busy && known {
-            let text = if query.is_empty() { "Loading more playlists…" } else { "Searching all playlists…" };
-            let more = self.spotify_playlists.as_ref().is_some_and(|page| page.next_offset.is_some());
+            let text = if query.is_empty() {
+                "Loading more playlists…"
+            } else {
+                "Searching all playlists…"
+            };
+            let more = self
+                .spotify_playlists
+                .as_ref()
+                .is_some_and(|page| page.next_offset.is_some());
             if more {
                 list = list.child(
-                    div().mt(px(26.)).mb(px(4.)).p(px(18.)).child(para(text).weight(650.).center().color(rgb(SOFT))),
+                    div()
+                        .mt(px(26.))
+                        .mb(px(4.))
+                        .p(px(18.))
+                        .child(para(text).weight(650.).center().color(rgb(SOFT))),
                 );
             }
         }
@@ -891,15 +1088,29 @@ impl Home {
             .into_any_element()
     }
 
-    fn playlist_card(&mut self, index: usize, playlist: SpotifyPlaylist, width: f32, playing: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn playlist_card(
+        &mut self,
+        index: usize,
+        playlist: SpotifyPlaylist,
+        width: f32,
+        playing: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let art = self.web_image(playlist.image_url.as_deref());
         let size = width - 26.0;
         let starting = self.ui.sheets.playing_playlist.as_ref() == Some(&playlist.id);
         let pinned = self.preferences.pinned_playlists.contains(&playlist.id);
-        let (hold_id, click_id, uri, pin_id) =
-            (playlist.id.clone(), playlist.id.clone(), playlist.uri.clone(), playlist.id.clone());
+        let (hold_id, click_id, uri, pin_id) = (
+            playlist.id.clone(),
+            playlist.id.clone(),
+            playlist.uri.clone(),
+            playlist.id.clone(),
+        );
         let right_id = playlist.id.clone();
-        let owner = playlist.owner_name.as_ref().map_or(String::new(), |owner| format!("{owner} · "));
+        let owner = playlist
+            .owner_name
+            .as_ref()
+            .map_or(String::new(), |owner| format!("{owner} · "));
         let plural = if playlist.track_count == 1 { "" } else { "s" };
         div()
             .relative()
@@ -915,10 +1126,16 @@ impl Home {
                     .min_h(px(300.))
                     .p(px(12.))
                     .border_1()
-                    .border_color(if playing { alpha(GREEN, 0.8) } else { white(0.08) })
+                    .border_color(if playing {
+                        alpha(GREEN, 0.8)
+                    } else {
+                        white(0.08)
+                    })
                     .rounded(px(16.))
                     .bg(rgb(0x1c1c1c))
-                    .when(playing, |card| card.shadow(vec![spread(0., 0., 2., alpha(GREEN, 0.16))]))
+                    .when(playing, |card| {
+                        card.shadow(vec![spread(0., 0., 2., alpha(GREEN, 0.16))])
+                    })
                     .when(!starting, |card| {
                         card.cursor_pointer()
                             .hover(|style| style.bg(rgb(0x262626)).border_color(white(0.18)))
@@ -961,7 +1178,11 @@ impl Home {
                             })
                             .when(playing, |art| {
                                 let bar = |height: f32| {
-                                    div().w(px(2.)).h(px(height)).rounded(px(1.)).bg(rgb(0x071b0d))
+                                    div()
+                                        .w(px(2.))
+                                        .h(px(height))
+                                        .rounded(px(1.))
+                                        .bg(rgb(0x071b0d))
                                 };
                                 art.child(
                                     div()
@@ -985,7 +1206,12 @@ impl Home {
                                                 .child(bar(13.))
                                                 .child(bar(10.)),
                                         )
-                                        .child(label("Now playing").size(rem(0.8)).weight(800.).color(rgb(0x071b0d))),
+                                        .child(
+                                            label("Now playing")
+                                                .size(rem(0.8))
+                                                .weight(800.)
+                                                .color(rgb(0x071b0d)),
+                                        ),
                                 )
                             }),
                     )
@@ -997,8 +1223,19 @@ impl Home {
                             .gap(px(8.))
                             .min_w_0()
                             .min_h(px(3.8 * 13.333))
-                            .child(para(playlist.name.clone()).family("Arial").clamp(2).size(rem(1.15)).weight(700.).leading(1.25))
-                            .child(label(format!("{owner}{} track{plural}", playlist.track_count)).size(rem(0.95)).color(rgb(MUTED))),
+                            .child(
+                                para(playlist.name.clone())
+                                    .family("Arial")
+                                    .clamp(2)
+                                    .size(rem(1.15))
+                                    .weight(700.)
+                                    .leading(1.25),
+                            )
+                            .child(
+                                label(format!("{owner}{} track{plural}", playlist.track_count))
+                                    .size(rem(0.95))
+                                    .color(rgb(MUTED)),
+                            ),
                     )
                     .when(starting, |card| {
                         card.child(
@@ -1009,7 +1246,13 @@ impl Home {
                                     .py(px(10.))
                                     .rounded(px(10.))
                                     .bg(alpha(0x22c55e, 0.1))
-                                    .child(label("Starting…").weight(700.).size(13.333).center().color(rgb(0x22c55e))),
+                                    .child(
+                                        label("Starting…")
+                                            .weight(700.)
+                                            .size(13.333)
+                                            .center()
+                                            .color(rgb(0x22c55e)),
+                                    ),
                             ),
                         )
                     }),
@@ -1031,7 +1274,11 @@ impl Home {
                         .occlude()
                         .tooltip(|_, cx| cx.new(|_| NavTooltip("Unpin".into())).into())
                         .on_click(cx.listener(move |home, _, _, cx| home.toggle_pin(&pin_id, cx)))
-                        .child(icon(glyphs::PIN, 24.).color(rgb(0x04130a)).turned(35. / 360.)),
+                        .child(
+                            icon(glyphs::PIN, 24.)
+                                .color(rgb(0x04130a))
+                                .turned(35. / 360.),
+                        ),
                 )
             })
             .into_any_element()
@@ -1039,14 +1286,26 @@ impl Home {
 
     /// Pressing and holding a card for 0.6 s pins the playlist.
     fn start_hold(&mut self, id: String, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.ui.sheets.hold = Some(Hold { id: id.clone(), at, pinned: false });
+        self.ui.sheets.hold = Some(Hold {
+            id: id.clone(),
+            at,
+            pinned: false,
+        });
         let started = Instant::now();
         cx.spawn(async move |home, cx| {
-            cx.background_executor().timer(Duration::from_millis(600)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
             let _ = home.update(cx, |home, cx| {
                 let pressed = PRESSED.load(std::sync::atomic::Ordering::Relaxed);
-                let Some(hold) = &mut home.ui.sheets.hold else { return };
-                if hold.id == id && !hold.pinned && pressed && started.elapsed() < Duration::from_secs(2) {
+                let Some(hold) = &mut home.ui.sheets.hold else {
+                    return;
+                };
+                if hold.id == id
+                    && !hold.pinned
+                    && pressed
+                    && started.elapsed() < Duration::from_secs(2)
+                {
                     hold.pinned = true;
                     home.toggle_pin(&id, cx);
                 }
@@ -1070,8 +1329,12 @@ impl Home {
     fn add_choices(&self, source: Source, track: Option<&str>) -> Option<Vec<AddItem>> {
         match source {
             Source::Spotify => {
-                let (_, items) =
-                    self.ui.sheets.add_items.as_ref().filter(|(id, _)| Some(id.as_str()) == track)?;
+                let (_, items) = self
+                    .ui
+                    .sheets
+                    .add_items
+                    .as_ref()
+                    .filter(|(id, _)| Some(id.as_str()) == track)?;
                 Some(
                     items
                         .iter()
@@ -1098,7 +1361,8 @@ impl Home {
                         name: playlist.name.clone(),
                         image: None,
                         count: playlist.track_ids.len(),
-                        contains: track.is_some_and(|track| playlist.track_ids.iter().any(|id| id == track)),
+                        contains: track
+                            .is_some_and(|track| playlist.track_ids.iter().any(|id| id == track)),
                         current: current.as_ref() == Some(&playlist.id),
                     })
                     .collect();
@@ -1120,15 +1384,25 @@ impl Home {
         })
     }
 
-    fn toggle_membership(&mut self, source: Source, playlist: String, add: bool, cx: &mut Context<Self>) {
-        let Some(track) = self.track(source).id else { return };
+    fn toggle_membership(
+        &mut self,
+        source: Source,
+        playlist: String,
+        add: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(track) = self.track(source).id else {
+            return;
+        };
         if self.ui.sheets.add_busy.is_some() {
             return;
         }
         self.ui.sheets.add_busy = Some(playlist.clone());
         self.ui.sheets.add_error = None;
         match source {
-            Source::Spotify => self.send_spotify(spotify::Command::SetPlaylistTrack(playlist, track, add), cx),
+            Source::Spotify => {
+                self.send_spotify(spotify::Command::SetPlaylistTrack(playlist, track, add), cx)
+            }
             _ if add => {
                 if let Some(current) = self.youtube_current() {
                     self.send_youtube(youtube::Command::AddToPlaylist(playlist, current), cx);
@@ -1140,7 +1414,9 @@ impl Home {
 
     fn create_from_menu(&mut self, cx: &mut Context<Self>) {
         let name = self.ui.sheets.add_name.read(cx).text().trim().to_string();
-        let Some(Sheet::Add(source)) = self.ui.sheets.open else { return };
+        let Some(Sheet::Add(source)) = self.ui.sheets.open else {
+            return;
+        };
         if name.is_empty() || self.ui.sheets.add_busy.is_some() {
             return;
         }
@@ -1166,14 +1442,24 @@ impl Home {
         let choices = self.add_choices(source, track.as_deref());
         let waiting = choices.is_none();
         let choices = choices.unwrap_or_default();
-        let query = self.ui.sheets.add_search.read(cx).text().trim().to_lowercase();
+        let query = self
+            .ui
+            .sheets
+            .add_search
+            .read(cx)
+            .text()
+            .trim()
+            .to_lowercase();
         let (saved, rest): (Vec<_>, Vec<_>) = choices
             .into_iter()
             .filter(|item| query.is_empty() || item.name.to_lowercase().contains(&query))
             .partition(|item| item.contains);
         let error = self.ui.sheets.add_error.clone();
         let empty = saved.is_empty() && rest.is_empty();
-        let (search, name) = (self.ui.sheets.add_search.clone(), self.ui.sheets.add_name.clone());
+        let (search, name) = (
+            self.ui.sheets.add_search.clone(),
+            self.ui.sheets.add_name.clone(),
+        );
         let input = |input: &Entity<TextInput>, cx: &mut Context<Self>| {
             field(input, cx)
                 .h(px(52.))
@@ -1237,7 +1523,12 @@ impl Home {
                             .rounded(px(12.))
                             .bg(rgb(GREEN))
                             .cursor_pointer()
-                            .child(label("Create").size(13.333).weight(700.).color(rgb(0x071b0d)))
+                            .child(
+                                label("Create")
+                                    .size(13.333)
+                                    .weight(700.)
+                                    .color(rgb(0x071b0d)),
+                            )
                             .on_click(cx.listener(|home, _, _, cx| home.create_from_menu(cx))),
                     )
                     .into_any_element()
@@ -1272,30 +1563,60 @@ impl Home {
                     .child(label("New playlist").size(rem(1.05)).weight(750.))
                     .into_any_element()
             });
-        let status = |text: String, color: u32| div().flex_none().mt(px(8.)).child(para(text).color(rgb(color)));
+        let status = |text: String, color: u32| {
+            div()
+                .flex_none()
+                .mt(px(8.))
+                .child(para(text).color(rgb(color)))
+        };
         if waiting && error.is_none() {
             sheet = sheet.child(status("Loading your playlists…".into(), SOFT));
         } else if let (true, Some(error)) = (empty, error.clone()) {
             sheet = sheet.child(status(error, ERROR));
         } else if empty {
-            sheet = sheet.child(status("No playlists yet. Create one to save this song.".into(), SOFT));
+            sheet = sheet.child(status(
+                "No playlists yet. Create one to save this song.".into(),
+                SOFT,
+            ));
         } else {
             let heading = |text: &str| {
                 div().flex_none().child(
-                    txt(text.to_uppercase()).size(rem(0.82)).weight(800.).spacing(0.06).color(rgb(0xb3b3b3)),
+                    txt(text.to_uppercase())
+                        .size(rem(0.82))
+                        .weight(800.)
+                        .spacing(0.06)
+                        .color(rgb(0xb3b3b3)),
                 )
             };
-            let bar = if overflows(&self.ui.sheets.scroll) { 15.0 } else { 0.0 };
+            let bar = if overflows(&self.ui.sheets.scroll) {
+                15.0
+            } else {
+                0.0
+            };
             let room = inner - 8.0 - bar;
             let columns = ((room + 14.0) / 354.0).floor().max(1.0) as u16;
-            let title = if saved.is_empty() { "Playlists" } else { "Your playlists" };
-            let mut list = div().id("add-list").flex().flex_col().gap(px(12.)).pr(px(8.));
+            let title = if saved.is_empty() {
+                "Playlists"
+            } else {
+                "Your playlists"
+            };
+            let mut list = div()
+                .id("add-list")
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .pr(px(8.));
             list = list.children(error.map(|error| status(error, ERROR)));
             for (heading_text, items) in [("Saved in", saved), (title, rest)] {
                 if items.is_empty() {
                     continue;
                 }
-                let mut grid = div().flex_none().grid().grid_cols(columns).gap_x(px(14.)).gap_y(px(2.));
+                let mut grid = div()
+                    .flex_none()
+                    .grid()
+                    .grid_cols(columns)
+                    .gap_x(px(14.))
+                    .gap_y(px(2.));
                 for item in items {
                     grid = grid.child(self.add_row(source, item, cx));
                 }
@@ -1308,7 +1629,13 @@ impl Home {
     }
 
     /// A dimmed layer that closes the sheet when it is pressed next to the dialog.
-    fn dialog(&self, id: &'static str, dim: f32, sheet: Stateful<Div>, cx: &mut Context<Self>) -> AnyElement {
+    fn dialog(
+        &self,
+        id: &'static str,
+        dim: f32,
+        sheet: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .id(id)
             .absolute()
@@ -1329,7 +1656,11 @@ impl Home {
         let art = self.web_image(item.image.as_deref());
         let add = !item.contains;
         let id = item.id.clone();
-        let now = if item.contains && item.current { " · Now playing" } else { "" };
+        let now = if item.contains && item.current {
+            " · Now playing"
+        } else {
+            ""
+        };
         div()
             .id(SharedString::from(format!("add-{}", item.id)))
             .flex()
@@ -1341,9 +1672,13 @@ impl Home {
             .py(px(10.))
             .rounded(px(12.))
             .cursor_pointer()
-            .when(item.contains && item.current, |row| row.bg(alpha(GREEN, 0.08)))
+            .when(item.contains && item.current, |row| {
+                row.bg(alpha(GREEN, 0.08))
+            })
             .hover(|style| style.bg(rgb(0x1a1a1a)))
-            .on_click(cx.listener(move |home, _, _, cx| home.toggle_membership(source, id.clone(), add, cx)))
+            .on_click(cx.listener(move |home, _, _, cx| {
+                home.toggle_membership(source, id.clone(), add, cx)
+            }))
             .child(match art {
                 Some(image) => cover(&image, 8.).size(px(48.)).flex_none(),
                 None => div()
@@ -1364,7 +1699,11 @@ impl Home {
                     .min_w_0()
                     .gap(px(2.))
                     .child(label(item.name).size(13.333).weight(700.))
-                    .child(label(format!("{} songs{now}", item.count)).size(rem(0.9)).color(rgb(0xb3b3b3))),
+                    .child(
+                        label(format!("{} songs{now}", item.count))
+                            .size(rem(0.9))
+                            .color(rgb(0xb3b3b3)),
+                    ),
             )
             .child(if item.contains {
                 div()
@@ -1377,21 +1716,34 @@ impl Home {
                     .bg(rgb(GREEN))
                     .child(icon(glyphs::CHECK, 20.).color(rgb(0x121212)))
             } else {
-                div().size(px(28.)).flex_none().rounded_full().border_2().border_color(rgb(0x7a7a7a))
+                div()
+                    .size(px(28.))
+                    .flex_none()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rgb(0x7a7a7a))
             })
             .into_any_element()
     }
 
     // ---- YouTube Music ----
 
-    fn play_youtube(&mut self, track: YouTubeSearchTrack, playlist: Option<String>, cx: &mut Context<Self>) {
+    fn play_youtube(
+        &mut self,
+        track: YouTubeSearchTrack,
+        playlist: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.ui.sheets.starting = Some(track.video_id.clone());
         self.send_youtube(youtube::Command::Play(track, playlist), cx);
     }
 
     fn explore_sheet(&mut self, view: View, cx: &mut Context<Self>) -> AnyElement {
         let library = self.youtube_library.clone().unwrap_or_default();
-        let (Some(search), Some(name)) = (self.youtube_search.clone(), self.youtube_playlist_name.clone()) else {
+        let (Some(search), Some(name)) = (
+            self.youtube_search.clone(),
+            self.youtube_playlist_name.clone(),
+        ) else {
             return div().into_any_element();
         };
         let busy = self.youtube_searching;
@@ -1400,7 +1752,10 @@ impl Home {
             .filter(|text| !text.is_empty() && !busy && text != "Working…" && !text.ends_with('…'));
         let width = (view.w - 48.0).min(720.0);
         let selected = self.ui.sheets.discover;
-        let selected_label = DISCOVER.iter().find(|item| item.0 == selected).map_or("", |item| item.1);
+        let selected_label = DISCOVER
+            .iter()
+            .find(|item| item.0 == selected)
+            .map_or("", |item| item.1);
         let menu_open = self.ui.sheets.discover_open;
         let green_edge = |amount: f32| alpha(GREEN, amount);
 
@@ -1463,7 +1818,9 @@ impl Home {
                                     .cursor_pointer()
                                     .text_color(rgb(if active { GREEN } else { 0xe8edf2 }))
                                     .when(active, |item| item.bg(green_edge(0.18)))
-                                    .hover(move |style| style.bg(green_edge(0.18)).text_color(rgb(GREEN)))
+                                    .hover(move |style| {
+                                        style.bg(green_edge(0.18)).text_color(rgb(GREEN))
+                                    })
                                     .on_click(cx.listener(move |home, _, _, cx| {
                                         home.ui.sheets.discover = id;
                                         home.ui.sheets.discover_open = false;
@@ -1481,7 +1838,10 @@ impl Home {
             list = list.child(self.explore_row(index, track, &library.playlists, cx));
         }
         let handle = self.ui.sheets.scroll.clone();
-        let bar = Bar { thumb: rgb(0x8b8b8b).into(), track: rgb(0xfcfcfc).into() };
+        let bar = Bar {
+            thumb: rgb(0x8b8b8b).into(),
+            track: rgb(0xfcfcfc).into(),
+        };
         let named = !name.read(cx).text().trim().is_empty();
         let sheet = div()
             .id("explore-sheet")
@@ -1509,7 +1869,13 @@ impl Home {
                         div()
                             .flex()
                             .flex_col()
-                            .child(txt("GUEST PLAYBACK").size(rem(0.85)).weight(800.).spacing(0.08).color(rgb(GREEN)))
+                            .child(
+                                txt("GUEST PLAYBACK")
+                                    .size(rem(0.85))
+                                    .weight(800.)
+                                    .spacing(0.08)
+                                    .color(rgb(GREEN)),
+                            )
                             .child(txt("YouTube Music").size(rem(1.8)).weight(700.)),
                     )
                     .child(
@@ -1591,11 +1957,13 @@ impl Home {
                                     .bg(rgb(0x090909))
                                     .text_size(px(13.333)),
                             )
-                            .child(small_green("explore-create", "Create").when(named, |button| {
-                                button
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|home, _, _, cx| home.create_youtube_playlist(cx)))
-                            })),
+                            .child(
+                                small_green("explore-create", "Create").when(named, |button| {
+                                    button.cursor_pointer().on_click(cx.listener(
+                                        |home, _, _, cx| home.create_youtube_playlist(cx),
+                                    ))
+                                }),
+                            ),
                     ),
             )
             .children(error.map(|error| div().flex_none().child(para(error).color(rgb(ERROR)))))
@@ -1623,7 +1991,9 @@ impl Home {
         let picked_name = playlists
             .iter()
             .find(|playlist| Some(&playlist.id) == picked.as_ref())
-            .map_or("Add to playlist…".to_string(), |playlist| playlist.name.clone());
+            .map_or("Add to playlist…".to_string(), |playlist| {
+                playlist.name.clone()
+            });
         let open = self.ui.sheets.pick_open.as_ref() == Some(&id);
         let mut row = div()
             .group(group.clone())
@@ -1652,7 +2022,9 @@ impl Home {
                             .gap(px(14.))
                             .min_w_0()
                             .cursor_pointer()
-                            .on_click(cx.listener(move |home, _, _, cx| home.play_youtube(play.clone(), None, cx)))
+                            .on_click(cx.listener(move |home, _, _, cx| {
+                                home.play_youtube(play.clone(), None, cx)
+                            }))
                             .child(match art {
                                 Some(image) => cover(&image, 9.).size(px(64.)).flex_none(),
                                 None => div()
@@ -1676,9 +2048,18 @@ impl Home {
                                     .child(label(artist).size(rem(0.9)).color(rgb(0xaab4c0))),
                             )
                             .child(
-                                div().flex_none().px(px(12.)).py(px(10.)).rounded(px(10.)).bg(alpha(GREEN, 0.14)).child(
-                                    label(if starting { "Starting…" } else { "Play" }).size(13.333).weight(800.).color(rgb(GREEN)),
-                                ),
+                                div()
+                                    .flex_none()
+                                    .px(px(12.))
+                                    .py(px(10.))
+                                    .rounded(px(10.))
+                                    .bg(alpha(GREEN, 0.14))
+                                    .child(
+                                        label(if starting { "Starting…" } else { "Play" })
+                                            .size(13.333)
+                                            .weight(800.)
+                                            .color(rgb(GREEN)),
+                                    ),
                             ),
                     )
                     .child(
@@ -1729,7 +2110,11 @@ impl Home {
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |home, _, _, cx| {
                                         let open = &mut home.ui.sheets.pick_open;
-                                        *open = if open.as_ref() == Some(&menu_id) { None } else { Some(menu_id.clone()) };
+                                        *open = if open.as_ref() == Some(&menu_id) {
+                                            None
+                                        } else {
+                                            Some(menu_id.clone())
+                                        };
                                         cx.notify();
                                     }))
                                     .child(label(picked_name).size(13.333))
@@ -1752,9 +2137,14 @@ impl Home {
                                             .id(SharedString::from(format!("pick-{}", playlist.id)))
                                             .px(px(6.))
                                             .py(px(4.))
-                                            .hover(|style| style.bg(rgb(0x1e90ff)).text_color(white(1.)))
+                                            .hover(|style| {
+                                                style.bg(rgb(0x1e90ff)).text_color(white(1.))
+                                            })
                                             .on_click(cx.listener(move |home, _, _, cx| {
-                                                home.ui.sheets.picked.insert(track.clone(), list.clone());
+                                                home.ui
+                                                    .sheets
+                                                    .picked
+                                                    .insert(track.clone(), list.clone());
                                                 home.ui.sheets.pick_open = None;
                                                 cx.notify();
                                             }))
@@ -1763,11 +2153,22 @@ impl Home {
                                 anchor.child(gpui::deferred(menu).with_priority(1))
                             }),
                     )
-                    .child(small_green(("result-add", index), "Add").when_some(picked, |button, playlist| {
-                        button.cursor_pointer().on_click(cx.listener(move |home, _, _, cx| {
-                            home.send_youtube(youtube::Command::AddToPlaylist(playlist.clone(), add.clone()), cx);
-                        }))
-                    })),
+                    .child(small_green(("result-add", index), "Add").when_some(
+                        picked,
+                        |button, playlist| {
+                            button
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |home, _, _, cx| {
+                                    home.send_youtube(
+                                        youtube::Command::AddToPlaylist(
+                                            playlist.clone(),
+                                            add.clone(),
+                                        ),
+                                        cx,
+                                    );
+                                }))
+                        },
+                    )),
             );
         }
         row.into_any_element()
@@ -1775,7 +2176,8 @@ impl Home {
 
     fn library_sheet(&mut self, view: View, cx: &mut Context<Self>) -> AnyElement {
         let side = view.vw(4.).clamp(18., 54.);
-        let status = |text: &str, color: u32| para(text.to_string()).color(rgb(color)).into_any_element();
+        let status =
+            |text: &str, color: u32| para(text.to_string()).color(rgb(color)).into_any_element();
         let mut sheet = div()
             .id("library-sheet")
             .flex()
@@ -1797,8 +2199,18 @@ impl Home {
                             .flex()
                             .flex_col()
                             .gap(px(5.))
-                            .child(txt("LOCAL GUEST PROFILE").size(rem(0.85)).weight(800.).spacing(0.08).color(rgb(GREEN)))
-                            .child(txt("Saved YouTube Music").size(view.fluid(1.7, 3., 2.6)).weight(700.)),
+                            .child(
+                                txt("LOCAL GUEST PROFILE")
+                                    .size(rem(0.85))
+                                    .weight(800.)
+                                    .spacing(0.08)
+                                    .color(rgb(GREEN)),
+                            )
+                            .child(
+                                txt("Saved YouTube Music")
+                                    .size(view.fluid(1.7, 3., 2.6))
+                                    .weight(700.),
+                            ),
                     )
                     .child(
                         outline_button("library-close", "Close", 13.333, 750.)
@@ -1816,7 +2228,11 @@ impl Home {
                 .child(sheet.child(status("Loading local library…", SOFT)))
                 .into_any_element();
         };
-        let bar = if overflows(&self.ui.sheets.scroll) { 15.0 } else { 0.0 };
+        let bar = if overflows(&self.ui.sheets.scroll) {
+            15.0
+        } else {
+            0.0
+        };
         let width = view.w - side * 2.0 - bar;
         let columns = ((width + 16.0) / 196.0).floor().max(1.0);
         let card = (width - (columns - 1.0) * 16.0) / columns;
@@ -1842,7 +2258,14 @@ impl Home {
                         .cloned()
                 });
                 let caption = format!("{} saved songs", playlist.track_ids.len());
-                cards = cards.child(self.library_card(&playlist.name, caption, track, Some(playlist.id.clone()), card, cx));
+                cards = cards.child(self.library_card(
+                    &playlist.name,
+                    caption,
+                    track,
+                    Some(playlist.id.clone()),
+                    card,
+                    cx,
+                ));
             }
             sheet = sheet.child(section("Playlists", cards.into_any_element()));
         }
@@ -1851,13 +2274,23 @@ impl Home {
         } else {
             let mut cards = grid();
             for track in &library.saved_tracks {
-                cards = cards.child(self.library_card(&track.title, track.artist_name.clone(), Some(track.clone()), None, card, cx));
+                cards = cards.child(self.library_card(
+                    &track.title,
+                    track.artist_name.clone(),
+                    Some(track.clone()),
+                    None,
+                    card,
+                    cx,
+                ));
             }
             cards.into_any_element()
         };
         sheet = sheet.child(section("Liked songs", songs));
         let handle = self.ui.sheets.scroll.clone();
-        let light = Bar { thumb: rgb(0x8b8b8b).into(), track: rgb(0xfcfcfc).into() };
+        let light = Bar {
+            thumb: rgb(0x8b8b8b).into(),
+            track: rgb(0xfcfcfc).into(),
+        };
         div()
             .absolute()
             .inset_0()
@@ -1876,10 +2309,19 @@ impl Home {
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let art = self.web_image(track.as_ref().and_then(|track| track.cover_art_url.as_deref()));
-        let key = playlist.clone().or_else(|| track.as_ref().map(|track| track.video_id.clone()));
+        let art = self.web_image(
+            track
+                .as_ref()
+                .and_then(|track| track.cover_art_url.as_deref()),
+        );
+        let key = playlist
+            .clone()
+            .or_else(|| track.as_ref().map(|track| track.video_id.clone()));
         div()
-            .id(SharedString::from(format!("library-{}", key.unwrap_or_default())))
+            .id(SharedString::from(format!(
+                "library-{}",
+                key.unwrap_or_default()
+            )))
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -1892,7 +2334,9 @@ impl Home {
             .when_some(track, |card, track| {
                 card.cursor_pointer()
                     .hover(|style| style.border_color(rgb(GREEN)).bg(rgb(0x242424)))
-                    .on_click(cx.listener(move |home, _, _, cx| home.play_youtube(track.clone(), playlist.clone(), cx)))
+                    .on_click(cx.listener(move |home, _, _, cx| {
+                        home.play_youtube(track.clone(), playlist.clone(), cx)
+                    }))
             })
             .child(match art {
                 Some(image) => cover(&image, 10.).size(px(width - 22.)),
@@ -1923,5 +2367,10 @@ fn small_green(id: impl Into<gpui::ElementId>, text: &str) -> Stateful<Div> {
         .border_color(white(0.14))
         .rounded(px(8.))
         .bg(alpha(GREEN, 0.14))
-        .child(label(text.to_string()).size(13.333).weight(750.).color(rgb(GREEN)))
+        .child(
+            label(text.to_string())
+                .size(13.333)
+                .weight(750.)
+                .color(rgb(GREEN)),
+        )
 }

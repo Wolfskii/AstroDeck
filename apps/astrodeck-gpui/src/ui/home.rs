@@ -34,7 +34,9 @@ fn advance(letter: char) -> f32 {
     static FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
     FONT.get_or_init(|| fontdue::Font::from_bytes(clock_font_bytes()?, Default::default()).ok())
         .as_ref()
-        .map_or(0.4556, |font| font.metrics(letter, 1000.0).advance_width / 1000.0)
+        .map_or(0.4556, |font| {
+            font.metrics(letter, 1000.0).advance_width / 1000.0
+        })
 }
 
 impl ClockFace {
@@ -42,7 +44,11 @@ impl ClockFace {
     fn new(now: chrono::NaiveDateTime, font_size: f32, room: f32) -> Self {
         let hour = now.hour();
         let (hours, meridian) = if locale::twelve_hour() {
-            let shown = if hour.is_multiple_of(12) { 12 } else { hour % 12 };
+            let shown = if hour.is_multiple_of(12) {
+                12
+            } else {
+                hour % 12
+            };
             (shown.to_string(), if hour < 12 { "AM" } else { "PM" })
         } else {
             (hour.to_string(), "")
@@ -60,14 +66,26 @@ impl ClockFace {
             small * DIGIT_MARGIN + measure(meridian, small) + small * 0.08
         };
         let digits_width = hours_width + minutes_width + font_size * (DIGIT_MARGIN * 4.0 + 0.24);
-        let colon_width = (room - digits_width - meridian_width).clamp(0.16 * font_size, 0.22 * font_size);
+        let colon_width =
+            (room - digits_width - meridian_width).clamp(0.16 * font_size, 0.22 * font_size);
         let digits_width = digits_width + colon_width;
         let width = digits_width + meridian_width;
-        let mut ink_right = digits_width - font_size * DIGIT_MARGIN + minutes_width * (STRETCH.0 - 1.0) / 2.0;
+        let mut ink_right =
+            digits_width - font_size * DIGIT_MARGIN + minutes_width * (STRETCH.0 - 1.0) / 2.0;
         if !meridian.is_empty() {
             ink_right = ink_right.max(width);
         }
-        Self { font_size, hours, minutes, hours_width, minutes_width, colon_width, meridian, width, ink_right }
+        Self {
+            font_size,
+            hours,
+            minutes,
+            hours_width,
+            minutes_width,
+            colon_width,
+            meridian,
+            width,
+            ink_right,
+        }
     }
 
     /// Space around the line that the stretched digits and their outline may use.
@@ -112,9 +130,19 @@ impl ClockFace {
         let x = colon + self.colon_width / 2.0;
         for y in [0.21, 0.55] {
             if let Some((color, width)) = outline {
-                let _ = write!(svg, "<circle cx=\"{x}\" cy=\"{}\" r=\"{}\" fill=\"#{color:06x}\"/>", pad + y * f, 0.08 * f + width);
+                let _ = write!(
+                    svg,
+                    "<circle cx=\"{x}\" cy=\"{}\" r=\"{}\" fill=\"#{color:06x}\"/>",
+                    pad + y * f,
+                    0.08 * f + width
+                );
             }
-            let _ = write!(svg, "<circle cx=\"{x}\" cy=\"{}\" r=\"{}\"/>", pad + y * f, 0.08 * f);
+            let _ = write!(
+                svg,
+                "<circle cx=\"{x}\" cy=\"{}\" r=\"{}\"/>",
+                pad + y * f,
+                0.08 * f
+            );
         }
         if !self.meridian.is_empty() {
             let small = f * 0.16;
@@ -156,11 +184,18 @@ fn clock_image(svg: String, scale: f32) -> Option<Arc<RenderImage>> {
         }
         Arc::new(fonts)
     });
-    let options = usvg::Options { fontdb: fonts.clone(), ..Default::default() };
+    let options = usvg::Options {
+        fontdb: fonts.clone(),
+        ..Default::default()
+    };
     let tree = usvg::Tree::from_str(&svg, &options).ok()?;
     let (w, h) = (tree.size().width() * scale, tree.size().height() * scale);
     let mut pixmap = tiny_skia::Pixmap::new(w.ceil() as u32, h.ceil() as u32)?;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
     let mut bytes = Vec::with_capacity(pixmap.data().len());
     for pixel in pixmap.pixels() {
         let color = pixel.demultiply();
@@ -183,14 +218,21 @@ pub struct NowPlaying {
 impl Home {
     /// Without a colorful accent or a chosen background, Home slowly wanders through the hues.
     pub fn changing_hue(&self) -> bool {
-        let [r, g, b] = [16, 8, 0].map(|shift| (hex(&self.preferences.clock_digit_color, 0xf3d37a) >> shift & 255) as f32 / 255.0);
+        let [r, g, b] = [16, 8, 0].map(|shift| {
+            (hex(&self.preferences.clock_digit_color, 0xf3d37a) >> shift & 255) as f32 / 255.0
+        });
         let (high, low) = (r.max(g).max(b), r.min(g).min(b));
         !self.preferences.clock_bg_color_custom && high > 0.82 && (high - low) / high < 0.14
     }
 
     /// Picks the next hue when it is time.
     pub fn step_hue(&mut self) {
-        if self.page != crate::Page::Home || !self.changing_hue() || self.home_now_playing().is_some_and(|playing| playing.playing) {
+        if self.page != crate::Page::Home
+            || !self.changing_hue()
+            || self
+                .home_now_playing()
+                .is_some_and(|playing| playing.playing)
+        {
             self.home_hue_changed = Instant::now();
         } else if self.home_hue_changed.elapsed() >= Duration::from_secs(18) {
             let jump = 50 + (chrono::Local::now().timestamp_micros() % 160) as u16;
@@ -229,7 +271,11 @@ impl Home {
         let elapsed = self.ui.wave_frame.elapsed().as_secs_f32().min(0.1);
         self.ui.wave_frame = Instant::now();
         // The web app moved the line once per 60 Hz frame.
-        let steps = if self.ui.now.is_some() { 1.0 } else { elapsed * 60.0 };
+        let steps = if self.ui.now.is_some() {
+            1.0
+        } else {
+            elapsed * 60.0
+        };
         self.ui.wave_phase += 0.11 * steps;
         let phase = self.ui.wave_phase;
         let audio = self.audio_frame.as_ref().filter(|frame| frame.active);
@@ -252,7 +298,13 @@ impl Home {
         points
     }
 
-    fn home_transport(&self, playing: bool, source: Source, color: Hsla, cx: &mut Context<Self>) -> AnyElement {
+    fn home_transport(
+        &self,
+        playing: bool,
+        source: Source,
+        color: Hsla,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let button = |id: &'static str, svg: &'static str| {
             div()
                 .id(id)
@@ -272,16 +324,32 @@ impl Home {
             .items_center()
             .gap(px(rem(0.35)))
             .text_color(color)
-            .child(button("home-previous", glyphs::PREVIOUS).on_click(cx.listener(move |home, _, _, cx| home.player_previous(source, cx))))
             .child(
-                button("home-toggle", if playing { glyphs::PAUSE } else { glyphs::PLAY })
-                    .on_click(cx.listener(move |home, _, _, cx| home.player_toggle(source, cx))),
+                button("home-previous", glyphs::PREVIOUS)
+                    .on_click(cx.listener(move |home, _, _, cx| home.player_previous(source, cx))),
             )
-            .child(button("home-next", glyphs::NEXT).on_click(cx.listener(move |home, _, _, cx| home.player_next(source, cx))))
+            .child(
+                button(
+                    "home-toggle",
+                    if playing { glyphs::PAUSE } else { glyphs::PLAY },
+                )
+                .on_click(cx.listener(move |home, _, _, cx| home.player_toggle(source, cx))),
+            )
+            .child(
+                button("home-next", glyphs::NEXT)
+                    .on_click(cx.listener(move |home, _, _, cx| home.player_next(source, cx))),
+            )
             .into_any_element()
     }
 
-    fn home_playback(&mut self, playing: NowPlaying, width: f32, view: View, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn home_playback(
+        &mut self,
+        playing: NowPlaying,
+        width: f32,
+        view: View,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let color: Hsla = rgb(hex(&self.preferences.clock_digit_color, 0xf3d37a)).into();
         let points = if playing.playing {
             window.request_animation_frame();
@@ -317,7 +385,11 @@ impl Home {
                         for (index, (x, y)) in points.iter().enumerate() {
                             let at = bounds.origin
                                 + point(bounds.size.width * *x, bounds.size.height * *y);
-                            if index == 0 { path.move_to(at) } else { path.line_to(at) }
+                            if index == 0 {
+                                path.move_to(at)
+                            } else {
+                                path.line_to(at)
+                            }
                         }
                         if let Ok(path) = path.build() {
                             window.paint_path(path, color);
@@ -344,25 +416,32 @@ impl Home {
                             .items_center()
                             .gap(px(rem(0.55)))
                             .cursor_pointer()
-                            .on_click(cx.listener(move |home, _, _, cx| home.open_app(source.app(), cx)))
+                            .on_click(
+                                cx.listener(move |home, _, _, cx| home.open_app(source.app(), cx)),
+                            )
                             .child(icon(svg, rem(2.15)).color(tint))
                             .child(
-                                div().min_w_0().relative().child(
-                                    kit_label(label)
-                                        .size(view.fluid(1.05, 1.7, 1.35))
-                                        .weight(650.)
-                                        .leading(1.2)
-                                        .color(color),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom(px(1.))
-                                        .h(px(1.))
-                                        .group_hover("home-playing", move |style| style.bg(color)),
-                                ),
+                                div()
+                                    .min_w_0()
+                                    .relative()
+                                    .child(
+                                        kit_label(label)
+                                            .size(view.fluid(1.05, 1.7, 1.35))
+                                            .weight(650.)
+                                            .leading(1.2)
+                                            .color(color),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .bottom(px(1.))
+                                            .h(px(1.))
+                                            .group_hover("home-playing", move |style| {
+                                                style.bg(color)
+                                            }),
+                                    ),
                             ),
                     )
                     .child(self.home_transport(playing.playing, source, color, cx)),
@@ -375,7 +454,13 @@ impl Home {
         let Some(snapshot) = &self.weather else {
             return div()
                 .max_w(px(rem(18.)))
-                .child(para(self.weather_status.clone()).size(rem(1.35)).weight(600.).leading(1.35).color(alpha(0xf5f5f7, 0.72)))
+                .child(
+                    para(self.weather_status.clone())
+                        .size(rem(1.35))
+                        .weight(600.)
+                        .leading(1.35)
+                        .color(alpha(0xf5f5f7, 0.72)),
+                )
                 .into_any_element();
         };
         let enabled = self.app_enabled("weather");
@@ -391,7 +476,8 @@ impl Home {
             .min_w_0()
             .text_color(ink)
             .when(enabled, |card| {
-                card.cursor_pointer().on_click(cx.listener(|home, _, _, cx| home.open_app("weather", cx)))
+                card.cursor_pointer()
+                    .on_click(cx.listener(|home, _, _, cx| home.open_app("weather", cx)))
             })
             .when(card, |card| {
                 card.child(outer_shadow(32., 12., 32., 0.22))
@@ -409,7 +495,13 @@ impl Home {
                     .items_center()
                     .gap(px(condition * 0.45))
                     .child(icon(weather::icon_svg(snapshot.icon), icon_size))
-                    .child(flat(snapshot.label).size(condition).weight(650.).spacing(-0.02).leading(1.)),
+                    .child(
+                        flat(snapshot.label)
+                            .size(condition)
+                            .weight(650.)
+                            .spacing(-0.02)
+                            .leading(1.),
+                    ),
             )
             .child(
                 flat(super::weather::degrees(snapshot.temperature))
@@ -429,13 +521,22 @@ impl Home {
             .into_any_element()
     }
 
-    pub fn home_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn home_view(
+        &mut self,
+        view: View,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.step_hue();
         let now = self.ui.now();
         let stacked = view.w <= 800.;
         let inner = view.w - SIDE_INSET;
         // `1.55fr 1fr` with an 8vw gap, or rows of `1.2fr 0.8fr` in small windows.
-        let clock_column = if stacked { inner } else { (inner - view.vw(8.)) * 1.55 / 2.55 };
+        let clock_column = if stacked {
+            inner
+        } else {
+            (inner - view.vw(8.)) * 1.55 / 2.55
+        };
         let clock_height = if stacked { view.h * 0.6 } else { view.h };
         let font_size = view.vh(60.).min(view.vw(17.));
         let room = clock_column - view.vw(7.);
@@ -455,7 +556,8 @@ impl Home {
         let digits = clock_image(face.svg(color, outline), window.scale_factor());
         let date_edge = (block - face.ink_right).round();
         let playing = self.home_now_playing();
-        let playback = playing.map(|playing| self.home_playback(playing, block * 1.09, view, window, cx));
+        let playback =
+            playing.map(|playing| self.home_playback(playing, block * 1.09, view, window, cx));
 
         let clock = div()
             .relative()
@@ -474,7 +576,13 @@ impl Home {
                             px(source.height.0 as f32 / factor),
                         );
                         let origin = bounds.origin - point(px(pad), px(pad));
-                        let _ = window.paint_image(Bounds::new(origin, area), Corners::default(), digits, 0, false);
+                        let _ = window.paint_image(
+                            Bounds::new(origin, area),
+                            Corners::default(),
+                            digits,
+                            0,
+                            false,
+                        );
                     },
                 )
                 .absolute()
@@ -531,7 +639,13 @@ impl Home {
                 div()
                     .size_full()
                     .flex()
-                    .map(|pane| if stacked { pane.flex_col() } else { pane.gap(px(view.vw(8.))) })
+                    .map(|pane| {
+                        if stacked {
+                            pane.flex_col()
+                        } else {
+                            pane.gap(px(view.vw(8.)))
+                        }
+                    })
                     .child(clock)
                     .child(weather),
             )

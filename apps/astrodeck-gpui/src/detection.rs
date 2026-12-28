@@ -27,7 +27,12 @@ pub struct Choice {
 
 impl Default for Choice {
     fn default() -> Self {
-        Self { active: "clock".into(), manual: None, media: (false, false), spotify: None }
+        Self {
+            active: "clock".into(),
+            manual: None,
+            media: (false, false),
+            spotify: None,
+        }
     }
 }
 
@@ -86,7 +91,9 @@ impl Scenes {
 }
 
 fn lock(choice: &Mutex<Choice>) -> MutexGuard<'_, Choice> {
-    choice.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    choice
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn builtins() -> Vec<PluginConfig> {
@@ -118,15 +125,19 @@ fn detect(path: Option<PathBuf>, choice: Arc<Mutex<Choice>>, wake: mpsc::Receive
             plugins = all_plugins();
             loaded = Instant::now();
         }
-        let preferences =
-            path.as_deref().and_then(|path| load_preferences(path).ok()).unwrap_or_default();
+        let preferences = path
+            .as_deref()
+            .and_then(|path| load_preferences(path).ok())
+            .unwrap_or_default();
         let context = collect_context(&system);
         let (media, spotify) = {
             let choice = lock(&choice);
             (choice.media, choice.spotify.clone())
         };
         let signed_in = spotify.as_deref().is_some_and(spotify::has_saved_tokens);
-        let playing_here = spotify.as_deref().is_some_and(spotify_desktop::should_show_spotify_scene);
+        let playing_here = spotify
+            .as_deref()
+            .is_some_and(spotify_desktop::should_show_spotify_scene);
         let spotify_runs = plugins
             .iter()
             .any(|plugin| plugin.id == "spotify" && should_match_plugin(plugin, false, &context));
@@ -138,7 +149,13 @@ fn detect(path: Option<PathBuf>, choice: Arc<Mutex<Choice>>, wake: mpsc::Receive
                 _ => should_match_plugin(plugin, false, &context),
             })
             .map(|plugin| plugin.id.clone())
-            .filter(|id| preferences.auto_switch_scenes.get(id).copied().unwrap_or(true))
+            .filter(|id| {
+                preferences
+                    .auto_switch_scenes
+                    .get(id)
+                    .copied()
+                    .unwrap_or(true)
+            })
             .collect();
         lock(&choice).resolve(&matched);
 
@@ -268,7 +285,13 @@ mod tests {
     #[test]
     fn scenes_come_in_order_of_importance() {
         let plugins = builtins();
-        let find = |id: &str| plugins.iter().find(|plugin| plugin.id == id).unwrap().priority;
+        let find = |id: &str| {
+            plugins
+                .iter()
+                .find(|plugin| plugin.id == id)
+                .unwrap()
+                .priority
+        };
         assert!(find("teams") > find("spotify"));
         assert!(find("spotify") > find("media"));
         assert!(find("media") > find("vscode"));

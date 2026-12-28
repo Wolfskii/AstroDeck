@@ -11,8 +11,8 @@ pub mod nav;
 pub mod notices;
 pub mod performance;
 pub mod pickers;
-pub mod pointer;
 pub mod player;
+pub mod pointer;
 pub mod scenes;
 pub mod scroll;
 pub mod settings;
@@ -86,7 +86,8 @@ impl UiState {
     }
 
     pub fn now(&self) -> chrono::NaiveDateTime {
-        self.now.unwrap_or_else(|| chrono::Local::now().naive_local())
+        self.now
+            .unwrap_or_else(|| chrono::Local::now().naive_local())
     }
 }
 
@@ -124,7 +125,11 @@ impl Home {
         let sheet = self.sheet_view(view, window, cx);
         let notices = self.notices_view(view, window, cx);
         self.step_backdrop(view, window, cx);
-        let scene = if self.full_backdrop() { self.backdrop_picture() } else { None };
+        let scene = if self.full_backdrop() {
+            self.backdrop_picture()
+        } else {
+            None
+        };
         div()
             .relative()
             .size_full()
@@ -134,7 +139,9 @@ impl Home {
             .map(|mut page| {
                 // Browsers move letter pairs like "Te" closer together; gpui only when asked.
                 let kern = gpui::FontFeatures(std::sync::Arc::new(vec![("kern".into(), 1)]));
-                page.text_style().get_or_insert_with(Default::default).font_features = Some(kern);
+                page.text_style()
+                    .get_or_insert_with(Default::default)
+                    .font_features = Some(kern);
                 page
             })
             .font_family("Segoe UI")
@@ -143,7 +150,12 @@ impl Home {
             // On Windows the app is drawn above the website, which shows where nothing is painted.
             .map(|page| {
                 if self.websites.on_screen() {
-                    let side = div().absolute().top_0().left_0().bottom_0().w(px(NAV_WIDTH));
+                    let side = div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .bottom_0()
+                        .w(px(NAV_WIDTH));
                     page.child(side.bg(rgb(background)))
                 } else {
                     page.bg(rgb(background))
@@ -171,7 +183,12 @@ impl Home {
 impl Home {
     /// The website itself is a window of its own on top of this; here is only what went wrong.
     fn website_view(&self) -> AnyElement {
-        div().flex().size_full().pl(px(NAV_WIDTH)).child(centered_note(&self.websites.error)).into_any_element()
+        div()
+            .flex()
+            .size_full()
+            .pl(px(NAV_WIDTH))
+            .child(centered_note(&self.websites.error))
+            .into_any_element()
     }
 }
 
