@@ -20,7 +20,6 @@ pub enum Change {
     ClockBorderColor(String),
     ClockBorderWidth(u8),
     WeatherCard(bool),
-    WeatherCardColor(String),
     ClockBackground(bool),
     ClockLocation(String),
     SceneBackground(String),
@@ -28,15 +27,27 @@ pub enum Change {
     ControlsBackdrop(bool),
     ControlsTransparency(u8),
     ControlsOverlayColor(String),
+    ControlsOverlayCustom(bool),
     SpeedTestProvider(String),
     PerformanceFrosted(bool),
     AudioVisualizer(bool),
     ShowUpdatePopups(bool),
+    SkippedUpdate(String),
     CustomViews(Vec<astrodeck_core::preferences::CustomViewPref>),
     CopilotToken(String),
     PinPlaylist { id: String, pinned: bool },
     AppEnabled { id: String, enabled: bool },
-    AutoSwitchScene { id: String, enabled: bool },
+}
+
+impl Change {
+    /// A later change of the same kind makes this one pointless.
+    pub fn replaces(&self, earlier: &Self) -> bool {
+        let several = matches!(
+            self,
+            Self::PinPlaylist { .. } | Self::AppEnabled { .. }
+        );
+        !several && std::mem::discriminant(self) == std::mem::discriminant(earlier)
+    }
 }
 
 pub const DEFAULT_LYRICS_PROVIDER_ORDER: [&str; 4] = ["lrclib", "musixmatch", "kugou", "netease"];
@@ -87,6 +98,38 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
     // Do not overwrite a file that the app itself cannot parse.
     serde_json::from_value::<AppPreferences>(Value::Object(object.clone()))
         .map_err(|_| "Preferences have an unsupported format")?;
+    edit(&mut object, change)?;
+    let value = Value::Object(object);
+    let prefs = serde_json::from_value::<AppPreferences>(value.clone())
+        .map_err(|_| "Preferences have an unsupported format")?;
+    let parent = path.parent().ok_or("Invalid preferences path")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    if let Ok(metadata) = std::fs::metadata(path) {
+        file.as_file()
+            .set_permissions(metadata.permissions())
+            .map_err(|e| e.to_string())?;
+    }
+    serde_json::to_writer_pretty(&mut file, &value).map_err(|e| e.to_string())?;
+    file.write_all(b"\n")
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    file.persist(path)
+        .map_err(|e| format!("Could not save preferences: {}", e.error))?;
+    Ok(prefs)
+}
+
+/// The preferences as they will be once `change` is saved.
+pub fn preview(preferences: &AppPreferences, change: Change) -> Result<AppPreferences, String> {
+    let Ok(Value::Object(mut object)) = serde_json::to_value(preferences) else {
+        return Err("Preferences have an unsupported format".into());
+    };
+    edit(&mut object, change)?;
+    serde_json::from_value(Value::Object(object))
+        .map_err(|_| "Preferences have an unsupported format".into())
+}
+
+fn edit(object: &mut Map<String, Value>, change: Change) -> Result<(), String> {
     match change {
         Change::ShowSettingsTerminal(value) => {
             object.insert("show_settings_terminal".into(), value.into());
@@ -130,14 +173,11 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         Change::ClockBorderColor(value) if valid_hex_color(&value) => {
             object.insert("clock_digit_border_color".into(), value.into());
         }
-        Change::ClockBorderWidth(value) if (1..=8).contains(&value) => {
+        Change::ClockBorderWidth(value) if (1..=16).contains(&value) => {
             object.insert("clock_digit_border_width".into(), value.into());
         }
         Change::WeatherCard(value) => {
             object.insert("clock_weather_card".into(), value.into());
-        }
-        Change::WeatherCardColor(value) if valid_hex_color(&value) => {
-            object.insert("clock_weather_card_color".into(), value.into());
         }
         Change::ClockBackground(value) => {
             object.insert("clock_bg_color_custom".into(), value.into());
@@ -146,10 +186,7 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             object.insert("clock_location".into(), value.trim().into());
         }
         Change::SceneBackground(value)
-            if matches!(
-                value.as_str(),
-                "off" | "mesh-gradient" | "aurora" | "cosmos" | "horizon"
-            ) =>
+            if crate::ui::settings::BACKGROUNDS.iter().any(|known| known.0 == value) =>
         {
             object.insert("scene_background".into(), value.into());
         }
@@ -163,11 +200,10 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             object.insert("controls_transparency".into(), value.into());
         }
         Change::ControlsOverlayColor(value) if valid_hex_color(&value) => {
-            object.insert("controls_overlay_color".into(), value.clone().into());
-            object.insert(
-                "controls_overlay_custom".into(),
-                (!value.eq_ignore_ascii_case("#000000")).into(),
-            );
+            object.insert("controls_overlay_color".into(), value.into());
+        }
+        Change::ControlsOverlayCustom(value) => {
+            object.insert("controls_overlay_custom".into(), value.into());
         }
         Change::CopilotToken(value) if value.len() <= 2048 && !value.contains('\0') => {
             object.insert("copilot_token".into(), value.trim().into());
@@ -186,7 +222,11 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
         Change::ShowUpdatePopups(value) => {
             object.insert("show_update_popups".into(), value.into());
         }
-        Change::CustomViews(value) if value.len() <= 32 => {
+        Change::SkippedUpdate(value) => {
+            object.insert("skipped_update_version".into(), value.trim().trim_start_matches('v').into());
+        }
+        Change::CustomViews(value) if value.len() > 30 => return Err("You can add up to 30 apps".into()),
+        Change::CustomViews(value) => {
             let mut views = Vec::with_capacity(value.len());
             let mut ids = std::collections::HashSet::new();
             for mut view in value {
@@ -231,31 +271,12 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             object.insert("pinned_playlists".into(), Value::Array(items));
         }
         Change::AppEnabled { id, enabled } => {
-            let builtin = matches!(
-                id.as_str(),
-                "media"
-                    | "aiStatus"
-                    | "performance"
-                    | "teams"
-                    | "vscode"
-                    | "weather"
-                    | "youtubeMusic"
-                    | "spotify"
-            );
-            let custom = object
-                .get("custom_views")
-                .and_then(Value::as_array)
-                .is_some_and(|views| {
-                    views
-                        .iter()
-                        .any(|view| view.get("id").and_then(Value::as_str) == Some(id.as_str()))
-                });
-            let valid_external_id = !id.is_empty()
+            let valid_id = !id.is_empty()
                 && id.len() <= 64
                 && id
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
-            if !builtin && !custom && !valid_external_id {
+            if !valid_id {
                 return Err("Unsupported app id".into());
             }
             let mut disabled = object
@@ -269,41 +290,9 @@ pub fn apply(path: &Path, change: Change) -> Result<AppPreferences, String> {
             }
             object.insert("disabled_apps".into(), disabled.into());
         }
-        Change::AutoSwitchScene { id, enabled }
-            if !id.is_empty()
-                && id.len() <= 64
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) =>
-        {
-            let mut scenes = object
-                .get("auto_switch_scenes")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            scenes.insert(id, enabled.into());
-            object.insert("auto_switch_scenes".into(), Value::Object(scenes));
-        }
         _ => return Err("Unsupported preference value".into()),
     }
-    let value = Value::Object(object);
-    let prefs = serde_json::from_value::<AppPreferences>(value.clone())
-        .map_err(|_| "Preferences have an unsupported format")?;
-    let parent = path.parent().ok_or("Invalid preferences path")?;
-    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    if let Ok(metadata) = std::fs::metadata(path) {
-        file.as_file()
-            .set_permissions(metadata.permissions())
-            .map_err(|e| e.to_string())?;
-    }
-    serde_json::to_writer_pretty(&mut file, &value).map_err(|e| e.to_string())?;
-    file.write_all(b"\n")
-        .and_then(|_| file.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    file.persist(path)
-        .map_err(|e| format!("Could not save preferences: {}", e.error))?;
-    Ok(prefs)
+    Ok(())
 }
 
 fn valid_hex_color(value: &str) -> bool {
@@ -313,18 +302,7 @@ fn valid_hex_color(value: &str) -> bool {
 }
 
 fn valid_custom_icon(value: &str) -> bool {
-    matches!(
-        value,
-        "globe"
-            | "browser"
-            | "book-open"
-            | "newspaper"
-            | "chat-circle"
-            | "music-notes"
-            | "monitor"
-            | "house"
-            | "code"
-    )
+    crate::ui::glyphs::VIEW_ICONS.iter().any(|icon| icon.0 == value)
 }
 
 fn normalize_url(value: &str) -> Result<String, String> {
@@ -403,6 +381,31 @@ mod tests {
         assert!(prefs.start_fullscreen && prefs.hide_taskbar_icon && prefs.show_settings_terminal);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["future"], 7);
+    }
+
+    #[test]
+    fn previews_match_what_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let mut shown = AppPreferences::default();
+        for change in [
+            Change::SceneBackground("plasma".into()),
+            Change::ClockBorderWidth(16),
+            Change::ControlsOverlayColor("#7b2d8e".into()),
+            Change::ControlsOverlayCustom(false),
+            Change::AppEnabled { id: "clock".into(), enabled: false },
+            Change::SkippedUpdate("v1.2.3".into()),
+        ] {
+            shown = preview(&shown, change.clone()).unwrap();
+            let saved = apply(&path, change).unwrap();
+            let json = |preferences| serde_json::to_value(preferences).unwrap();
+            assert_eq!(json(&shown), json(&saved));
+        }
+        assert_eq!(shown.controls_overlay_custom, Some(false));
+        assert_eq!(shown.skipped_update_version.as_deref(), Some("1.2.3"));
+        assert!(preview(&shown, Change::ClockBorderWidth(17)).is_err());
+        assert!(Change::ClockBorderWidth(2).replaces(&Change::ClockBorderWidth(1)));
+        assert!(!Change::StartMinimized(true).replaces(&Change::ClockBorderWidth(1)));
     }
 
     #[test]

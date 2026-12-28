@@ -37,15 +37,6 @@ impl AudioVizFrame {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioVisualizerStatus {
-    pub supported: bool,
-    pub enabled: bool,
-    pub running: bool,
-    pub error: Option<String>,
-}
-
 struct CaptureCtl {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -127,20 +118,6 @@ fn stop(updates: &Sender<AudioVizFrame>) {
         let _ = handle.join();
     }
     emit_frame(updates, &AudioVizFrame::inactive(None));
-}
-
-pub fn status(enabled: bool) -> AudioVisualizerStatus {
-    let (running, error) = CAPTURE
-        .lock()
-        .ok()
-        .and_then(|slot| slot.as_ref().map(|ctl| (ctl.running, ctl.error.clone())))
-        .unwrap_or((false, None));
-    AudioVisualizerStatus {
-        supported: supported(),
-        enabled,
-        running,
-        error,
-    }
 }
 
 fn set_error(message: String) {

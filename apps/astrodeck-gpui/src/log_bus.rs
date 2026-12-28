@@ -7,12 +7,14 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 
-#[derive(Serialize)]
-struct LogEntry<'a> {
-    level: &'a str,
-    message: &'a str,
-    timestamp: &'a str,
-    source: &'static str,
+/// One line of the activity log, in the format the browser view of the Tauri app reads.
+#[derive(Clone, Serialize)]
+pub struct LogEntry {
+    /// "info" or "error"
+    pub level: &'static str,
+    pub message: String,
+    pub timestamp: String,
+    pub source: String,
 }
 
 static LOG_BUS: OnceLock<broadcast::Sender<String>> = OnceLock::new();
@@ -21,14 +23,8 @@ fn sender() -> &'static broadcast::Sender<String> {
     LOG_BUS.get_or_init(|| broadcast::channel(256).0)
 }
 
-pub fn broadcast(timestamp: &str, level: &str, message: &str) {
-    let entry = LogEntry {
-        level: if level == "ERROR" { "error" } else { "info" },
-        message,
-        timestamp,
-        source: "GPUI",
-    };
-    if let Ok(payload) = serde_json::to_string(&entry) {
+pub fn broadcast(entry: &LogEntry) {
+    if let Ok(payload) = serde_json::to_string(entry) {
         let _ = sender().send(payload);
     }
 }
@@ -122,14 +118,14 @@ mod tests {
     fn log_entry_matches_the_tauri_browser_contract() {
         let entry = LogEntry {
             level: "info",
-            message: "Opened Home",
-            timestamp: "12:34:56",
-            source: "GPUI",
+            message: "Opened Home".into(),
+            timestamp: "12:34:56".into(),
+            source: "Scenes".into(),
         };
         let value: serde_json::Value = serde_json::to_value(entry).unwrap();
         assert_eq!(value["level"], "info");
         assert_eq!(value["message"], "Opened Home");
         assert_eq!(value["timestamp"], "12:34:56");
-        assert_eq!(value["source"], "GPUI");
+        assert_eq!(value["source"], "Scenes");
     }
 }

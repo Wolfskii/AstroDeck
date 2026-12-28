@@ -17,8 +17,6 @@ pub enum Command {
     CreatePlaylist(String),
     /// Creates a playlist and puts this track in it.
     CreatePlaylistWith(String, Option<YouTubeSearchTrack>),
-    RenamePlaylist(String, String),
-    DeletePlaylist(String),
     AddToPlaylist(String, YouTubeSearchTrack),
     RemoveFromPlaylist(String, String),
     Play(YouTubeSearchTrack, Option<String>),
@@ -191,17 +189,6 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                         }
                         let _ = tx.send(Update::Action(done));
                     }
-                    Command::RenamePlaylist(id, name) => {
-                        match service::rename_playlist(&state, id, name) {
-                            Ok(library) => {
-                                let _ = tx.send(Update::Library(Ok(library)));
-                                let _ = tx.send(Update::Action(Ok(())));
-                            }
-                            Err(error) => {
-                                let _ = tx.send(Update::Action(Err(error)));
-                            }
-                        }
-                    }
                     Command::FetchLyrics {
                         track_id,
                         title,
@@ -236,15 +223,6 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             ))));
                         }
                     }
-                    Command::DeletePlaylist(id) => match service::delete_playlist(&state, id) {
-                        Ok(library) => {
-                            let _ = tx.send(Update::Library(Ok(library)));
-                            let _ = tx.send(Update::Action(Ok(())));
-                        }
-                        Err(error) => {
-                            let _ = tx.send(Update::Action(Err(error)));
-                        }
-                    },
                     Command::AddToPlaylist(playlist, track) => {
                         let result = service::add_track_with_metadata(&state, playlist, track);
                         match result {
@@ -301,8 +279,6 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             | Command::Save(_)
                             | Command::CreatePlaylist(_)
                             | Command::CreatePlaylistWith(_, _)
-                            | Command::RenamePlaylist(_, _)
-                            | Command::DeletePlaylist(_)
                             | Command::AddToPlaylist(_, _)
                             | Command::RemoveFromPlaylist(_, _)
                             | Command::SetSaved(_) => {

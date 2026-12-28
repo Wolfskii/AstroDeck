@@ -51,6 +51,8 @@ pub struct TextInput {
     scroll: Pixels,
     pub placeholder_color: Option<gpui::Hsla>,
     pub masked: bool,
+    /// `letter-spacing`, in em.
+    pub spacing: f32,
     pub max_chars: Option<usize>,
 }
 
@@ -69,7 +71,13 @@ impl TextInput {
             scroll: px(0.),
             placeholder_color: None,
             masked: false,
+            spacing: 0.0,
             max_chars: None,
+        }
+    }
+    pub fn set_placeholder(&mut self, text: &str) {
+        if self.placeholder != text {
+            self.placeholder = text.to_string().into();
         }
     }
     pub fn focus(&self, window: &mut Window) {
@@ -100,12 +108,6 @@ impl TextInput {
         } else {
             offset
         }
-    }
-    pub fn with_text(placeholder: &str, value: &str, cx: &mut Context<Self>) -> Self {
-        let mut input = Self::new(placeholder, cx);
-        input.content = value.to_string().into();
-        input.selected_range = value.len()..value.len();
-        input
     }
     pub fn text(&self) -> String {
         self.content.to_string()
@@ -264,7 +266,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        self.unshown(line.closest_index_for_x(position.x - bounds.left() + self.scroll))
+        self.unshown(closest(line, position.x - bounds.left() + self.scroll, self.spacing))
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -582,7 +584,7 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
-        let cursor_pos = if content_empty { px(0.) } else { line.x_for_index(cursor) };
+        let cursor_pos = if content_empty { px(0.) } else { x_at(&line, cursor, input.spacing) };
         let room = bounds.size.width - px(1.);
         let mut scroll = if focused { input.scroll } else { px(0.) };
         scroll = scroll.max(cursor_pos - room).min(cursor_pos).max(px(0.));
@@ -606,11 +608,11 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            left + line.x_for_index(selected_range.start),
+                            left + x_at(&line, selected_range.start, input.spacing),
                             bounds.top(),
                         ),
                         point(
-                            left + line.x_for_index(selected_range.end),
+                            left + x_at(&line, selected_range.end, input.spacing),
                             bounds.bottom(),
                         ),
                     ),
@@ -651,7 +653,15 @@ impl Element for TextElement {
                 window.paint_quad(selection)
             }
             let origin = point(bounds.left() - prepaint.scroll, bounds.top());
-            let _ = line.paint(origin, window.line_height(), window, cx);
+            let spacing = self.input.read(cx).spacing;
+            if spacing == 0.0 {
+                let _ = line.paint(origin, window.line_height(), window, cx);
+            } else {
+                let room = window.line_height() - line.ascent - line.descent;
+                let base = origin + point(px(0.), (room / 2. + line.ascent).round());
+                let (color, spacing) = (window.text_style().color, spacing * f32::from(line.font_size));
+                crate::ui::text::paint_glyphs(&line, 0..line.text.len(), base, spacing, color, window);
+            }
             if let Some(cursor) = prepaint.cursor.take().filter(|_| focused) {
                 window.paint_quad(cursor);
             }
@@ -663,6 +673,20 @@ impl Element for TextElement {
             input.scroll = prepaint.scroll;
         });
     }
+}
+
+/// Where a character starts, `letter-spacing` included.
+fn x_at(line: &ShapedLine, index: usize, spacing: f32) -> Pixels {
+    let before = line.text[..index].chars().count() as f32;
+    line.x_for_index(index) + line.font_size * spacing * before
+}
+
+fn closest(line: &ShapedLine, x: Pixels, spacing: f32) -> usize {
+    if spacing == 0.0 {
+        return line.closest_index_for_x(x);
+    }
+    let ends = line.text.char_indices().map(|(at, _)| at).chain([line.text.len()]);
+    ends.min_by_key(|&at| (f32::from(x_at(line, at, spacing) - x).abs() * 100.) as i32).unwrap_or(0)
 }
 
 impl Render for TextInput {

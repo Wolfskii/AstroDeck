@@ -507,7 +507,7 @@ mod tests {
             "cloudy",
         ] {
             assert!(
-                crate::icons::load_svg(&icon_svg(name).replace("currentColor", "#fff")).is_some(),
+                crate::icons::decode_svg(icon_svg(name).replace("currentColor", "#fff").as_bytes()).is_some(),
                 "weather icon {name} should render"
             );
         }

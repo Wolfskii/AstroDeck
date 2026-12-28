@@ -25,10 +25,7 @@ pub enum Command {
     Seek(u64),
     Shuffle,
     Like,
-    Lyrics,
     Artwork(String, u32),
-    CreatePlaylist(String),
-    AddCurrentToPlaylist(String),
     /// The user's own playlists, and whether each has this track.
     AddPlaylists(String),
     SetPlaylistTrack(String, String, bool),
@@ -45,7 +42,6 @@ pub enum Update {
     Status(Result<service::SpotifyStatus, String>),
     Playlists(Result<service::SpotifyPlaylistPage, String>),
     Queue(Result<service::SpotifyQueueView, String>),
-    Lyrics(Result<service::SpotifyTrackLyrics, String>),
     SongLyrics(String, Result<crate::lyrics::LyricsDocument, String>),
     AddPlaylists(String, Result<Vec<service::SpotifyAddPlaylist>, String>),
     Artwork(String, Option<Arc<gpui::RenderImage>>),
@@ -251,15 +247,6 @@ pub fn start(
                     Command::Queue(offset) => {
                         let _ = tx.send(Update::Queue(service::get_queue(&state, offset, 50)));
                     }
-                    Command::Lyrics => {
-                        let result = service::get_status(&state).and_then(|status| {
-                            let id = status.current_item_id.ok_or_else(|| {
-                                "Spotify has no current track for lyrics".to_string()
-                            })?;
-                            service::get_track_lyrics(&state, &id)
-                        });
-                        let _ = tx.send(Update::Lyrics(result));
-                    }
                     Command::Artwork(url, max_size) => {
                         let image = reqwest::blocking::Client::builder()
                             .timeout(std::time::Duration::from_secs(8))
@@ -271,33 +258,6 @@ pub fn start(
                             .filter(|bytes| bytes.len() <= 4_000_000)
                             .and_then(|bytes| crate::media::decode_image(&bytes, Some(max_size)));
                         let _ = tx.send(Update::Artwork(url, image));
-                    }
-                    Command::CreatePlaylist(name) => {
-                        let result = service::create_owned_playlist(&state, &name, None)
-                            .and_then(|_| service::list_playlists(&state, 0, 50));
-                        match result {
-                            Ok(page) => {
-                                let _ = tx.send(Update::Playlists(Ok(page)));
-                                let _ = tx.send(Update::Action(Ok(())));
-                            }
-                            Err(error) => {
-                                let _ = tx.send(Update::Action(Err(error)));
-                            }
-                        }
-                    }
-                    Command::AddCurrentToPlaylist(playlist_id) => {
-                        let result = service::get_status(&state).and_then(|status| {
-                            let track_id = status.current_item_id.ok_or_else(|| {
-                                "Spotify has no current track to add.".to_string()
-                            })?;
-                            service::set_playlist_track(&state, &playlist_id, &track_id, true)
-                                .map(|_| ())
-                        });
-                        if result.is_ok() {
-                            let _ =
-                                tx.send(Update::Playlists(service::list_playlists(&state, 0, 50)));
-                        }
-                        let _ = tx.send(Update::Action(result));
                     }
                     Command::QueuePlay(index, id, offset) => {
                         let result = service::play_queue_item(&state, index, &id);
@@ -421,10 +381,7 @@ pub fn start(
                             | Command::QueuePlay(_, _, _)
                             | Command::QueueRemove(_, _, _)
                             | Command::QueueMove(_, _, _, _)
-                            | Command::Lyrics
                             | Command::Artwork(_, _)
-                            | Command::CreatePlaylist(_)
-                            | Command::AddCurrentToPlaylist(_)
                             | Command::AddPlaylists(_)
                             | Command::SetPlaylistTrack(_, _, _)
                             | Command::CreatePlaylistWith(_, _)

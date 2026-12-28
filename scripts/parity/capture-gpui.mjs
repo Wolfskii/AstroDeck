@@ -1,6 +1,6 @@
 // Photographs the GPUI app with the same fixtures as capture-tauri.mjs. Nothing shows on screen.
 //   node scripts/parity/capture-gpui.mjs [out dir] [--only id,id] [--size wide] [--no-build]
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,7 @@ const teamsOff = Object.fromEntries(
 
 const ACTIONS = {
   "spotify-queue": "queue", "spotify-playlists": "playlists", "spotify-add": "add", "spotify-lyrics": "lyrics",
-  "spotify-volume": "volume", "youtube-explore": "explore", "youtube-results": "explore", "youtube-library": "library", "youtube-add": "add",
+  "spotify-volume": "volume", "settings-appearance-picker": "picker", "settings-customViews-form": "form", "settings-customViews-edit": "edit", "youtube-explore": "explore", "youtube-results": "explore", "youtube-library": "library", "youtube-add": "add",
 };
 const nothing = { currentTrackName: null, currentArtistName: null, currentAlbumName: null, currentItemId: null, playbackState: "stopped" };
 
@@ -43,6 +43,7 @@ const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).ma
   id: screen.id,
   page: screen.nav ?? "Plugin",
   section: screen.section ?? null,
+  scroll: screen.scroll === "end" ? 1e6 : screen.scroll ?? 0,
   action: ACTIONS[screen.id] ?? null,
   now: fx.now,
   hue: fx.homeHue,
@@ -53,10 +54,11 @@ const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).ma
     preferences: { ...fx.preferences, ...screen.preferences },
     media: screen.noMedia ? null : { ...fx.media, volume: fx.outputVolume, coverArtUrl: covers.media },
     // Without a song in YouTube Music, the web app has not asked for Spotify yet.
-    spotify: screen.noYouTube ? null : screen.noSpotify
+    // Settings show the status Spotify sends, and at first there is none.
+    spotify: screen.noYouTube || (screen.nav === "Settings" && !screen.spotifyStatus) ? null : screen.noSpotify
       ? { ...fx.spotify, ...nothing, isAuthenticated: false, hasActiveDevice: false, progressMs: null, durationMs: null, isShuffle: false, isCurrentTrackSaved: false, currentTrackInOwnedPlaylist: false, message: "Connect Spotify in Settings" }
       : { ...fx.spotify, currentCoverArtUrl: covers.spotify },
-    spotifyClientConfig: { authMode: "official", clientId: "", lockedByEnv: false },
+    spotifyClientConfig: { authMode: screen.authMode ?? "official", clientId: "", lockedByEnv: false },
     spotifyQueue: {
       ...fx.spotifyQueue,
       current: track(fx.spotifyQueue.current, covers.spotify),
@@ -88,9 +90,7 @@ const screens = SCREENS.filter((screen) => !only || only.includes(screen.id)).ma
 }));
 
 mkdirSync(out, { recursive: true });
-const plan = join(out, "plan.json");
 const sizes = SIZES.filter((size) => !option("--size") || size.name === option("--size"));
-writeFileSync(plan, JSON.stringify({ out, settleMs: Number(option("--settle") ?? 1200), sizes, screens }));
 
 if (!args.includes("--no-build")) {
   const built = spawnSync("cargo", ["build", "--quiet", "--manifest-path", manifest], { stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
@@ -100,11 +100,24 @@ if (!args.includes("--no-build")) {
   }
 }
 const exe = join(root, "apps/astrodeck-gpui/target/debug/astrodeck-gpui.exe");
-const run = spawnSync(exe, [], {
-  stdio: "inherit",
-  windowsHide: true,
-  timeout: 180_000,
-  env: { ...process.env, ASTRODECK_PARITY: plan, ASTRODECK_GPUI_PREFERENCES: join(out, "preferences.json") },
+// Screens are photographed one after the other, so several hidden copies share the work.
+const jobs = Math.min(Number(option("--jobs") ?? 4), Math.ceil(screens.length / 4));
+const runs = Array.from({ length: jobs }, (_, job) => {
+  const plan = join(out, `plan-${job}.json`);
+  const share = screens.filter((_, index) => index % jobs === job);
+  writeFileSync(plan, JSON.stringify({ out, settleMs: Number(option("--settle") ?? 1200), sizes, screens: share }));
+  const run = spawn(exe, [], {
+    stdio: "inherit",
+    windowsHide: true,
+    timeout: 180_000,
+    env: { ...process.env, ASTRODECK_PARITY: plan, ASTRODECK_GPUI_PREFERENCES: join(out, `preferences-${job}.json`) },
+  });
+  return new Promise((done) => {
+    run.on("error", (error) => {
+      console.error(error.message);
+      done(1);
+    });
+    run.on("exit", (code) => done(code ?? 1));
+  });
 });
-if (run.error) console.error(run.error.message);
-process.exit(run.status ?? 1);
+process.exit(Math.max(0, ...(await Promise.all(runs))));

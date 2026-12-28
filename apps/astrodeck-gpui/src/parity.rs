@@ -37,6 +37,7 @@ struct Screen {
     page: String,
     section: Option<String>,
     action: Option<String>,
+    scroll: f32,
     now: chrono::NaiveDateTime,
     hue: u16,
     city: String,
@@ -336,6 +337,19 @@ impl Home {
         };
         if let Some(section) = &screen.section {
             self.settings_section = section.clone();
+            self.ui.settings.scroll_to = Some(screen.scroll);
+            let place = self.preferences.clock_location.clone();
+            self.ui.settings.location.update(cx, |input, cx| input.set_text(&place, cx));
+            self.update_prompt = false;
+            for (source, message) in [
+                ("App", "App mounted in Tauri environment (main)"),
+                ("Tray", "Initializing system tray"),
+                ("Scenes", "Active scene: clock"),
+            ] {
+                let timestamp = screen.now.format("%H:%M:%S").to_string();
+                let (message, source) = (message.into(), source.into());
+                self.ui.logs.entries.push(crate::log_bus::LogEntry { level: "info", message, timestamp, source });
+            }
         }
         let source = match self.page {
             Page::YouTube => ui::player::Source::YouTube,
@@ -367,6 +381,9 @@ impl Home {
                 self.lyrics_arrived(id.as_deref(), Ok(read(data, "lyrics")?.ok_or("no lyrics")?));
             }
             Some("volume") => self.ui.player.volume_open = true,
+            Some("picker") => self.ui.settings.pickers.overlay_open = true,
+            Some("form") => self.open_app_form(None, cx),
+            Some("edit") => self.open_app_form(self.preferences.custom_views.first().cloned(), cx),
             Some(other) => return Err(format!("unknown action {other}")),
         }
         Ok(())

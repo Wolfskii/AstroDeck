@@ -5,6 +5,7 @@ use gpui::{
     GlobalElementId, Hsla, IntoElement, LayoutId, Pixels, RenderImage, ShapedLine, SharedString, Size, Style,
     TextAlign, TextRun, Window,
 };
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -118,6 +119,8 @@ struct Paragraph {
 }
 
 pub struct Shaped {
+    /// The width of the last layout, before it was rounded to whole pixels.
+    laid: Cell<f32>,
     paragraphs: Vec<Paragraph>,
     ellipsis: ShapedLine,
     ascent: f32,
@@ -147,7 +150,7 @@ fn line_gap_em(family: &str) -> f32 {
 
 /// The face Chromium picks for a CSS weight on Windows: neither family has every weight.
 fn css_weight(family: &str, weight: f32) -> f32 {
-    let arial = family.starts_with("Arial");
+    let arial = family.starts_with("Arial") || family == "Consolas";
     match weight {
         w if w <= 300.0 && !arial => 300.0,
         w if w <= 350.0 && !arial => 350.0,
@@ -188,7 +191,8 @@ impl Shaped {
     }
 
     fn rows(&self, width: Option<f32>) -> Vec<Row> {
-        let limit = width.map_or(f32::INFINITY, |width| width + 0.6);
+        let slack = if self.wrap { 0.05 } else { 0.6 };
+        let limit = width.map_or(f32::INFINITY, |width| width + slack);
         let mut rows = Vec::new();
         for (index, p) in self.paragraphs.iter().enumerate() {
             let text = &p.line.text;
@@ -264,9 +268,10 @@ impl Shaped {
             _ => None,
         });
         let rows = self.rows(width);
+        self.laid.set(width.unwrap_or(f32::NAN));
         let widest = rows.iter().map(|row| row.width).fold(0.0, f32::max);
         size(
-            known.width.unwrap_or(px(widest.ceil())),
+            known.width.unwrap_or(px(widest)),
             px(rows.len() as f32 * self.line_height),
         )
     }
@@ -318,6 +323,7 @@ impl Txt {
             })
             .collect();
         Shaped {
+            laid: Cell::new(f32::NAN),
             paragraphs,
             ellipsis: shape("…".into()),
             ascent,
@@ -383,7 +389,7 @@ fn paint_emoji(emoji: &str, at: gpui::Point<Pixels>, font_size: Pixels, window: 
     window.paint_image(bounds, Default::default(), picture, 0, false).is_ok()
 }
 
-fn paint_glyphs(
+pub fn paint_glyphs(
     line: &ShapedLine,
     range: std::ops::Range<usize>,
     origin: gpui::Point<Pixels>,
@@ -488,7 +494,14 @@ impl Element for Txt {
             ((shaped.line_height - shaped.ascent - shaped.descent) / 2.0).floor();
         let natural = shaped.natural_width();
         // Allow for the pixel rounding of the layout engine.
-        let rows = shaped.rows(Some(if natural <= width + 1.5 { natural } else { width }));
+        let laid = shaped.laid.get();
+        let rows = shaped.rows(Some(if shaped.wrap && (laid - width).abs() <= 1.0 {
+            laid
+        } else if natural <= width + 1.5 {
+            natural
+        } else {
+            width
+        }));
         for (index, row) in rows.iter().enumerate() {
             let left = match align {
                 TextAlign::Left => 0.0,
@@ -510,6 +523,190 @@ impl Element for Txt {
                     color,
                 ));
             }
+        }
+    }
+}
+
+/// Part of a text with code in it.
+pub enum Piece {
+    Text(String),
+    Code(String),
+}
+
+/// Text that wraps between words, with code on small chips in between.
+pub fn rich(pieces: Vec<Piece>, size: f32, leading: f32, color: u32, chip: u32) -> Rich {
+    Rich { pieces, size, leading, color: gpui::rgb(color).into(), chip: gpui::rgb(chip).into() }
+}
+
+pub struct Rich {
+    pieces: Vec<Piece>,
+    size: f32,
+    leading: f32,
+    color: Hsla,
+    chip: Hsla,
+}
+
+struct Atom {
+    line: ShapedLine,
+    code: bool,
+    /// Width without the spaces at the end, and with them.
+    width: f32,
+    advance: f32,
+    /// A new line may start after it.
+    breaks: bool,
+}
+
+pub struct RichLines {
+    laid: Cell<f32>,
+    atoms: Vec<Atom>,
+    line_height: f32,
+}
+
+impl RichLines {
+    /// Where every atom goes: its left edge and its line. Also the width of the widest line.
+    fn place(&self, width: Option<f32>) -> (Vec<(f32, usize)>, f32) {
+        let (mut places, mut x, mut line, mut widest) = (Vec::new(), 0.0_f32, 0, 0.0_f32);
+        let mut index = 0;
+        while index < self.atoms.len() {
+            let end = (index..self.atoms.len()).find(|&at| self.atoms[at].breaks).unwrap_or(self.atoms.len() - 1);
+            let group = &self.atoms[index..=end];
+            let last = &group[group.len() - 1];
+            let length = group.iter().map(|atom| atom.advance).sum::<f32>() - last.advance + last.width;
+            if x > 0.0 && width.is_some_and(|width| x + length > width + 0.05) {
+                (x, line) = (0.0, line + 1);
+            }
+            for atom in group {
+                places.push((x, line));
+                widest = widest.max(x + atom.width);
+                x += atom.advance;
+            }
+            index = end + 1;
+        }
+        (places, widest)
+    }
+}
+
+impl IntoElement for Rich {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+const CHIP_PADDING: f32 = 5.0;
+
+impl Element for Rich {
+    type RequestLayoutState = Rc<RichLines>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let style = window.text_style();
+        let system = window.text_system().clone();
+        let mut atoms = Vec::new();
+        for piece in &self.pieces {
+            let (words, code): (Vec<&str>, bool) = match piece {
+                Piece::Text(text) => (text.split_inclusive(' ').collect(), false),
+                Piece::Code(text) => (vec![text], true),
+            };
+            for word in words {
+                let mut font = style.font();
+                if code {
+                    font.family = "Consolas".into();
+                }
+                let size = px(if code { self.size * 0.8 } else { self.size });
+                let shape = |text: &str| {
+                    let run = TextRun {
+                        len: text.len(),
+                        font: font.clone(),
+                        color: self.color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    system.shape_line(text.to_string().into(), size, &[run], None)
+                };
+                let line = shape(word);
+                let padding = if code { CHIP_PADDING * 2.0 } else { 0.0 };
+                atoms.push(Atom {
+                    width: line.x_for_index(word.trim_end().len()).into(),
+                    advance: f32::from(line.width) + padding,
+                    breaks: word.ends_with(' '),
+                    code,
+                    line,
+                });
+                if code {
+                    let atom = atoms.last_mut().expect("just added");
+                    atom.width = atom.advance;
+                }
+            }
+        }
+        let lines = Rc::new(RichLines { laid: Cell::new(f32::NAN), atoms, line_height: self.size * self.leading });
+        let measured = lines.clone();
+        let id = window.request_measured_layout(Style::default(), move |known, available, _, _| {
+            let width = known.width.map(f32::from).or(match available.width {
+                AvailableSpace::Definite(width) => Some(f32::from(width)),
+                AvailableSpace::MinContent => Some(0.0),
+                AvailableSpace::MaxContent => None,
+            });
+            measured.laid.set(width.unwrap_or(f32::NAN));
+            let (places, widest) = measured.place(width);
+            let count = places.last().map_or(0, |place| place.1 + 1);
+            size(known.width.unwrap_or(px(widest)), px(count as f32 * measured.line_height))
+        });
+        (id, lines)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        lines: &mut Self::RequestLayoutState,
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let rounded = |value: Pixels| f32::from(value).round();
+        let (width, laid) = (f32::from(bounds.size.width), lines.laid.get());
+        let (places, _) = lines.place(Some(if (laid - width).abs() <= 1.0 { laid } else { width + 0.5 }));
+        let Some(text) = lines.atoms.iter().find(|atom| !atom.code).or(lines.atoms.first()) else { return };
+        let (ascent, descent) = (rounded(text.line.ascent), rounded(text.line.descent.abs()));
+        let half_leading = ((lines.line_height - ascent - descent) / 2.0).floor();
+        for (atom, (x, line)) in lines.atoms.iter().zip(places) {
+            let base = (line as f32 * lines.line_height + half_leading + ascent).round();
+            let mut at = bounds.origin + point(px(x), px(base));
+            if atom.code {
+                let (up, down) = (rounded(atom.line.ascent), rounded(atom.line.descent.abs()));
+                let area = Bounds::new(at - point(px(0.), px(up + 1.)), size(px(atom.advance), px(up + down + 2.)));
+                window.paint_quad(fill(area, self.chip).corner_radii(px(4.)));
+                at.x += px(CHIP_PADDING);
+            }
+            paint_glyphs(&atom.line, 0..atom.line.text.len(), at, 0.0, self.color, window);
         }
     }
 }

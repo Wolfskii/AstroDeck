@@ -345,8 +345,8 @@ impl Home {
             targets[0] = if stats.memory_total > 0 { stats.memory_used as f64 / stats.memory_total as f64 * 100.0 } else { 0.0 };
             targets[1] = stats.cpu_percent as f64;
             targets[2] = stats.gpu_percent.unwrap_or(0.0) as f64;
-            targets[3] = rate(stats.net_down_bps as u64);
-            targets[4] = rate(stats.net_up_bps as u64);
+            targets[3] = rate(stats.net_down_bps);
+            targets[4] = rate(stats.net_up_bps);
             let empty = Transition::new(0.0).curve([0.22, 0.61, 0.36, 1.0]);
             state.disks.resize(stats.disks.len(), empty);
             for (level, disk) in state.disks.iter_mut().zip(&stats.disks) {

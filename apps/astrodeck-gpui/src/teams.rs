@@ -86,39 +86,3 @@ pub fn start() -> Result<TeamsJob, String> {
         stop: Some(stop),
     })
 }
-
-pub fn enabled(status: &TeamsStatus, action: &str) -> bool {
-    if matches!(action, "teams.goCalendar" | "teams.goActivity") {
-        return true;
-    }
-    if !status.is_connected || !status.is_in_meeting {
-        return false;
-    }
-    match action {
-        "teams.toggleMute" => status.can_toggle_mute,
-        "teams.toggleCamera" => status.can_toggle_video,
-        "teams.raiseHand" => status.can_toggle_hand,
-        "teams.shareScreen" => status.can_toggle_share_tray,
-        "teams.chat" => status.can_toggle_chat,
-        "teams.leaveMeeting" => status.can_leave,
-        action if action.starts_with("teams.reaction.") => status.can_react,
-        _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn actions_follow_connection_meeting_and_permissions() {
-        let mut status = TeamsStatus::default();
-        status.can_react = true;
-        assert!(!enabled(&status, "teams.reaction.like"));
-        assert!(enabled(&status, "teams.goCalendar"));
-        assert!(enabled(&status, "teams.goActivity"));
-        status.is_connected = true;
-        status.is_in_meeting = true;
-        assert!(enabled(&status, "teams.reaction.like"));
-        assert!(!enabled(&status, "teams.chat"));
-    }
-}

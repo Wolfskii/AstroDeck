@@ -1,17 +1,22 @@
 //! The interface. Layout, sizes and colors follow the Svelte app; see `scripts/parity`.
 pub mod ai;
+pub mod apps;
 pub mod backdrop;
 pub mod glyphs;
 pub mod home;
 pub mod kit;
+pub mod logs;
 pub mod nav;
 pub mod performance;
+pub mod pickers;
 pub mod pointer;
 pub mod player;
 pub mod scenes;
 pub mod scroll;
+pub mod settings;
 pub mod sheets;
 pub mod text;
+pub mod updates;
 pub mod weather;
 
 use crate::{Home, Page};
@@ -40,6 +45,8 @@ pub struct UiState {
     pub ai: ai::AiState,
     pub weather: weather::WeatherState,
     pub scenes: scenes::SceneState,
+    pub settings: settings::SettingsState,
+    pub logs: logs::LogState,
     /// The source that played last, which Home keeps showing after a pause.
     pub home_source: Option<player::Source>,
     /// Wave line on Home: phase and smoothed loudness per point.
@@ -63,6 +70,8 @@ impl UiState {
             ai: ai::AiState::default(),
             weather: weather::WeatherState::default(),
             scenes: scenes::SceneState::default(),
+            settings: settings::SettingsState::new(cx),
+            logs: logs::LogState::new(),
             home_source: None,
             wave_phase: 0.0,
             wave_levels: vec![0.84; home::WAVE_POINTS],
@@ -81,7 +90,8 @@ impl Home {
     pub fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = View::of(window);
         let settings = self.page == Page::Settings;
-        let light = self.preferences.settings_theme != "dark";
+        let light = !self.settings_dark(window);
+        let logs = (settings && self.preferences.show_settings_terminal).then_some(view.h * 0.46);
         let background = match (settings, light) {
             (true, true) => 0xeceef2,
             (true, false) => 0x0b0c10,
@@ -102,8 +112,11 @@ impl Home {
             Page::Teams => self.teams_view(cx),
             Page::Editor => self.vscode_view(view, cx),
             Page::Plugin(index) => self.plugin_view(index, view, cx),
-            _ => div().into_any_element(),
+            Page::Settings => self.settings_view(view, view.h - logs.unwrap_or(0.), window, cx),
+            Page::CustomView(_) => self.website_view(),
         };
+        let logs = logs.map(|height| self.logs_view(height, window, cx));
+        let dialog = self.update_dialog(view, cx);
         let sheet = self.sheet_view(view, window, cx);
         self.step_backdrop(view, window, cx);
         let scene = if self.full_backdrop() { self.backdrop_picture() } else { None };
@@ -113,6 +126,12 @@ impl Home {
             .overflow_hidden()
             .flex()
             .flex_col()
+            .map(|mut page| {
+                // Browsers move letter pairs like "Te" closer together; gpui only when asked.
+                let kern = gpui::FontFeatures(std::sync::Arc::new(vec![("kern".into(), 1)]));
+                page.text_style().get_or_insert_with(Default::default).font_features = Some(kern);
+                page
+            })
             .font_family("Segoe UI")
             .text_size(px(rem(1.0)))
             .text_color(rgb(TEXT))
@@ -127,9 +146,18 @@ impl Home {
                     .overflow_hidden()
                     .child(main),
             )
+            .children(logs)
             .children(sheet)
             .child(self.nav_view(window, cx))
+            .children(dialog)
             .into_any_element()
+    }
+}
+
+impl Home {
+    /// The website itself is a window of its own on top of this; here is only what went wrong.
+    fn website_view(&self) -> AnyElement {
+        div().flex().size_full().pl(px(NAV_WIDTH)).child(centered_note(&self.webview_error)).into_any_element()
     }
 }
 

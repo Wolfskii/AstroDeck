@@ -1,6 +1,6 @@
 // Photographs the Svelte UI in headless Chromium with a mocked Tauri backend.
 //   PLAYWRIGHT_DIR=<folder containing playwright-core> node scripts/parity/capture-tauri.mjs \
-//     <out dir> [--only id,id] [--size wide]
+//     <out dir> [--only id,id] [--size wide]  (or --measure "css selector" to print boxes)
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -71,11 +71,36 @@ async function capture(size, screen) {
   const click = (selector, nth = 0) => page.locator(selector).nth(nth).dispatchEvent("click");
   if (!screen.update && !screen.scene) await click(`.side-nav-btn[aria-label="${screen.nav}"]`);
   await page.mouse.move(size.width - 3, 3);
+  if (screen.update && screen.section) {
+    await click(".update-modal-close");
+    await click('.side-nav-btn[aria-label="Settings"]');
+  }
   if (screen.section) await click(".settings-nav-list button", SETTINGS_SECTIONS.indexOf(screen.section));
   await page.waitForTimeout(500);
   for (const selector of screen.click ?? []) await click(selector);
+  if (screen.spotifyStatus) {
+    await page.evaluate(
+      ([status, cover]) => window.__PARITY_EMIT__("spotify-status", { ...status, currentCoverArtUrl: cover }),
+      [fixtures.spotify, covers.spotify]
+    );
+    await page.waitForTimeout(200);
+  }
+  if (screen.scroll) {
+    await page.locator(".settings-main").evaluate((view, to) => (view.scrollTop = to === "end" ? view.scrollHeight : to), screen.scroll);
+  }
   await page.waitForTimeout(screen.click ? 900 : 1200);
   await page.waitForFunction(() => window.__PARITY_SCENES_DONE__(), null, { timeout: 20_000 });
+  const measure = option("--measure");
+  if (measure) {
+    const boxes = await page.locator(measure).evaluateAll((found) =>
+      found.map((node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return `${[x, y, width, height].map((side) => side.toFixed(2)).join(" ")}  ${node.textContent.trim().slice(0, 40)}`;
+      })
+    );
+    console.log(`${screen.id} ${size.name}\n${boxes.join("\n")}`);
+    return context.close();
+  }
   await page.screenshot({ path: join(out, size.name, `${screen.id}.png`) });
   const unknown = await page.evaluate(() => [...new Set(window.__PARITY_UNKNOWN__)]);
   if (unknown.length) console.error(`${screen.id}: unmocked ${unknown.join(", ")}`);

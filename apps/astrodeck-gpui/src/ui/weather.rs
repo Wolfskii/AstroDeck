@@ -339,7 +339,7 @@ impl Home {
         }
         let raining = matches!(scene, "rain" | "thunder");
         if raining && state.drops.is_empty() {
-            let mut chance = || if frozen { f32::from(hue) / 360.0 } else { crate::chance() };
+            let chance = || if frozen { f32::from(hue) / 360.0 } else { crate::chance() };
             state.drops = (0..140)
                 .map(|_| Drop {
                     left: chance() * 108.0 - 4.0,

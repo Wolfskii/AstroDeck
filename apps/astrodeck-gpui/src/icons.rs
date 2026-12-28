@@ -58,7 +58,7 @@ pub fn load(source: &str) -> Option<Arc<RenderImage>> {
     }
 }
 
-fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
     let size = tree.size();
     let scale = (128.0 / size.width()).min(128.0 / size.height());
@@ -85,10 +85,6 @@ fn decode_svg(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     }
     let image = image::RgbaImage::from_raw(width, height, data)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
-}
-
-pub fn load_svg(svg: &str) -> Option<Arc<RenderImage>> {
-    decode_svg(svg.as_bytes())
 }
 
 #[cfg(test)]

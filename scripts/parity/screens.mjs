@@ -61,6 +61,17 @@ export const SCREENS = [
   { id: "update-popup", nav: "Home", update: true },
   { id: "settings-terminal", nav: "Settings", section: "general", preferences: { show_settings_terminal: true } },
   ...SCENES.map((style) => ({ id: `scene-${style}`, nav: "System media", preferences: { scene_background: style } })),
+  // Parts of Settings that need a scroll or a click. `scroll` is a distance or "end".
+  { id: "settings-appearance-end", nav: "Settings", section: "appearance", scroll: "end", preferences: { controls_overlay_custom: true, controls_overlay_color: "#7b2d8e" } },
+  { id: "settings-appearance-picker", nav: "Settings", section: "appearance", scroll: "end", click: [".spectrum-swatch"], preferences: { controls_overlay_custom: true, controls_overlay_color: "#7b2d8e", settings_theme: "light" } },
+  { id: "settings-clock-middle", nav: "Settings", section: "clock", scroll: 520, preferences: { clock_digit_border: true, clock_digit_border_color: "#5ee0a0", clock_bg_color_custom: true } },
+  { id: "settings-clock-end", nav: "Settings", section: "clock", scroll: "end", preferences: { clock_digit_border: true, clock_bg_color_custom: true, clock_location: "Stockholm, Sweden", settings_theme: "light" } },
+  { id: "settings-customViews-form", nav: "Settings", section: "customViews", scroll: "end", click: [".add-row .btn"] },
+  { id: "settings-customViews-edit", nav: "Settings", section: "customViews", scroll: 560, click: [".view-actions .btn:nth-child(2)"], preferences: { settings_theme: "light" } },
+  { id: "settings-spotify-custom", nav: "Settings", section: "spotify", scroll: "end", authMode: "custom" },
+  { id: "settings-spotify-connected", nav: "Settings", section: "spotify", scroll: "end", spotifyStatus: true, preferences: { settings_theme: "light" } },
+  { id: "settings-updates-available", nav: "Settings", section: "updates", update: true },
+  { id: "settings-updates-available-light", nav: "Settings", section: "updates", update: true, preferences: { settings_theme: "light" } },
   ...settings("dark"),
   ...settings("light"),
 ];

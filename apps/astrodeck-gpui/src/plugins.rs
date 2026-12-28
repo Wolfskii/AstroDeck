@@ -34,43 +34,6 @@ fn select_plugins(mut plugins: Vec<PluginConfig>) -> Vec<PluginConfig> {
     plugins
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn plugin(id: &str, priority: i32, kind: &str) -> PluginConfig {
-        serde_json::from_value(serde_json::json!({
-            "id":id, "name":id, "priority":priority,
-            "view":{"type":kind}, "layout":{"grid":[1,1]}
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn only_external_grid_apps_are_listed_in_priority_order() {
-        let selected = select_plugins(vec![
-            plugin("z", 1, "grid"),
-            plugin("spotify", 4, "grid"),
-            plugin("media-app", 5, "mediaPlayer"),
-            plugin("a", 1, "grid"),
-            plugin("first", 3, "grid"),
-        ]);
-        assert_eq!(
-            selected.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-            ["first", "a", "z"]
-        );
-    }
-
-    #[test]
-    fn launch_errors_are_reported() {
-        let action = ActionSpec::Launch {
-            program: String::new(),
-            args: vec![],
-        };
-        assert!(execute(&action).is_err());
-    }
-}
-
 pub fn execute(action: &ActionSpec) -> Result<(), String> {
     match action {
         ActionSpec::OpenUrl { url } => open_target(url),
@@ -121,4 +84,41 @@ fn open_target(target: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plugin(id: &str, priority: i32, kind: &str) -> PluginConfig {
+        serde_json::from_value(serde_json::json!({
+            "id":id, "name":id, "priority":priority,
+            "view":{"type":kind}, "layout":{"grid":[1,1]}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_external_grid_apps_are_listed_in_priority_order() {
+        let selected = select_plugins(vec![
+            plugin("z", 1, "grid"),
+            plugin("spotify", 4, "grid"),
+            plugin("media-app", 5, "mediaPlayer"),
+            plugin("a", 1, "grid"),
+            plugin("first", 3, "grid"),
+        ]);
+        assert_eq!(
+            selected.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["first", "a", "z"]
+        );
+    }
+
+    #[test]
+    fn launch_errors_are_reported() {
+        let action = ActionSpec::Launch {
+            program: String::new(),
+            args: vec![],
+        };
+        assert!(execute(&action).is_err());
+    }
 }

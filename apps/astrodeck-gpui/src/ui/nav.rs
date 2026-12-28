@@ -25,11 +25,13 @@ pub fn view_icon(id: &str) -> &'static str {
 pub struct NavState {
     open: Transition,
     pub scroll: gpui::ScrollHandle,
+    /// The app that was open before Settings.
+    pub last_app: String,
 }
 
 impl NavState {
     pub fn new() -> Self {
-        Self { open: Transition::new(0.0), scroll: gpui::ScrollHandle::new() }
+        Self { open: Transition::new(0.0), scroll: gpui::ScrollHandle::new(), last_app: "clock".into() }
     }
 }
 
@@ -66,6 +68,9 @@ impl Home {
 
     pub fn open_app(&mut self, id: &str, cx: &mut Context<Self>) {
         self.ui.sheets.close();
+        if id == "settings" && self.page != Page::Settings {
+            self.ui.nav.last_app = self.active_app();
+        }
         match id {
             "clock" => self.show_home(cx),
             "spotify" => self.show_spotify(cx),

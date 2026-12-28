@@ -101,6 +101,12 @@ pub fn twelve_hour() -> bool {
     }
 }
 
+/// The time now, with seconds.
+pub fn time_of_day() -> String {
+    let format = if twelve_hour() { "%-I:%M:%S %p" } else { "%H:%M:%S" };
+    chrono::Local::now().format(format).to_string()
+}
+
 /// Short weekday name.
 pub fn weekday(date: chrono::NaiveDate) -> String {
     icu_date(date, "EEE").unwrap_or_else(|| date.format("%a").to_string())
