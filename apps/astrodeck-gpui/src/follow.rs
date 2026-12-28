@@ -16,6 +16,8 @@ const PIN_FOR: Duration = Duration::from_secs(5);
 const RESTART_AFTER_MS: f64 = 3000.0;
 /// Changes are reported, so asking regularly is only a safety net.
 const POLL_EVERY: Duration = Duration::from_secs(180);
+/// Coming back to the window asks no more often than this.
+const FOCUS_EVERY: Duration = Duration::from_secs(5);
 
 struct Pin {
     /// The song before the skip.
@@ -129,6 +131,11 @@ impl Follow {
         self.asks.extend([0, 1500].map(|ms| (now + Duration::from_millis(ms), false)));
     }
 
+    fn ask_after_focus(&mut self, now: Instant) {
+        let next = self.polled.map_or(now, |at| now.max(at + FOCUS_EVERY));
+        self.asks.push((next, false));
+    }
+
     /// Whether to ask now, and if so whether for a fresh answer.
     fn due(&mut self, now: Instant) -> Option<bool> {
         let fresh = self.asks.iter().filter(|(at, _)| *at <= now).map(|(_, fresh)| *fresh).max();
@@ -145,6 +152,11 @@ impl Home {
                 self.spotify_message = error;
             }
         }
+    }
+
+    /// Playback can have changed elsewhere while the window was in the background.
+    pub fn window_focused(&mut self) {
+        self.follow.ask_after_focus(Instant::now());
     }
 
     /// Sends the questions to Spotify that are due.
@@ -245,12 +257,11 @@ impl Home {
             return;
         };
         let name = spotify::name(command);
-        self.log_error(&format!("{} window", self.scene), format!("{name} failed: {error}"));
+        self.player_failed(Source::Spotify, name, &error);
         if matches!(command, Command::Transport("nextTrack" | "prevTrack")) {
             self.follow.pin = None;
             self.ask_spotify(true);
         }
-        self.ui.player.forget(Source::Spotify, name);
     }
 }
 
@@ -364,5 +375,17 @@ mod tests {
         assert_eq!(follow.due(now + Duration::from_millis(1500)), Some(true));
         assert_eq!(follow.due(now + Duration::from_secs(9)), Some(true));
         assert_eq!(follow.due(now + Duration::from_secs(99)), None);
+    }
+
+    #[test]
+    fn coming_back_to_the_window_asks_at_most_every_five_seconds() {
+        let now = Instant::now();
+        let mut follow = Follow::default();
+        follow.ask_after_focus(now);
+        assert_eq!(follow.due(now), Some(false));
+        follow.polled = Some(now);
+        follow.ask_after_focus(now + Duration::from_secs(1));
+        assert_eq!(follow.due(now + Duration::from_secs(4)), None);
+        assert_eq!(follow.due(now + Duration::from_secs(5)), Some(false));
     }
 }

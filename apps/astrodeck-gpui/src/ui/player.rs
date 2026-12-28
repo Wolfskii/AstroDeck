@@ -204,7 +204,7 @@ impl PlayerState {
     }
 
     /// The change was refused, so show again what the service says.
-    pub fn forget(&mut self, source: Source, change: &str) {
+    fn forget(&mut self, source: Source, change: &str) {
         let state = &mut self.sources[source as usize];
         match change {
             "Play/Pause" => state.playing = Expected(None),
@@ -379,6 +379,22 @@ impl Home {
                 )
             }
         }
+    }
+
+    /// A button or slider did not work: says so in the log and shows what the service has.
+    pub fn player_failed(&mut self, source: Source, name: &str, error: &str) {
+        let service = match source {
+            Source::Spotify => "spotify",
+            Source::YouTube => "youtubeMusic",
+            Source::Media => "media",
+        };
+        let message = match name {
+            "Volume" => format!("Failed to set volume via {service}.setVolume: {error}"),
+            "Seek" => format!("Failed to seek via {service}.seek: {error}"),
+            _ => format!("{name} failed: {error}"),
+        };
+        self.log_error(&format!("{} window", self.scene), message);
+        self.ui.player.forget(source, name);
     }
 
     pub fn player_toggle(&mut self, source: Source, cx: &mut Context<Self>) {

@@ -77,9 +77,14 @@ impl Home {
         cx.notify();
     }
 
+    /// Whether the question about an update is on screen.
+    pub fn update_asked(&self) -> bool {
+        self.update_prompt && self.update_info.as_ref().is_some_and(|info| info.available)
+    }
+
     /// The question at startup, on top of everything else.
     pub fn update_dialog(&mut self, view: View, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let info = self.update_info.clone().filter(|info| self.update_prompt && info.available)?;
+        let info = self.update_info.clone().filter(|_| self.update_asked())?;
         let installing = self.update_install_result.is_some();
         let button = |id: &'static str, text: &'static str, back: u32, ink: u32| -> Stateful<Div> {
             div()

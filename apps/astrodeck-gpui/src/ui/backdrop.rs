@@ -36,6 +36,11 @@ impl BackdropState {
         }
     }
 
+    /// Whether a background or a glow is on screen.
+    pub fn shows(&self) -> bool {
+        self.sent.is_some()
+    }
+
     /// Whether the picture that was asked for is there.
     #[cfg(all(windows, debug_assertions))]
     pub fn ready(&self) -> bool {

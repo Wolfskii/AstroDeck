@@ -564,7 +564,6 @@ impl Home {
     }
 
     fn send_youtube(&mut self, command: youtube::Command, cx: &mut Context<Self>) {
-        self.log("YouTube Music", "YouTube Music action requested");
         let starts_playback = matches!(command, youtube::Command::Play(_, _))
             || (matches!(command, youtube::Command::Toggle)
                 && self
@@ -580,15 +579,22 @@ impl Home {
                 }
             }
         }
-        self.youtube_message = match self
+        let player = youtube::player_name(&command);
+        let artwork = matches!(command, youtube::Command::Artwork(_));
+        let sent = self
             .youtube_job
             .as_ref()
             .ok_or_else(|| "YouTube Music is unavailable".to_string())
-            .and_then(|job| job.send(command))
-        {
-            Ok(()) => "Working…".into(),
-            Err(error) => error,
-        };
+            .and_then(|job| job.send(command));
+        match (sent, player) {
+            (Err(error), Some(name)) => {
+                self.player_failed(ui::player::Source::YouTube, name, &error);
+            }
+            (Err(error), None) => self.youtube_message = error,
+            // The message belongs to the search and the lists.
+            (Ok(()), None) if !artwork => self.youtube_message = "Working…".into(),
+            _ => {}
+        }
         cx.notify();
     }
     fn ensure_spotify(&mut self) {
@@ -967,8 +973,7 @@ impl Home {
             Seek(_) => "Seek",
             Volume(_) => "Volume",
         };
-        self.log_error("media window", format!("{name} failed: {error}"));
-        self.ui.player.forget(ui::player::Source::Media, name);
+        self.player_failed(ui::player::Source::Media, name, &error);
         if matches!(command, Next | Previous) {
             self.media_skip = None;
         }
@@ -1098,8 +1103,15 @@ impl Render for Home {
                     return;
                 }
                 match event.keystroke.key.as_str() {
-                    "escape" if this.ui.sheets.open.is_some() => this.ui.sheets.close(),
-                    "escape" if window.is_fullscreen() => this.set_fullscreen(false, window, cx),
+                    "escape" => {
+                        // An open sheet closes along with whatever else Escape does.
+                        this.ui.sheets.close();
+                        if this.update_asked() {
+                            this.update_prompt = false;
+                        } else if window.is_fullscreen() {
+                            this.set_fullscreen(false, window, cx);
+                        }
+                    }
                     "f11" => this.set_fullscreen(!window.is_fullscreen(), window, cx),
                     _ => return,
                 }
@@ -1116,10 +1128,11 @@ impl Home {
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_websites(window, cx);
         self.sync_audio_capture(
-            self.shown && self.page == Page::Home && self.preferences.audio_visualizer,
+            self.shown && self.ui.backdrop.shows() && self.preferences.audio_visualizer,
         );
         if let Some(rx) = &self.audio_updates {
             while let Ok(frame) = rx.try_recv() {
+                self.ui.settings.audio_error = frame.error.clone().filter(|error| !error.is_empty());
                 self.audio_frame = Some(frame);
             }
         }
@@ -1296,7 +1309,10 @@ impl Home {
                             self.youtube_library = Some(library);
                         }
                         Err(error) => {
-                            self.youtube_message = error;
+                            self.log_error(
+                                "YouTube Music",
+                                format!("Failed to load YouTube Music local library: {error}"),
+                            );
                         }
                     },
                     youtube::Update::Action(result) => {
@@ -1305,6 +1321,11 @@ impl Home {
                             self.youtube_message = error;
                         } else if !self.youtube_searching {
                             self.youtube_message.clear();
+                        }
+                    }
+                    youtube::Update::Player(name, result) => {
+                        if let Err(error) = result {
+                            self.player_failed(ui::player::Source::YouTube, name, &error);
                         }
                     }
                     youtube::Update::Artwork(url, image) => {
@@ -1534,13 +1555,12 @@ impl Home {
                                 .is_some_and(|status| status.is_playing));
                     if !view.shown {
                         Duration::from_secs(1)
-                    } else if view.audio_capture_active {
-                        Duration::from_millis(33)
                     } else if home_wave_active
                         || (cfg!(target_os = "linux") && view.websites.any())
                     {
                         Duration::from_millis(16)
-                    } else if view.preferences.scene_background != "off"
+                    } else if view.audio_capture_active
+                        || view.preferences.scene_background != "off"
                         && matches!(
                             view.page,
                             Page::Home
@@ -1710,6 +1730,9 @@ impl Home {
             home.ensure_youtube();
             home.start_teams();
             home.log("App", "AstroDeck started");
+            if tray_available {
+                home.log("Tray", "Initializing system tray");
+            }
             home.log("Scenes", "Active scene: clock");
             let place = home.preferences.clock_location.clone();
             home.ui.settings.location.update(cx, |input, cx| input.set_text(&place, cx));
@@ -1757,6 +1780,14 @@ fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
         if let Some(focus) = view.read(cx).focus.as_ref() {
             window.focus(focus);
         }
+        view.update(cx, |_, cx| {
+            cx.observe_window_activation(window, |home, window, _| {
+                if window.is_window_active() {
+                    home.window_focused();
+                }
+            })
+            .detach();
+        });
         let home = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             let hides = home.update(cx, |home, _| {

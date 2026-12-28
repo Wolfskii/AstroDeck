@@ -45,6 +45,8 @@ pub enum Update {
     Search(Result<Vec<YouTubeSearchTrack>, String>),
     PlaylistCreated(Result<YouTubeLocalLibrary, String>),
     Action(Result<(), String>),
+    /// The outcome of a button or slider of the player.
+    Player(&'static str, Result<(), String>),
     Artwork(String, Option<Arc<gpui::RenderImage>>),
     Lyrics(Result<crate::lyrics::LyricsDocument, String>),
 }
@@ -60,6 +62,20 @@ impl YouTubeJob {
             .send(command)
             .map_err(|_| "YouTube Music worker is unavailable".into())
     }
+}
+
+/// What the player calls this change, if it comes from its buttons and sliders.
+pub fn player_name(command: &Command) -> Option<&'static str> {
+    Some(match command {
+        Command::Toggle => "Play/Pause",
+        Command::Previous => "Previous",
+        Command::Next => "Next",
+        Command::Volume(_) => "Volume",
+        Command::Seek(_) => "Seek",
+        Command::Shuffle => "Shuffle",
+        Command::SetSaved(_) => "Like",
+        _ => return None,
+    })
 }
 
 pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
@@ -246,16 +262,15 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             }
                         }
                     }
-                    Command::SetSaved(saved) => match service::set_saved(&state, saved) {
-                        Ok(_) => {
+                    Command::SetSaved(saved) => {
+                        let result = service::set_saved(&state, saved).map(|_| ());
+                        if result.is_ok() {
                             let _ = tx.send(Update::Library(service::get_library(&state)));
-                            let _ = tx.send(Update::Action(Ok(())));
                         }
-                        Err(error) => {
-                            let _ = tx.send(Update::Action(Err(error)));
-                        }
-                    },
+                        let _ = tx.send(Update::Player("Like", result));
+                    }
                     action => {
+                        let name = player_name(&action);
                         let result = match action {
                             Command::Play(track, playlist) => {
                                 service::play(&state, track, playlist)
@@ -286,7 +301,10 @@ pub fn start(base: Option<PathBuf>) -> Result<YouTubeJob, String> {
                             }
                             Command::Artwork(_) | Command::FetchLyrics { .. } => unreachable!(),
                         };
-                        let _ = tx.send(Update::Action(result));
+                        let _ = tx.send(match name {
+                            Some(name) => Update::Player(name, result),
+                            None => Update::Action(result),
+                        });
                     }
                 }
             }
@@ -311,7 +329,7 @@ mod tests {
                 .unwrap()
             {
                 Update::Status(status) if status.is_shuffle => break,
-                Update::Action(Err(error)) => panic!("shuffle failed: {error}"),
+                Update::Player(_, Err(error)) => panic!("shuffle failed: {error}"),
                 _ => {}
             }
         }

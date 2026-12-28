@@ -84,7 +84,7 @@ impl Home {
             }
         }
         // A web view covers everything the app draws, so it steps aside for the update question.
-        let covered = self.update_prompt && self.update_info.as_ref().is_some_and(|info| info.available);
+        let covered = self.update_asked();
         let size = window.viewport_size();
         for kept in &mut self.websites.kept {
             let active = shown.as_ref() == Some(&kept.id);
