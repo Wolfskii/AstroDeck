@@ -281,12 +281,11 @@ impl Home {
         let audio = self.audio_frame.as_ref().filter(|frame| frame.active);
         let half = (WAVE_POINTS - 1) as f32 / 2.0;
         let mut points = Vec::with_capacity(WAVE_POINTS);
-        for index in 0..WAVE_POINTS {
+        for (index, level) in self.ui.wave_levels.iter_mut().enumerate() {
             let from_center = (index as f32 - half).abs() / half;
             let target = audio.map_or(0.84, |frame| {
                 (sample_band(&frame.bands, from_center) * 1.1 + frame.beat * 0.25).min(1.0)
             });
-            let level = &mut self.ui.wave_levels[index];
             let rate: f32 = if target > *level { 0.5 } else { 0.16 };
             *level += (target - *level) * (1.0 - (1.0 - rate).powf(steps));
             let scale = 0.2 + *level * 0.95;
