@@ -117,7 +117,8 @@ const body = [
   "| --- | --- | --- |",
   "| Windows | `.msi` | standalone `.exe` |",
   "| Linux | `.deb` | standalone program |",
-  "| macOS (Apple silicon) | `.dmg` | standalone program |",
+  // Add when the macOS build in release.yml is on again:
+  // "| macOS (Apple silicon) | `.dmg` | standalone program |",
   "",
 ].join("\n");
 

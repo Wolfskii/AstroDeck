@@ -91,7 +91,7 @@ Pushes and merges to **`develop`** and **`production`** trigger the [Release wor
 | `develop` | Patch (`0.1.0` → `0.1.1`) | Pre-release (`v0.1.1-dev`) |
 | `production` | Minor, patch reset (`0.1.x` → `0.2.0`) | Stable release (`v0.2.0`) |
 
-Each run builds **Windows**, **Linux**, and **macOS** artifacts (installers + portable builds) and attaches them to the release with sorted commit notes.
+Each run builds **Windows** and **Linux** artifacts (installers + portable builds) and attaches them to the release with sorted commit notes. The macOS build is turned off for now; it is commented out in the workflows.
 
 ### Version file
 
@@ -153,13 +153,13 @@ npm run package:linux
 
 - `task deploy` is the recommended default because it targets the current host OS automatically.
 - Windows packaging works on Windows and produces native installers such as `.msi` and `.exe`.
-- GPUI packages must be built on their target host OS. CI builds Windows, Linux, and macOS packages on native runners.
+- GPUI packages must be built on their target host OS. CI builds Windows and Linux packages on native runners.
 - The legacy Tauri package command retains its Docker-assisted Linux build path.
 
 ### Cross-Building From Windows
 
 - `task deploy:linux` on Windows: use a Linux host or the native Linux CI runner.
-- `task deploy:macos` on Windows: use a macOS host or the native macOS CI runner.
+- `task deploy:macos` on Windows: use a macOS host (the macOS CI build is turned off for now).
 
 ## Project Structure
 

@@ -87,10 +87,11 @@ jobs:
             os: ubuntu-22.04
             rust_target: x86_64-unknown-linux-gnu
             gpui_format: deb
-          - platform: macos
-            os: macos-latest
-            rust_target: aarch64-apple-darwin
-            gpui_format: dmg
+          # macOS is off for now: not needed yet, and there is no certificate to sign it.
+          # - platform: macos
+          #   os: macos-latest
+          #   rust_target: aarch64-apple-darwin
+          #   gpui_format: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -204,11 +205,12 @@ jobs:
           name: release-linux
           path: dist/linux
 
-      - name: Download macOS artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: release-macos
-          path: dist/macos
+      # Turn on together with the macOS build above.
+      # - name: Download macOS artifacts
+      #   uses: actions/download-artifact@v8
+      #   with:
+      #     name: release-macos
+      #     path: dist/macos
 
       - name: Generate release notes
         run: node scripts/ci-changelog.mjs

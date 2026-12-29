@@ -22,10 +22,11 @@ jobs:
             os: windows-latest
             gpui_format: wix
             installer_extension: msi
-          - platform: macOS
-            os: macos-latest
-            gpui_format: dmg
-            installer_extension: dmg
+          # macOS is off for now: not needed yet, and there is no certificate to sign it.
+          # - platform: macOS
+          #   os: macos-latest
+          #   gpui_format: dmg
+          #   installer_extension: dmg
           - platform: Linux
             os: ubuntu-24.04
             gpui_format: deb
