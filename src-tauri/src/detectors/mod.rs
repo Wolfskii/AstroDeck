@@ -20,11 +20,7 @@ pub trait Detector: Send + Sync {
     fn detect(&self, system: &System) -> bool;
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct DetectionContext {
-    pub processes: Vec<String>,
-    pub window_titles: Vec<String>,
-}
+use astrodeck_core::detection::DetectionContext;
 
 fn all_detectors() -> Vec<Box<dyn Detector>> {
     vec![

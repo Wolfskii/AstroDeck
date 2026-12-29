@@ -7,8 +7,7 @@ mod mode_engine;
 mod os_media;
 mod plugin_engine;
 mod prefs;
-mod spotify;
-mod spotify_desktop;
+use astrodeck_spotify::{spotify, spotify_desktop};
 mod speed_test;
 mod ai_status;
 mod system_stats;
@@ -20,7 +19,7 @@ mod window_prefs;
 mod youtube_music;
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 use tauri::image::Image;
 use tauri_plugin_opener::OpenerExt;
@@ -35,7 +34,7 @@ pub struct AppState {
     pub manual_scene_override: Mutex<Option<String>>,
     pub last_matched_ids: Mutex<Vec<String>>,
     pub os_local_media: Mutex<Option<os_media::OsNowPlaying>>,
-    pub spotify: spotify::SpotifyState,
+    pub spotify: Arc<spotify::SpotifyState>,
     pub youtube_music: youtube_music::YouTubeMusicState,
     pub teams_api: teams_api::TeamsState,
     pub log_bus: broadcast::Sender<String>,
@@ -57,12 +56,30 @@ impl AppState {
             manual_scene_override: Mutex::new(None),
             last_matched_ids: Mutex::new(Vec::new()),
             os_local_media: Mutex::new(None),
-            spotify: spotify::SpotifyState::default(),
+            spotify: Arc::new(spotify::SpotifyState::default()),
             youtube_music: youtube_music::YouTubeMusicState::default(),
             teams_api: teams_api::TeamsState::new(),
             log_bus: log_tx,
         }
     }
+}
+
+fn init_spotify(app: &tauri::AppHandle, spotify: &Arc<spotify::SpotifyState>) -> Result<(), String> {
+    let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let home = app.path().home_dir().ok();
+    let events_app = app.clone();
+    let prefs_app = app.clone();
+    let hooks = spotify::SpotifyHooks {
+        publish_status: Box::new(move |status| {
+            let _ = events_app.emit("spotify-status", status);
+            if let Some(state) = events_app.try_state::<AppState>() {
+                let payload = serde_json::json!({ "type": "spotifyStatus", "payload": status });
+                let _ = state.log_bus.send(payload.to_string());
+            }
+        }),
+        pinned_playlists: Box::new(move || prefs::pinned_playlists(&prefs_app)),
+    };
+    spotify::init_from_paths(spotify, &base, home.as_deref(), hooks)
 }
 
 pub fn apply_scene_change(
@@ -115,6 +132,7 @@ pub fn apply_scene_change(
 }
 
 pub fn launch_spotify_auth(app: &tauri::AppHandle, state: &AppState) -> Result<String, String> {
+    let listener = spotify::bind_auth_callback(&state.spotify)?;
     let auth_url = spotify::start_auth_flow(&state.spotify)?;
     app.opener()
         .open_url(&auth_url, None::<&str>)
@@ -124,7 +142,7 @@ pub fn launch_spotify_auth(app: &tauri::AppHandle, state: &AppState) -> Result<S
     std::thread::spawn(move || {
         let app_state = app_handle.state::<AppState>();
         let spotify_state = &app_state.spotify;
-        match spotify::complete_auth_via_callback(spotify_state) {
+        match spotify::complete_auth_with_listener(spotify_state, listener) {
             Ok(()) => {
                 let payload = serde_json::json!({
                     "type": "spotifyStatus",
@@ -814,7 +832,7 @@ pub fn run() {
             detectors::start_detection_loop(app_handle.clone());
             os_media::start(app_handle.clone());
             crate::audio_viz::sync(&app_handle, prefs::audio_visualizer_enabled(&app_handle));
-            spotify::init(&app_handle, &app.state::<AppState>().spotify)?;
+            init_spotify(&app_handle, &app.state::<AppState>().spotify)?;
             youtube_music::init(&app_handle, &app.state::<AppState>().youtube_music);
             teams_api::init(&app_handle, &app.state::<AppState>().teams_api);
 

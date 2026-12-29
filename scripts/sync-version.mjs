@@ -101,4 +101,19 @@ const tauriConf = JSON.parse(readFileSync(tauriConfPath, "utf8"));
 tauriConf.version = version;
 writeFileSync(tauriConfPath, `${JSON.stringify(tauriConf, null, 2)}\n`, "utf8");
 
+const gpuiCargoPath = path.join(rootDir, "apps", "astrodeck-gpui", "Cargo.toml");
+let gpuiCargo = readFileSync(gpuiCargoPath, "utf8");
+gpuiCargo = gpuiCargo.replace(/^(version = ").*(")$/m, `$1${version}$2`);
+writeFileSync(gpuiCargoPath, gpuiCargo, "utf8");
+
+const gpuiLockPath = path.join(rootDir, "apps", "astrodeck-gpui", "Cargo.lock");
+let gpuiLock = readFileSync(gpuiLockPath, "utf8");
+const gpuiPackage = /(\[\[package\]\]\nname = "astrodeck-gpui"\nversion = ").*("\n)/;
+if (!gpuiPackage.test(gpuiLock)) {
+  console.error("[sync-version] Could not find astrodeck-gpui in its Cargo.lock");
+  process.exit(1);
+}
+gpuiLock = gpuiLock.replace(gpuiPackage, `$1${version}$2`);
+writeFileSync(gpuiLockPath, gpuiLock, "utf8");
+
 console.log(`[sync-version] Synced version ${version}`);

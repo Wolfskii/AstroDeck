@@ -1,0 +1,116 @@
+name: GPUI port checks
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            os: windows-latest
+            gpui_format: wix
+            installer_extension: msi
+          - platform: macOS
+            os: macos-latest
+            gpui_format: dmg
+            installer_extension: dmg
+          - platform: Linux
+            os: ubuntu-24.04
+            gpui_format: deb
+            installer_extension: deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libdbus-1-dev \
+            libglib2.0-dev \
+            libgtk-3-dev \
+            libudev-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libwebkit2gtk-4.1-dev \
+            libx11-xcb-dev \
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path apps/astrodeck-gpui/Cargo.toml -- --check
+
+      - name: Check GPUI port
+        run: cargo check --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+      - name: Lint GPUI port
+        run: cargo clippy --locked --manifest-path apps/astrodeck-gpui/Cargo.toml -- -D warnings
+
+      - name: Test GPUI port
+        run: cargo test --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+      - name: Build GPUI release binary
+        run: cargo build --release --locked --manifest-path apps/astrodeck-gpui/Cargo.toml
+
+      - name: Install GPUI packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+
+      - name: Package GPUI installer
+        working-directory: apps/astrodeck-gpui
+        run: cargo packager --release --formats "${{ matrix.gpui_format }}"
+
+      - name: Upload Windows preview binary
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-windows-preview
+          path: apps/astrodeck-gpui/target/release/astrodeck-gpui.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload macOS preview binary
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-macos-preview
+          path: apps/astrodeck-gpui/target/release/astrodeck-gpui
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Linux preview binary
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-linux-preview
+          path: apps/astrodeck-gpui/target/release/astrodeck-gpui
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload GPUI installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: astrodeck-gpui-${{ matrix.platform }}-installer
+          path: apps/astrodeck-gpui/target/release/*.${{ matrix.installer_extension }}
+          if-no-files-found: error
+          retention-days: 7

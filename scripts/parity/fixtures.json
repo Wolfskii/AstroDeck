@@ -1,0 +1,173 @@
+{
+  "now": "2026-12-28T14:07:30",
+  "homeHue": 210,
+  "preferences": {
+    "start_minimized": false,
+    "hide_taskbar_icon": false,
+    "start_fullscreen": false,
+    "show_update_popups": true,
+    "scene_background": "mesh-gradient",
+    "show_settings_terminal": false,
+    "controls_backdrop": true,
+    "controls_transparency": 35,
+    "controls_overlay_color": "#000000",
+    "controls_overlay_custom": false,
+    "audio_visualizer": false,
+    "performance_frosted": true,
+    "speed_test_provider": "cloudflare",
+    "settings_theme": "dark",
+    "temperature_unit": "celsius",
+    "clock_location": "",
+    "clock_digit_color": "#f3d37a",
+    "clock_digit_border": false,
+    "clock_digit_border_color": "#111111",
+    "clock_digit_border_width": 4,
+    "clock_bg_color_custom": false,
+    "clock_bg_color": "#3b82f6",
+    "clock_weather_card": true,
+    "clock_weather_card_color": "#c5dbe8",
+    "custom_views": [
+      { "id": "view-0000000000000001", "name": "Example site", "url": "https://example.com/", "icon": "globe", "color": "#a78bfa" }
+    ],
+    "disabled_apps": [],
+    "pinned_playlists": ["pl2"]
+  },
+  "geo": { "city": "Gothenburg", "region": "Västra Götaland", "country": "Sweden", "latitude": "57.7", "longitude": "11.97" },
+  "forecast": {
+    "current": { "time": "2026-12-28T14:00", "temperature_2m": 1.2, "relative_humidity_2m": 84, "weather_code": 3, "is_day": 1 },
+    "hourly": { "time": ["2026-12-28T13:00", "2026-12-28T14:00", "2026-12-28T15:00"], "precipitation_probability": [10, 35, 40] },
+    "daily": {
+      "time": ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"],
+      "weather_code": [3, 61, 71, 2, 0, 95],
+      "temperature_2m_max": [2.1, 4.4, 0.2, -1.4, -3.0, 5.1],
+      "temperature_2m_min": [-1.0, 1.2, -3.3, -6.2, -8.0, 0.4],
+      "precipitation_probability_max": [40, 85, 60, 10, 0, 90]
+    }
+  },
+  "media": {
+    "kind": "local", "source": "Microsoft.ZuneMusic", "title": "Midnight Drive", "artist": "Neon Harbor", "album": "City Lights",
+    "isPlaying": true, "progressMs": 83000, "durationMs": 214000, "active": true
+  },
+  "outputVolume": 42,
+  "spotify": {
+    "isConfigured": true, "isAuthenticated": true, "hasActiveDevice": true, "activeDeviceName": "AstroDeck",
+    "currentTrackName": "Glass Horizon", "currentArtistName": "Aurora Fields", "currentAlbumName": "Northern Static",
+    "progressMs": 83000, "durationMs": 214000, "playbackState": "paused", "isPlaying": false, "currentVolumePercent": 65,
+    "currentItemType": "track", "currentItemId": "track0", "isCurrentTrackSaved": true, "isShuffle": true,
+    "currentPlaylistId": "pl1", "currentTrackInOwnedPlaylist": true, "grantedScopes": [], "nextTrackPreview": null,
+    "prevTrackPreview": null, "usesWebApi": true, "message": "Connected"
+  },
+  "spotifyQueue": {
+    "contextUri": "spotify:playlist:pl1", "contextName": "Focus Flow", "total": 6, "offset": 0, "editable": true, "message": null,
+    "current": { "itemId": "track0", "itemType": "track", "trackName": "Glass Horizon", "artistName": "Aurora Fields", "albumName": "Northern Static", "durationMs": 214000 },
+    "upNext": [
+      { "itemId": "track1", "itemType": "track", "trackName": "Paper Satellites", "artistName": "Low Orbit", "albumName": "Drift", "durationMs": 187000 },
+      { "itemId": "track2", "itemType": "track", "trackName": "Slow Tide", "artistName": "Marlow", "albumName": "Shoreline", "durationMs": 242000 },
+      { "itemId": "track3", "itemType": "track", "trackName": "A Very Long Track Name That Should Be Cut Off Somewhere Along The Row", "artistName": "The Verbose Ensemble", "albumName": "Long", "durationMs": 301000 },
+      { "itemId": "track4", "itemType": "track", "trackName": "Ember", "artistName": "Kindle & Co", "albumName": "Warm", "durationMs": 165000 },
+      { "itemId": "track5", "itemType": "track", "trackName": "Static Bloom", "artistName": "Aurora Fields", "albumName": "Northern Static", "durationMs": 201000 },
+      { "itemId": "track6", "itemType": "track", "trackName": "Last Train", "artistName": "Neon Harbor", "albumName": "City Lights", "durationMs": 233000 }
+    ]
+  },
+  "spotifyPlaylists": {
+    "offset": 0, "limit": 50, "total": 6, "nextOffset": null,
+    "items": [
+      { "id": "pl1", "name": "Focus Flow", "uri": "spotify:playlist:pl1", "trackCount": 42, "ownerName": "Demo", "owned": true },
+      { "id": "pl2", "name": "Morning Coffee", "uri": "spotify:playlist:pl2", "trackCount": 31, "ownerName": "Demo", "owned": true },
+      { "id": "pl3", "name": "Synth Nights", "uri": "spotify:playlist:pl3", "trackCount": 120, "ownerName": "Spotify", "owned": false },
+      { "id": "pl4", "name": "Road Trip", "uri": "spotify:playlist:pl4", "trackCount": 77, "ownerName": "Demo", "owned": true },
+      { "id": "pl5", "name": "Deep Work With A Long Playlist Name", "uri": "spotify:playlist:pl5", "trackCount": 8, "ownerName": "Spotify", "owned": false },
+      { "id": "pl6", "name": "Rainy Day", "uri": "spotify:playlist:pl6", "trackCount": 54, "ownerName": "Demo", "owned": true }
+    ]
+  },
+  "spotifyAddPlaylists": [
+    { "id": "pl1", "name": "Focus Flow", "uri": "spotify:playlist:pl1", "trackCount": 42, "containsTrack": true, "isCurrent": true },
+    { "id": "pl2", "name": "Morning Coffee", "uri": "spotify:playlist:pl2", "trackCount": 31, "containsTrack": false, "isCurrent": false },
+    { "id": "pl4", "name": "Road Trip", "uri": "spotify:playlist:pl4", "trackCount": 77, "containsTrack": false, "isCurrent": false }
+  ],
+  "lyrics": {
+    "trackId": "track0", "provider": "lrclib", "syncType": "LINE_SYNCED", "available": true,
+    "lines": [
+      { "startTimeMs": 0, "words": "Lights down, the room leans in" },
+      { "startTimeMs": 60000, "words": "This line has already gone by" },
+      { "startTimeMs": 78000, "words": "This is the line that is singing now" },
+      { "startTimeMs": 120000, "words": "And this one waits just underneath" },
+      { "startTimeMs": 150000, "words": "Then it rises as the last one fades" },
+      { "startTimeMs": 180000, "words": "White in the middle, grey above" }
+    ]
+  },
+  "youtube": {
+    "provider": "youtubeMusic", "isConfigured": true, "isAuthenticated": false, "hasActiveDevice": true,
+    "currentTrackName": "Copper Sky", "currentArtistName": "Juniper Lane", "currentAlbumName": "Dusk", "currentItemId": "yt0",
+    "progressMs": 83000, "durationMs": 214000, "playbackState": "paused", "isPlaying": false, "currentVolumePercent": 80,
+    "isCurrentTrackSaved": false, "isShuffle": false, "currentPlaylistId": null, "message": ""
+  },
+  "youtubeLibrary": {
+    "profileName": "Guest",
+    "savedTracks": [
+      { "videoId": "yt1", "title": "Harbor Lights", "artistName": "Neon Harbor", "albumName": "City Lights", "durationMs": 187000 },
+      { "videoId": "yt2", "title": "Slow Tide", "artistName": "Marlow", "albumName": "Shoreline", "durationMs": 242000 }
+    ],
+    "playlistTracks": [],
+    "playlists": [ { "id": "ytpl1", "name": "Evening", "trackIds": ["yt1", "yt2"] } ]
+  },
+  "youtubeResults": [
+    { "videoId": "yt1", "title": "Harbor Lights", "artistName": "Neon Harbor", "albumName": "City Lights", "durationMs": 187000 },
+    { "videoId": "yt2", "title": "Slow Tide", "artistName": "Marlow", "albumName": "Shoreline", "durationMs": 242000 },
+    { "videoId": "yt3", "title": "Ember", "artistName": "Kindle & Co", "albumName": "Warm", "durationMs": 165000 },
+    { "videoId": "yt4", "title": "Static Bloom", "artistName": "Aurora Fields", "albumName": null, "durationMs": 201000 }
+  ],
+  "teamsSetup": { "supported": true, "configured": false, "path": "C:\\Example\\settings.json", "message": "Teams device API is not enabled yet." },
+  "teams": {
+    "isConnected": true, "isInMeeting": true, "isMuted": true, "isVideoOn": false, "isHandRaised": false, "isSharing": false,
+    "canReact": true, "canToggleChat": true, "canLeave": true, "message": "Connected"
+  },
+  "system": {
+    "cpuPercent": 37.4, "cpuGhz": 4.7, "cpuCores": 16, "cpuName": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "memoryUsed": 21474836480, "memoryTotal": 34359738368, "gpuName": "NVIDIA GeForce RTX 4080 SUPER", "gpuPercent": 62.0,
+    "gpuMemoryTotal": 17179869184, "netDownBps": 3400000, "netUpBps": 420000,
+    "disks": [
+      { "name": "C:", "used": 1870000000000, "total": 4000000000000 },
+      { "name": "D:", "used": 800000000000, "total": 1000000000000 }
+    ]
+  },
+  "speedTest": {
+    "phase": "upload", "pingMs": 9.4, "jitterMs": 2.2, "lossPercent": 5, "downMbps": 486.3, "upMbps": 92.41,
+    "server": "GOT", "location": "Gothenburg", "error": null
+  },
+  "demoPlugin": {
+    "id": "demo", "name": "Demo", "priority": 1,
+    "layout": {
+      "grid": [2, 3],
+      "buttons": [
+        { "label": "Mail", "emoji": "📧", "action": "demo.mail" },
+        { "label": "Notes", "emoji": "📝", "action": "demo.notes" },
+        { "label": "Plain", "action": "demo.plain" },
+        { "label": "A label that needs more than a line", "emoji": "🎵", "action": "demo.long" }
+      ]
+    }
+  },
+  "publicIp": "203.0.113.24",
+  "aiSessions": {
+    "claudeSessions": [
+      { "pid": 101, "sessionId": "a", "name": "Fix the login flow", "cwd": "C:\\Work\\apps\\portal", "entrypoint": "claude-vscode", "status": "busy", "version": "2.4.0", "agoMs": 4000, "startedAgoMs": 900000 },
+      { "pid": 102, "sessionId": "b", "name": "", "cwd": "C:\\Work\\tools", "entrypoint": "cli", "status": "idle", "version": "2.4.0", "agoMs": 720000, "startedAgoMs": 7200000 }
+    ],
+    "claudeDesktopRunning": true, "vscodeRunning": true, "copilotInstalled": true
+  },
+  "aiUsage": {
+    "claude": { "plan": "Max", "error": null, "windows": [
+      { "label": "Current session", "percentUsed": 42.0, "detail": null, "resetsInMinutes": 95 },
+      { "label": "Weekly", "percentUsed": 76.0, "detail": null, "resetsInMinutes": 4000 }
+    ] },
+    "copilot": { "plan": "Pro", "error": null, "windows": [
+      { "label": "Premium requests", "percentUsed": 93.0, "detail": "279 of 300", "resetsInMinutes": 5000 }
+    ] },
+    "copilotTokenSaved": true
+  },
+  "update": {
+    "available": true, "currentVersion": "0.2.7", "latestVersion": "0.3.0", "releaseName": "0.3.0",
+    "releaseNotes": "## What's new\n\n- Faster startup\n- **Bold** fix for the queue\n\n### Fixes\n\n- Corrected `volume` handling",
+    "releaseUrl": "https://example.com/release", "downloadUrl": "https://example.com/AstroDeck-GPUI.msi", "installerName": "AstroDeck-GPUI.msi"
+  }
+}

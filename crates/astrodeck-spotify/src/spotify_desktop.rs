@@ -8,8 +8,7 @@ use librespot_core::session::Session;
 use librespot_core::spclient::CLIENT_TOKEN;
 use librespot_core::{SpotifyId, SpotifyUri};
 use librespot_metadata::audio::UniqueFields;
-use librespot_playback::audio_backend;
-use librespot_playback::config::{AudioFormat, PlayerConfig, VolumeCtrl};
+use librespot_playback::config::{PlayerConfig, VolumeCtrl};
 use librespot_playback::mixer::{self, Mixer, MixerConfig};
 use librespot_playback::player::{Player, PlayerEvent};
 use librespot_protocol::playlist4_external::{
@@ -25,7 +24,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::Manager;
 use tokio::runtime::Runtime;
 
 use crate::spotify::{
@@ -1111,9 +1109,6 @@ fn start_player(
     let mixer = mixer_builder(MixerConfig::default()).map_err(player_start_error)?;
     mixer.set_volume(percent_to_volume(volume_percent));
 
-    let sink_builder = audio_backend::find(None)
-        .ok_or_else(|| player_start_error("audio output is unavailable"))?;
-    let audio_format = AudioFormat::default();
     let mut player_config = PlayerConfig::default();
     player_config.position_update_interval = Some(Duration::from_secs(1));
 
@@ -1121,17 +1116,13 @@ fn start_player(
         player_config,
         session,
         mixer.get_soft_volume(),
-        move || sink_builder(None, audio_format),
+        || Box::new(crate::speaker::Speaker::new(astrodeck_audio::default_output)),
     );
     let mut events = player.get_player_event_channel();
     let playback = spotify.desktop_playback.clone();
     let queue = spotify.desktop_queue.clone();
     let player_slot = spotify.desktop_player.clone();
-    let app_handle = spotify
-        .app_handle
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone());
+    let spotify_ref = spotify.self_ref.get().cloned();
 
     runtime().spawn(async move {
         while let Some(event) = events.recv().await {
@@ -1144,10 +1135,10 @@ fn start_player(
             let position_tick = matches!(event, PlayerEvent::PositionChanged { .. });
             apply_player_event(&playback, event);
             if publish {
-                publish_status_from_app(app_handle.clone());
+                publish_status_from_state(spotify_ref.clone());
             } else if position_tick {
-                if let Some(app) = app_handle.as_ref() {
-                    persist_queue_progress(&app.state::<crate::AppState>().spotify);
+                if let Some(spotify) = spotify_ref.as_ref().and_then(|state| state.upgrade()) {
+                    persist_queue_progress(&spotify);
                 }
             }
             if let Some(track_id) = finished {
@@ -1258,13 +1249,12 @@ fn player_event_publishes_status(event: &PlayerEvent) -> bool {
     )
 }
 
-fn publish_status_from_app(app: Option<tauri::AppHandle>) {
-    let Some(app) = app else {
+fn publish_status_from_state(spotify: Option<std::sync::Weak<SpotifyState>>) {
+    let Some(spotify) = spotify.and_then(|state| state.upgrade()) else {
         return;
     };
     std::thread::spawn(move || {
-        let state = app.state::<crate::AppState>();
-        crate::spotify::publish_status(&state.spotify);
+        crate::spotify::publish_status(&spotify);
     });
 }
 

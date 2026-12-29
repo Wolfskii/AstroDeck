@@ -410,6 +410,7 @@ export interface YouTubeLocalPlaylist {
 export interface YouTubeLocalLibrary {
   profileName: string;
   savedTracks: YouTubeSearchTrack[];
+  playlistTracks?: YouTubeSearchTrack[];
   playlists: YouTubeLocalPlaylist[];
 }
 

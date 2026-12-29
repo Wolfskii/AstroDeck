@@ -9,9 +9,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Manager};
 use url::Url;
 
 
@@ -82,7 +81,7 @@ struct ApiRateLimitState {
     playlists_until: Option<SystemTime>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyQueueView {
     pub context_uri: Option<String>,
@@ -104,7 +103,7 @@ pub(crate) struct RecentPlay {
     pub played_at_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct TrackPreview {
     #[serde(rename = "itemId")]
     pub item_id: String,
@@ -245,11 +244,17 @@ pub struct SpotifyState {
     pub(crate) desktop_mixer: Mutex<Option<Arc<dyn librespot_playback::mixer::Mixer>>>,
     pub(crate) desktop_queue: Arc<Mutex<crate::spotify_desktop::PlayQueue>>,
     pub(crate) desktop_playback: Arc<Mutex<crate::spotify_desktop::OfficialPlayback>>,
-    pub(crate) app_handle: Mutex<Option<tauri::AppHandle>>,
+    hooks: OnceLock<SpotifyHooks>,
+    pub(crate) self_ref: OnceLock<Weak<SpotifyState>>,
     /// Queue row details for AstroDeck's own player, by track id.
     pub(crate) desktop_track_meta: Mutex<HashMap<String, TrackPreview>>,
     lyrics_cache: Mutex<Option<SpotifyTrackLyrics>>,
     current_user_id: Mutex<Option<String>>,
+}
+
+pub struct SpotifyHooks {
+    pub publish_status: Box<dyn Fn(&SpotifyStatus) + Send + Sync>,
+    pub pinned_playlists: Box<dyn Fn() -> Vec<String> + Send + Sync>,
 }
 
 pub fn invalidate_playback_cache(spotify: &SpotifyState) {
@@ -561,7 +566,7 @@ struct SpotifyClientFile {
     client_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyClientConfigResponse {
     pub auth_mode: SpotifyAuthMode,
@@ -580,7 +585,7 @@ pub struct SpotifyTokens {
     pub client_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyPlaylist {
     pub id: String,
@@ -592,7 +597,7 @@ pub struct SpotifyPlaylist {
     pub owned: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyAddPlaylist {
     pub id: String,
@@ -604,7 +609,7 @@ pub struct SpotifyAddPlaylist {
     pub is_current: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyPlaylistPage {
     pub items: Vec<SpotifyPlaylist>,
@@ -653,7 +658,7 @@ struct PlayContextBody {
     context_uri: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct SpotifyStatus {
     #[serde(rename = "isConfigured")]
     pub is_configured: bool,
@@ -704,14 +709,14 @@ pub struct SpotifyStatus {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyLyricLine {
     pub start_time_ms: u64,
     pub words: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyTrackLyrics {
     pub track_id: String,
@@ -949,11 +954,7 @@ fn persist_client_file(spotify: &SpotifyState) -> Result<(), String> {
     fs::write(store_path, json).map_err(|e| e.to_string())
 }
 
-fn migrate_legacy_spotify_files(app: &tauri::AppHandle, new_base: &PathBuf) {
-    let Ok(home) = app.path().home_dir() else {
-        return;
-    };
-
+fn migrate_legacy_spotify_files(home: &std::path::Path, new_base: &std::path::Path) {
     let old_base = if cfg!(windows) {
         home.join("AppData").join("Roaming").join("com.taptapdeck.app")
     } else if cfg!(target_os = "macos") {
@@ -964,7 +965,7 @@ fn migrate_legacy_spotify_files(app: &tauri::AppHandle, new_base: &PathBuf) {
         home.join(".local").join("share").join("com.taptapdeck.app")
     };
 
-    if old_base == *new_base {
+    if old_base == new_base {
         return;
     }
 
@@ -981,13 +982,19 @@ fn migrate_legacy_spotify_files(app: &tauri::AppHandle, new_base: &PathBuf) {
     }
 }
 
-pub fn init(app: &tauri::AppHandle, spotify: &SpotifyState) -> Result<(), String> {
-    let base = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| e.to_string())?;
-    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    migrate_legacy_spotify_files(app, &base);
+/// Load the Spotify service independently of the UI framework.
+pub fn init_from_paths(
+    spotify: &Arc<SpotifyState>,
+    base: &std::path::Path,
+    home: Option<&std::path::Path>,
+    hooks: SpotifyHooks,
+) -> Result<(), String> {
+    fs::create_dir_all(base).map_err(|e| e.to_string())?;
+    let _ = spotify.self_ref.set(Arc::downgrade(spotify));
+    let _ = spotify.hooks.set(hooks);
+    if let Some(home) = home {
+        migrate_legacy_spotify_files(home, base);
+    }
 
     let client_store_path = base.join("spotify_client.json");
     let token_path = base.join("spotify_tokens.json");
@@ -1029,11 +1036,6 @@ pub fn init(app: &tauri::AppHandle, spotify: &SpotifyState) -> Result<(), String
                 }
             }
         }
-    }
-
-    {
-        let mut handle = spotify.app_handle.lock().map_err(|e| e.to_string())?;
-        *handle = Some(app.clone());
     }
 
     if token_path.exists() {
@@ -1743,19 +1745,8 @@ pub(crate) fn publish_status(spotify: &SpotifyState) {
     let Ok(status) = get_status(spotify) else {
         return;
     };
-    let Ok(guard) = spotify.app_handle.lock() else {
-        return;
-    };
-    let Some(app) = guard.as_ref() else {
-        return;
-    };
-    let _ = app.emit("spotify-status", &status);
-    if let Some(state) = app.try_state::<crate::AppState>() {
-        let payload = serde_json::json!({
-            "type": "spotifyStatus",
-            "payload": status,
-        });
-        let _ = state.log_bus.send(payload.to_string());
+    if let Some(hooks) = spotify.hooks.get() {
+        (hooks.publish_status)(&status);
     }
 }
 
@@ -2170,6 +2161,12 @@ pub fn start_auth_flow(spotify: &SpotifyState) -> Result<String, String> {
 }
 
 pub fn complete_auth_via_callback(spotify: &SpotifyState) -> Result<(), String> {
+    let listener = bind_auth_callback(spotify)?;
+    complete_auth_with_listener(spotify, listener)
+}
+
+/// Reserve the callback port before opening the browser.
+pub fn bind_auth_callback(spotify: &SpotifyState) -> Result<TcpListener, String> {
     let config = spotify.config.lock().map_err(|e| e.to_string())?.clone();
     let redirect_uri = Url::parse(&config.redirect_uri).map_err(|e| e.to_string())?;
     let host = redirect_uri
@@ -2178,17 +2175,40 @@ pub fn complete_auth_via_callback(spotify: &SpotifyState) -> Result<(), String> 
     let port = redirect_uri
         .port_or_known_default()
         .ok_or_else(|| "SPOTIFY_REDIRECT_URI must include a port".to_string())?;
-    let expected_path = redirect_uri.path().to_string();
-
     let listener = TcpListener::bind((host, port)).map_err(|e| e.to_string())?;
     listener
-        .set_nonblocking(false)
+        .set_nonblocking(true)
         .map_err(|e| e.to_string())?;
     listener
         .set_ttl(64)
         .map_err(|e| e.to_string())?;
 
-    let (mut stream, _) = listener.accept().map_err(|e| e.to_string())?;
+    Ok(listener)
+}
+
+pub fn complete_auth_with_listener(
+    spotify: &SpotifyState,
+    listener: TcpListener,
+) -> Result<(), String> {
+    let config = spotify.config.lock().map_err(|e| e.to_string())?.clone();
+    let expected_path = Url::parse(&config.redirect_uri)
+        .map_err(|e| e.to_string())?
+        .path()
+        .to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let (mut stream, _) = loop {
+        match listener.accept() {
+            Ok(connection) => break connection,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    return Err("Spotify sign-in timed out. Please try again.".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .map_err(|e| e.to_string())?;
@@ -3007,6 +3027,21 @@ pub fn try_remote_transport(spotify: &SpotifyState, command: &str) -> Option<Res
     Some(send_remote_transport(spotify, command, &remote))
 }
 
+/// Control the active device using the API for custom login, or the desktop player otherwise.
+pub fn transport(spotify: &SpotifyState, command: &str) -> Result<(), String> {
+    if !matches!(command, "togglePlay" | "nextTrack" | "prevTrack") {
+        return Err(format!("Unknown Spotify player command: {command}"));
+    }
+    if uses_web_api(spotify) {
+        let remote = get_playback_for_mutation(spotify)?;
+        return send_remote_transport(spotify, command, &remote);
+    }
+    if let Some(result) = try_remote_transport(spotify, command) {
+        return result;
+    }
+    crate::spotify_desktop::handle_transport(spotify, command)
+}
+
 fn send_remote_transport(
     spotify: &SpotifyState,
     command: &str,
@@ -3430,10 +3465,9 @@ fn current_playlist_anywhere(spotify: &SpotifyState) -> Option<String> {
 /// played, then the rest in library order.
 fn order_playlists(spotify: &SpotifyState, items: Vec<SpotifyPlaylist>) -> Vec<SpotifyPlaylist> {
     let pinned = spotify
-        .app_handle
-        .lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(crate::prefs::pinned_playlists))
+        .hooks
+        .get()
+        .map(|hooks| (hooks.pinned_playlists)())
         .unwrap_or_default();
 
     let mut recent: Vec<String> = Vec::new();
@@ -4263,16 +4297,14 @@ pub fn warm_library(spotify: &SpotifyState) {
     {
         return;
     }
-    let app = spotify.app_handle.lock().ok().and_then(|guard| guard.clone());
-    let Some(app) = app else {
+    let Some(spotify) = spotify.self_ref.get().and_then(Weak::upgrade) else {
         spotify
             .library_warming
             .store(false, std::sync::atomic::Ordering::SeqCst);
         return;
     };
     std::thread::spawn(move || {
-        let state = app.state::<crate::AppState>();
-        let spotify = &state.spotify;
+        let spotify = spotify.as_ref();
         match load_owned_playlists(spotify) {
             Ok(owned) => {
                 let stale = owned
@@ -4726,6 +4758,40 @@ fn current_scopes(spotify: &SpotifyState) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_rejects_unknown_commands_before_network_access() {
+        let spotify = SpotifyState::default();
+        assert!(transport(&spotify, "unexpected").unwrap_err().contains("Unknown"));
+    }
+
+    #[test]
+    fn reserved_auth_listener_rejects_unexpected_callback_path() {
+        let spotify = Arc::new(SpotifyState::default());
+        spotify.config.lock().unwrap().redirect_uri = "http://127.0.0.1:0/callback".into();
+        let listener = bind_auth_callback(&spotify).unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker_state = spotify.clone();
+        let worker = std::thread::spawn(move || complete_auth_with_listener(&worker_state, listener));
+        let mut client = std::net::TcpStream::connect(address).unwrap();
+        client.write_all(b"GET /unexpected HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        assert!(worker.join().unwrap().unwrap_err().contains("path"));
+    }
+
+    #[test]
+    fn status_can_be_published_without_a_tauri_handle() {
+        let spotify = SpotifyState::default();
+        let published = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed = published.clone();
+        assert!(spotify.hooks.set(SpotifyHooks {
+            publish_status: Box::new(move |_| {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+            pinned_playlists: Box::new(Vec::new),
+        }).is_ok());
+        publish_status(&spotify);
+        assert!(published.load(std::sync::atomic::Ordering::SeqCst));
+    }
 
     #[test]
     fn official_status_describes_in_app_playback() {

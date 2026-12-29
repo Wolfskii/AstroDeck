@@ -1,0 +1,2128 @@
+//! Native GPUI port of AstroDeck.
+
+use astrodeck_core::preferences::load_preferences;
+use astrodeck_core::preferences::AppPreferences;
+use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
+mod actions;
+mod ai_sessions;
+mod ai_status;
+mod ai_watch;
+mod audio_viz;
+mod autostart;
+mod detection;
+mod editor;
+#[cfg(windows)]
+mod focus;
+mod follow;
+mod icons;
+mod locale;
+mod log_bus;
+#[rustfmt::skip]
+#[path = "../../../src-tauri/src/lyrics.rs"]
+mod lyrics;
+mod media;
+#[cfg(all(windows, debug_assertions))]
+mod parity;
+mod plugins;
+mod scene;
+mod settings;
+mod speed_test;
+mod spotify;
+mod teams;
+mod text_input;
+#[cfg(windows)]
+mod tray;
+mod ui;
+mod updater;
+mod weather;
+mod websites;
+mod window_ops;
+mod youtube;
+
+#[cfg(windows)]
+struct Identity {
+    name: &'static str,
+    key: &'static str,
+}
+#[cfg(windows)]
+impl Identity {
+    fn mutex_name(&self) -> String {
+        format!("Local\\{}-single-instance", self.key)
+    }
+    fn window_class(&self) -> String {
+        format!("{}TrayWindow", self.key)
+    }
+    fn data_tag(&self) -> usize {
+        self.key.bytes().fold(0x5649_414cusize, |h, b| {
+            h.wrapping_mul(31).wrapping_add(usize::from(b))
+        })
+    }
+}
+#[cfg(windows)]
+const IDENTITY: Identity = Identity {
+    name: "AstroDeck",
+    key: "AstroDeckGpui",
+};
+
+use chrono::{Datelike, Local};
+use gpui::{
+    div, point, prelude::*, px, rgb, size, App, AppContext, Application, Bounds, Context, Window,
+    WindowBounds, WindowOptions,
+};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Performance,
+    Weather,
+    Media,
+    Editor,
+    Teams,
+    YouTube,
+    Spotify,
+    Settings,
+    AiStatus,
+    CustomView(usize),
+    Plugin(usize),
+}
+
+#[cfg(any(target_os = "linux", test))]
+struct X11WebViewParent {
+    window_id: std::ffi::c_ulong,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl raw_window_handle::HasWindowHandle for X11WebViewParent {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let handle = raw_window_handle::XlibWindowHandle::new(self.window_id);
+        // X11 resource IDs share the same 32-bit namespace across XCB and Xlib.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn x11_webview_parent(window: &Window) -> Option<X11WebViewParent> {
+    use raw_window_handle::RawWindowHandle;
+
+    let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Xcb(handle) => Some(X11WebViewParent {
+            window_id: handle.window.get() as std::ffi::c_ulong,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn should_use_xwayland(wayland_display: bool, x11_display: bool) -> bool {
+    wayland_display && x11_display
+}
+
+#[cfg(target_os = "linux")]
+fn prefer_xwayland_for_embedded_webviews() -> bool {
+    let wayland_display =
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
+    let x11_display = std::env::var_os("DISPLAY")
+        .filter(|value| !value.is_empty())
+        .is_some_and(|display| x11rb::connect(Some(display.to_string_lossy().as_ref())).is_ok());
+    if should_use_xwayland(wayland_display, x11_display) {
+        // Wry embeds WebKitGTK as an X11 child. When XWayland is available, use
+        // GPUI's X11 backend so that GTK and GPUI share a display connection.
+        std::env::remove_var("WAYLAND_DISPLAY");
+        true
+    } else {
+        false
+    }
+}
+
+struct Home {
+    ui: ui::UiState,
+    /// False for captures: no background workers and nothing read from the system.
+    live: bool,
+    preferences: AppPreferences,
+    home_hue: u16,
+    home_hue_changed: Instant,
+    page: Page,
+    settings_section: String,
+    performance: Option<Receiver<SystemSnapshot>>,
+    snapshot: Option<SystemSnapshot>,
+    weather_job: Option<WeatherJob>,
+    weather: Option<weather::Weather>,
+    weather_status: String,
+    plugins: Vec<astrodeck_core::PluginConfig>,
+    plugin_refresh: Option<Receiver<Vec<astrodeck_core::PluginConfig>>>,
+    scenes: detection::Scenes,
+    /// The scene that is on. Other pages, like Performance, open in front of it.
+    scene: String,
+    actions: (mpsc::Sender<actions::Done>, Receiver<actions::Done>),
+    media_job: Option<media::MediaJob>,
+    media_snapshot: Option<media::Snapshot>,
+    /// The song that was skipped, ignored until this moment.
+    media_skip: Option<(String, Instant)>,
+    plugin_images: std::collections::HashMap<usize, std::sync::Arc<gpui::RenderImage>>,
+    plugin_image_updates: Option<Receiver<(usize, Option<std::sync::Arc<gpui::RenderImage>>)>>,
+    teams_job: Option<teams::TeamsJob>,
+    teams_status: astrodeck_core::teams::TeamsStatus,
+    teams_setup_status: astrodeck_core::teams::TeamsSetupStatus,
+    teams_setup_result: Option<Receiver<Result<astrodeck_core::teams::TeamsSetupStatus, String>>>,
+    settings_result: Option<Receiver<Result<(), String>>>,
+    settings_queue: std::collections::VecDeque<settings::Change>,
+    pins_changed: bool,
+    autostart_enabled: Option<bool>,
+    autostart_result: Option<Receiver<Result<bool, String>>>,
+    focus: Option<gpui::FocusHandle>,
+    tray_available: bool,
+    /// False while the window is in the tray.
+    shown: bool,
+    /// What `keep_window` should do with the window next.
+    wish: Option<Wish>,
+    geometry: Option<window_ops::Geometry>,
+    youtube_job: Option<youtube::YouTubeJob>,
+    youtube_status: Option<astrodeck_youtube::YouTubeStatus>,
+    youtube_lyrics_provider_order: Vec<String>,
+    youtube_library: Option<astrodeck_youtube::YouTubeLocalLibrary>,
+    youtube_message: String,
+    youtube_search: Option<gpui::Entity<text_input::TextInput>>,
+    youtube_results: Vec<astrodeck_youtube::YouTubeSearchTrack>,
+    youtube_results_heading: String,
+    youtube_searching: bool,
+    youtube_playlist_name: Option<gpui::Entity<text_input::TextInput>>,
+    youtube_playlist_creating: bool,
+    youtube_visible: bool,
+    youtube_art_url: Option<String>,
+    youtube_art: Option<std::sync::Arc<gpui::RenderImage>>,
+    youtube_palette: Option<Vec<u32>>,
+    spotify_job: Option<spotify::SpotifyJob>,
+    spotify_status: Option<astrodeck_spotify::spotify::SpotifyStatus>,
+    spotify_client_config: Option<astrodeck_spotify::spotify::SpotifyClientConfigResponse>,
+    spotify_playlists: Option<astrodeck_spotify::spotify::SpotifyPlaylistPage>,
+    spotify_artwork_loader: Option<spotify::ArtworkLoader>,
+    spotify_playlist_art: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
+    spotify_playlist_art_requested: std::collections::HashSet<String>,
+    spotify_art_url: Option<String>,
+    spotify_art: Option<std::sync::Arc<gpui::RenderImage>>,
+    spotify_palette: Option<Vec<u32>>,
+    spotify_message: String,
+    follow: follow::Follow,
+    ai_sessions: Option<ai_status::AiSessions>,
+    ai_watch: Option<ai_watch::Watch>,
+    ai_limits: ai_watch::Limits,
+    ai_usage: Option<ai_status::AiUsage>,
+    ai_usage_result: Option<Receiver<Result<ai_status::AiUsage, String>>>,
+    ai_usage_error: String,
+    ai_usage_busy: bool,
+    speed_updates: Option<Receiver<speed_test::SpeedProgress>>,
+    speed_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    speed_progress: Option<speed_test::SpeedProgress>,
+    audio_updates: Option<Receiver<audio_viz::AudioVizFrame>>,
+    audio_sender: Option<mpsc::Sender<audio_viz::AudioVizFrame>>,
+    audio_frame: Option<audio_viz::AudioVizFrame>,
+    audio_capture_active: bool,
+    websites: websites::Websites,
+    update_info: Option<updater::AppUpdateInfo>,
+    update_check_result: Option<Receiver<Result<updater::AppUpdateInfo, String>>>,
+    update_install_result: Option<Receiver<Result<(), String>>>,
+    /// Whether the check that runs now may open the update question.
+    update_ask: bool,
+    update_prompt: bool,
+    location_lookup: Option<Receiver<Result<Vec<weather::Place>, String>>>,
+    location_matches: Vec<weather::Place>,
+    location_error: String,
+}
+
+/// Showing and hiding wait until nothing holds on to the app, see `window_ops`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wish {
+    Show,
+    Hide,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Quit,
+}
+
+struct WeatherJob {
+    updates: Receiver<weather::Update>,
+    stop: mpsc::Sender<()>,
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if let Some(tx) = self.audio_sender.take() {
+            audio_viz::sync(&tx, false);
+        }
+        if let Some(stop) = &self.speed_stop {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for WeatherJob {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+    }
+}
+
+fn parse_color(value: &str, fallback: u32) -> u32 {
+    let value = value.trim();
+    if value.len() != 7 || !value.starts_with('#') {
+        return fallback;
+    }
+    u32::from_str_radix(&value[1..], 16).unwrap_or(fallback)
+}
+
+fn color_hsv(color: u32) -> (f32, f32, f32) {
+    let r = ((color >> 16) & 0xff) as f32 / 255.0;
+    let g = ((color >> 8) & 0xff) as f32 / 255.0;
+    let b = (color & 0xff) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let hue = if delta == 0.0 {
+        0.0
+    } else if max == r {
+        60.0 * ((g - b) / delta).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    (hue, if max == 0.0 { 0.0 } else { delta / max }, max)
+}
+
+fn hsv_color(hue: f32, saturation: f32, value: f32) -> u32 {
+    let chroma = value * saturation;
+    let sector = (hue.rem_euclid(360.0) / 60.0).rem_euclid(6.0);
+    let x = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match sector as u8 {
+        0 => (chroma, x, 0.0),
+        1 => (x, chroma, 0.0),
+        2 => (0.0, chroma, x),
+        3 => (0.0, x, chroma),
+        4 => (x, 0.0, chroma),
+        _ => (chroma, 0.0, x),
+    };
+    let m = value - chroma;
+    let channel = |component: f32| ((component + m) * 255.0).round() as u32;
+    (channel(r) << 16) | (channel(g) << 8) | channel(b)
+}
+
+fn home_shader_palette(preferences: &AppPreferences, random_hue: u16) -> [u32; 4] {
+    let (hue, saturation, value) = if preferences.clock_bg_color_custom {
+        color_hsv(parse_color(&preferences.clock_bg_color, 0x3b82f6))
+    } else {
+        color_hsv(parse_color(&preferences.clock_digit_color, 0xf3d37a))
+    };
+    let stronger = !preferences.clock_bg_color_custom && saturation < 0.14 && value > 0.82;
+    let hue = if stronger {
+        f32::from(random_hue)
+    } else if preferences.clock_bg_color_custom {
+        hue
+    } else {
+        (hue + 180.0) % 360.0
+    };
+    let tones = if stronger {
+        [
+            (0.46, -18.0, 0.86),
+            (0.34, 16.0, 0.90),
+            (0.22, 34.0, 0.78),
+            (0.52, -8.0, 0.74),
+        ]
+    } else {
+        [
+            (0.72, -18.0, 0.72),
+            (0.58, 16.0, 0.80),
+            (0.42, 34.0, 0.66),
+            (0.84, -8.0, 0.55),
+        ]
+    };
+    tones.map(|(value, shift, saturation)| hsv_color(hue + shift, saturation, value))
+}
+
+/// A random number from 0 to 1, for decoration.
+fn chance() -> f32 {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::hash::RandomState::new().build_hasher().finish();
+    (random >> 40) as f32 / (1u64 << 24) as f32
+}
+
+fn format_home_date(date: chrono::NaiveDate) -> String {
+    let day = date.day();
+    let suffix = match day % 100 {
+        11..=13 => "th",
+        _ => match day % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        },
+    };
+    format!(
+        "{}, {day}{suffix} of {}",
+        date.format("%A"),
+        date.format("%B")
+    )
+}
+
+fn clock_font_bytes() -> Option<Vec<u8>> {
+    use std::sync::{Arc, OnceLock};
+    static FONT: OnceLock<Option<Arc<Vec<u8>>>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let candidates = [
+            std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALNB.TTF"),
+            std::path::PathBuf::from(r"C:\Windows\Fonts\ARIALBD.TTF"),
+            std::path::PathBuf::from("/System/Library/Fonts/Supplemental/Arial Narrow Bold.ttf"),
+            std::path::PathBuf::from("/Library/Fonts/Arial Narrow Bold.ttf"),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/msttcorefonts/Arial_Narrow_Bold.ttf",
+            ),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
+            ),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+            ),
+            std::path::PathBuf::from(
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
+            ),
+        ];
+        candidates
+            .iter()
+            .find_map(|path| std::fs::read(path).ok())
+            .map(Arc::new)
+    })
+    .as_ref()
+    .map(|bytes| bytes.as_ref().clone())
+}
+
+fn editor_plugin() -> &'static astrodeck_core::PluginConfig {
+    static PLUGIN: std::sync::OnceLock<astrodeck_core::PluginConfig> = std::sync::OnceLock::new();
+    PLUGIN.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../plugins/vscode/plugin.json"))
+            .expect("bundled VS Code plugin")
+    })
+}
+
+fn teams_plugin() -> &'static astrodeck_core::PluginConfig {
+    static PLUGIN: std::sync::OnceLock<astrodeck_core::PluginConfig> = std::sync::OnceLock::new();
+    PLUGIN.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../plugins/teams/plugin.json"))
+            .expect("bundled Teams plugin")
+    })
+}
+
+struct NavTooltip(String);
+
+impl Render for NavTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .bg(rgb(0x252832))
+            .text_color(rgb(0xf5f5f7))
+            .child(self.0.clone())
+    }
+}
+
+fn existing_preferences() -> AppPreferences {
+    if let Some(path) = settings::path() {
+        return load_preferences(&path).unwrap_or_else(|error| {
+            eprintln!("Unable to load AstroDeck preferences: {error}");
+            AppPreferences::default()
+        });
+    }
+    AppPreferences::default()
+}
+
+fn saved_lyrics_provider_order() -> Vec<String> {
+    settings::path()
+        .as_deref()
+        .map(settings::load_lyrics_provider_order)
+        .unwrap_or_else(default_lyrics_provider_order)
+}
+
+fn default_lyrics_provider_order() -> Vec<String> {
+    settings::DEFAULT_LYRICS_PROVIDER_ORDER
+        .iter()
+        .map(|provider| (*provider).to_string())
+        .collect()
+}
+
+impl Home {
+    fn create_youtube_playlist(&mut self, cx: &mut Context<Self>) {
+        if self.youtube_playlist_creating {
+            return;
+        }
+        let name = self
+            .youtube_playlist_name
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default();
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 100 {
+            self.youtube_message = "Enter a playlist name of 100 characters or fewer.".into();
+            cx.notify();
+            return;
+        }
+        let result = self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(youtube::Command::CreatePlaylist(name.to_string())));
+        match result {
+            Ok(()) => {
+                self.youtube_playlist_creating = true;
+                self.youtube_message = "Creating playlist…".into();
+            }
+            Err(error) => self.youtube_message = error,
+        }
+        cx.notify();
+    }
+    fn search_youtube(&mut self, cx: &mut Context<Self>) {
+        if self.youtube_searching {
+            return;
+        }
+        let query = self
+            .youtube_search
+            .as_ref()
+            .map(|input| input.read(cx).text())
+            .unwrap_or_default();
+        let query = query.trim();
+        if query.is_empty() {
+            self.youtube_message = "Enter a search term.".into();
+            cx.notify();
+            return;
+        }
+        if query.chars().count() > 200 {
+            self.youtube_message = "Search terms must be 200 characters or fewer.".into();
+            cx.notify();
+            return;
+        }
+        let result = self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(youtube::Command::Search(query.to_string())));
+        match result {
+            Ok(()) => {
+                self.youtube_searching = true;
+                self.youtube_results.clear();
+                self.youtube_results_heading = "Search results".into();
+                self.youtube_message = "Searching…".into();
+            }
+            Err(error) => {
+                self.youtube_message = error;
+            }
+        }
+        cx.notify();
+    }
+    fn discover_youtube(&mut self, category: &str, cx: &mut Context<Self>) {
+        if self.youtube_searching {
+            return;
+        }
+        let label = match category {
+            "popular" => "Most popular",
+            "playlists" => "Popular playlists",
+            "chill" => "Chill playlists",
+            _ => "Trending now",
+        };
+        match self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(youtube::Command::Discover(category.into())))
+        {
+            Ok(()) => {
+                self.youtube_searching = true;
+                self.youtube_results.clear();
+                self.youtube_results_heading = label.into();
+                self.youtube_message =
+                    format!("Loading {label_lower}…", label_lower = label.to_lowercase());
+            }
+            Err(error) => self.youtube_message = error,
+        }
+        cx.notify();
+    }
+    fn ensure_youtube(&mut self) {
+        if !self.live {
+            return;
+        }
+        if self.youtube_job.is_none() {
+            let base =
+                settings::path().and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+            match youtube::start(base) {
+                Ok(job) => self.youtube_job = Some(job),
+                Err(error) => self.youtube_message = error,
+            }
+        }
+        if let Some(job) = &self.youtube_job {
+            if let Err(error) = job.send(youtube::Command::RefreshLibrary) {
+                self.youtube_message = error;
+            }
+        }
+    }
+
+    fn send_youtube(&mut self, command: youtube::Command, cx: &mut Context<Self>) {
+        let starts_playback = matches!(command, youtube::Command::Play(_, _))
+            || (matches!(command, youtube::Command::Toggle)
+                && self
+                    .youtube_status
+                    .as_ref()
+                    .is_some_and(|status| !status.is_playing));
+        if starts_playback {
+            if let Some(job) = &self.spotify_job {
+                if let Err(error) = job.send(spotify::Command::StopLocal) {
+                    self.youtube_message = error;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        let player = youtube::player_name(&command);
+        let artwork = matches!(command, youtube::Command::Artwork(_));
+        let sent = self
+            .youtube_job
+            .as_ref()
+            .ok_or_else(|| "YouTube Music is unavailable".to_string())
+            .and_then(|job| job.send(command));
+        match (sent, player) {
+            (Err(error), Some(name)) => {
+                self.player_failed(ui::player::Source::YouTube, name, &error);
+            }
+            (Err(error), None) => self.youtube_message = error,
+            // The message belongs to the search and the lists.
+            (Ok(()), None) if !artwork => self.youtube_message = "Working…".into(),
+            _ => {}
+        }
+        cx.notify();
+    }
+    fn ensure_spotify(&mut self) {
+        if !self.live {
+            return;
+        }
+        if self.spotify_artwork_loader.is_none() {
+            self.spotify_artwork_loader = Some(spotify::ArtworkLoader::start());
+        }
+        if self.spotify_job.is_none() {
+            let preferences = settings::path();
+            if let Some(base) = preferences.as_ref().and_then(|path| path.parent()) {
+                match spotify::start(base.to_path_buf(), dirs::home_dir(), preferences.clone()) {
+                    Ok(job) => {
+                        self.scenes.set_spotify(job.state.clone());
+                        self.spotify_job = Some(job);
+                    }
+                    Err(error) => self.spotify_message = error,
+                }
+            } else {
+                self.spotify_message = "Could not locate Spotify's data directory.".into();
+            }
+        }
+    }
+    fn send_spotify(&mut self, command: spotify::Command, cx: &mut Context<Self>) {
+        use spotify::Command::{PlayPlaylist, QueuePlay, Transport};
+        if matches!(command, Transport(_) | PlayPlaylist(_) | QueuePlay(_, _, _)) {
+            if let Some(job) = &self.youtube_job {
+                let _ = job.send(youtube::Command::Pause);
+            }
+        }
+        let sent = self
+            .spotify_job
+            .as_ref()
+            .ok_or_else(|| "Spotify is unavailable".to_string())
+            .and_then(|job| job.send(command));
+        self.spotify_message = sent.err().unwrap_or_default();
+        cx.notify();
+    }
+
+    fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.autostart_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = autostart::set_enabled(enabled).and_then(|_| autostart::is_enabled());
+            let _ = tx.send(result);
+        });
+        self.autostart_result = Some(rx);
+        self.ui.settings.error = None;
+        cx.notify();
+    }
+
+    /// Switches fullscreen and remembers it for the next start.
+    fn set_fullscreen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_fullscreen() != on {
+            self.remember_place(window);
+            window.toggle_fullscreen();
+        }
+        self.save_setting(settings::Change::StartFullscreen(on), cx);
+    }
+
+    /// Notes where the window is, unless it covers the whole screen.
+    fn remember_place(&mut self, window: &Window) {
+        if self.shown && !window.is_fullscreen() {
+            self.geometry = window_ops::NativeWindow::of(window)
+                .and_then(|native| native.geometry())
+                .or(self.geometry);
+        }
+    }
+
+    fn save_place(&mut self, window: &Window) {
+        self.remember_place(window);
+        if let Some(geometry) = &self.geometry {
+            geometry.save();
+        }
+    }
+
+    fn quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_place(window);
+        if cfg!(windows) {
+            self.wish = Some(Wish::Quit);
+        } else {
+            cx.quit();
+        }
+    }
+
+    /// Opens a page. Which scene is on stays the same; see `select_scene` for that.
+    fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.plugin_image_updates = None;
+        if page != Page::Performance {
+            self.pause_sampling();
+        }
+        match page {
+            Page::Performance => self.resume_sampling(),
+            Page::Spotify => {
+                self.follow.playlists_asked = false;
+                self.ask_spotify(true);
+            }
+            Page::AiStatus => self.refresh_ai_usage(false, cx),
+            Page::Settings => {
+                if self.live {
+                    self.teams_setup_status = astrodeck_core::teams::setup_status();
+                    if self.autostart_result.is_none() {
+                        self.autostart_enabled = autostart::is_enabled().ok();
+                    }
+                }
+            }
+            Page::Plugin(_) => {
+                self.plugin_images.clear();
+                self.resume_plugin_images();
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if !self.live || self.update_check_result.is_some() || self.update_install_result.is_some()
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(updater::check_for_app_update());
+        });
+        self.update_check_result = Some(rx);
+        self.ui.settings.update_error = None;
+        cx.notify();
+    }
+
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_install_result.is_some() {
+            return;
+        }
+        let Some(info) = &self.update_info else {
+            return;
+        };
+        let Some(download_url) = info.download_url.clone().filter(|_| info.available) else {
+            return;
+        };
+        let name = info
+            .installer_name
+            .clone()
+            .unwrap_or_else(|| "release asset".into());
+        self.log("Updater", format!("Downloading update from {name}"));
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(updater::download_and_install_update(download_url));
+        });
+        self.update_install_result = Some(rx);
+        self.ui.settings.update_error = None;
+        self.update_prompt = false;
+        cx.notify();
+    }
+
+    fn refresh_ai_usage(&mut self, force: bool, cx: &mut Context<Self>) {
+        if !self.live || self.ai_usage_busy {
+            return;
+        }
+        let token = self.preferences.copilot_token.clone();
+        let providers: Vec<_> = self
+            .ai_providers()
+            .iter()
+            .map(|provider| provider.id.to_string())
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ai_status::get_ai_usage(&providers, &token, force));
+        });
+        self.ai_usage_busy = true;
+        self.ai_usage_result = Some(rx);
+        cx.notify();
+    }
+
+    fn start_speed_test(&mut self, cx: &mut Context<Self>) {
+        if self.speed_stop.is_some() {
+            return;
+        }
+        let id = format!("gpui-{}", chrono::Utc::now().timestamp_millis());
+        let provider = self.preferences.speed_test_provider.clone();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let (tx, rx) = mpsc::channel();
+        self.speed_updates = Some(rx);
+        self.speed_stop = Some(stop);
+        self.speed_progress = Some(speed_test::SpeedProgress {
+            id: id.clone(),
+            phase: "ping".into(),
+            ping_ms: None,
+            jitter_ms: None,
+            loss_percent: None,
+            down_mbps: None,
+            up_mbps: None,
+            server: None,
+            location: None,
+            error: None,
+        });
+        std::thread::spawn(move || {
+            let _ = speed_test::run_speed_test(tx, id, provider, worker_stop);
+        });
+        cx.notify();
+    }
+
+    fn cancel_speed_test(&mut self, cx: &mut Context<Self>) {
+        self.stop_speed_test();
+        cx.notify();
+    }
+
+    fn stop_speed_test(&mut self) {
+        if let Some(stop) = &self.speed_stop {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.speed_stop = None;
+        self.speed_updates = None;
+        self.speed_progress = None;
+    }
+
+    fn sync_audio_capture(&mut self, should_run: bool) {
+        if self.audio_capture_active == should_run {
+            return;
+        }
+        self.audio_capture_active = should_run;
+        if should_run {
+            let (tx, rx) = mpsc::channel();
+            audio_viz::sync(&tx, true);
+            self.audio_sender = Some(tx);
+            self.audio_updates = Some(rx);
+        } else if let Some(tx) = self.audio_sender.take() {
+            audio_viz::sync(&tx, false);
+            self.audio_updates = None;
+            self.audio_frame = None;
+        }
+    }
+
+    fn setup_teams(&mut self, cx: &mut Context<Self>) {
+        if self.teams_setup_result.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(astrodeck_core::teams::setup());
+        });
+        self.teams_setup_result = Some(rx);
+        self.ui.settings.teams_error = None;
+        cx.notify();
+    }
+
+    /// Applies a change right away and writes it to the preferences file in the background.
+    fn save_setting(&mut self, change: settings::Change, cx: &mut Context<Self>) {
+        let next = match settings::preview(&self.preferences, change.clone()) {
+            Ok(next) => next,
+            Err(error) => {
+                self.log_error("Settings", error.clone());
+                self.ui.settings.error = Some(error);
+                return cx.notify();
+            }
+        };
+        self.ui.settings.error = None;
+        let before = std::mem::replace(&mut self.preferences, next);
+        let now = &self.preferences;
+        let weather_changed = now.temperature_unit != before.temperature_unit
+            || now.clock_location != before.clock_location;
+        let pins_changed = now.pinned_playlists != before.pinned_playlists;
+        if weather_changed {
+            self.pause_weather();
+            self.weather = None;
+            self.weather_status = "Loading weather…".into();
+            self.resume_weather();
+        }
+        if pins_changed {
+            self.pins_changed = true;
+        }
+        if !self.live {
+            return cx.notify();
+        }
+        if self
+            .settings_queue
+            .back()
+            .is_some_and(|last| change.replaces(last))
+        {
+            self.settings_queue.pop_back();
+        }
+        self.settings_queue.push_back(change);
+        self.write_settings();
+        cx.notify();
+    }
+
+    /// Saves the next change once the one before it is written.
+    fn write_settings(&mut self) {
+        if self.settings_result.is_some() {
+            return;
+        }
+        let Some(change) = self.settings_queue.pop_front() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = settings::path()
+                .ok_or_else(|| "Could not locate preferences".to_string())
+                .and_then(|path| settings::apply(&path, change));
+            let _ = tx.send(result.map(|_| ()));
+        });
+        self.settings_result = Some(rx);
+    }
+
+    /// Saves the typed place, or the location of this computer when nothing was typed.
+    fn save_location(&mut self, cx: &mut Context<Self>) {
+        if self.location_lookup.is_some() {
+            return;
+        }
+        let query = self.ui.settings.location.read(cx).text().trim().to_string();
+        self.location_matches.clear();
+        self.location_error.clear();
+        if query.is_empty() {
+            return self.choose_location(query, cx);
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(weather::search_places(&query));
+        });
+        self.location_lookup = Some(rx);
+        cx.notify();
+    }
+
+    fn choose_location(&mut self, place: String, cx: &mut Context<Self>) {
+        self.location_matches.clear();
+        self.location_error.clear();
+        self.ui
+            .settings
+            .location
+            .update(cx, |input, cx| input.set_text(&place, cx));
+        self.save_setting(settings::Change::ClockLocation(place), cx);
+    }
+
+    fn start_teams(&mut self) {
+        match teams::start() {
+            Ok(job) => self.teams_job = Some(job),
+            Err(error) => {
+                self.log_error("Teams", format!("Could not connect to Teams: {error}"));
+            }
+        }
+    }
+
+    fn send_media(&mut self, command: media::Command, cx: &mut Context<Self>) {
+        use media::Command::{Next, Previous, Seek, Toggle, Volume};
+        if matches!(command, Toggle | Next | Previous) {
+            if let Some(job) = &self.youtube_job {
+                let _ = job.send(youtube::Command::Pause);
+            }
+            if let Some(job) = &self.spotify_job {
+                let _ = job.send(spotify::Command::StopLocal);
+            }
+        }
+        if let (Next | Previous, Some(song)) = (command, &self.media_snapshot) {
+            self.media_skip = Some((song.key(), Instant::now() + Duration::from_secs(4)));
+        }
+        let sent = self
+            .media_job
+            .as_ref()
+            .is_some_and(|job| job.commands.send(command).is_ok());
+        if !sent {
+            self.media_done(command, Err("OS media listener is not running".into()));
+        }
+        if let (Seek(ms), Some(song)) = (command, &mut self.media_snapshot) {
+            song.progress_ms = Some(ms);
+        }
+        if let (Volume(volume), Some(song)) = (command, &mut self.media_snapshot) {
+            song.volume = Some(volume);
+        }
+        cx.notify();
+    }
+
+    fn media_done(&mut self, command: media::Command, result: Result<(), String>) {
+        use media::Command::{Next, Previous, Seek, Toggle, Volume};
+        let Err(error) = result else { return };
+        let name = match command {
+            Toggle => "Play/Pause",
+            Previous => "Previous",
+            Next => "Next",
+            Seek(_) => "Seek",
+            Volume(_) => "Volume",
+        };
+        self.player_failed(ui::player::Source::Media, name, &error);
+        if matches!(command, Next | Previous) {
+            self.media_skip = None;
+        }
+    }
+
+    fn media_update(&mut self, update: media::Update) {
+        let snapshot = match update {
+            media::Update::Local(Ok(snapshot)) => snapshot,
+            media::Update::Local(Err(_)) => return,
+            media::Update::Spotify(track) => return self.spotify_system_changed(track),
+            media::Update::Done(command, result) => return self.media_done(command, result),
+        };
+        let playing = snapshot.as_ref().map(|snapshot| snapshot.playing);
+        self.scenes
+            .set_media((playing.is_some(), playing.unwrap_or(false)));
+        // After a skip, players keep reporting the old song for a moment.
+        let old = self.media_skip.as_ref().is_some_and(|(song, until)| {
+            Instant::now() < *until && snapshot.as_ref().is_some_and(|now| now.key() == *song)
+        });
+        if !old {
+            self.media_skip = None;
+            self.media_snapshot = snapshot;
+        }
+    }
+
+    fn resume_weather(&mut self) {
+        if !self.live {
+            return;
+        }
+        if self.weather_job.is_some() {
+            return;
+        }
+        let (updates_tx, updates) = mpsc::channel();
+        let (stop, stop_rx) = mpsc::channel();
+        let location = self.preferences.clock_location.clone();
+        let unit = self.preferences.temperature_unit.clone();
+        std::thread::spawn(move || loop {
+            let status = |text| {
+                let _ = updates_tx.send(weather::Update::Status(text));
+            };
+            let result = weather::fetch(&location, &unit, status);
+            if updates_tx.send(weather::Update::Done(result)).is_err() {
+                break;
+            }
+            match stop_rx.recv_timeout(Duration::from_secs(15 * 60)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        });
+        self.weather_job = Some(WeatherJob { updates, stop });
+    }
+
+    fn pause_weather(&mut self) {
+        self.weather_job = None;
+    }
+
+    fn resume_sampling(&mut self) {
+        if !self.live {
+            return;
+        }
+        if self.page != Page::Performance {
+            return;
+        }
+        if self.performance.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::spawn(move || loop {
+            if tx.send(get_system_stats()).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        });
+        self.performance = Some(rx);
+    }
+
+    fn pause_sampling(&mut self) {
+        self.performance = None;
+        self.snapshot = None;
+    }
+
+    fn resume_plugin_images(&mut self) {
+        if !self.live {
+            return;
+        }
+        let Page::Plugin(index) = self.page else {
+            return;
+        };
+        if self.plugin_image_updates.is_some() {
+            return;
+        }
+        let Some(plugin) = self.plugins.get(index) else {
+            return;
+        };
+        let images: Vec<_> = plugin
+            .layout
+            .buttons
+            .iter()
+            .enumerate()
+            .filter_map(|(index, button)| button.image.clone().map(|source| (index, source)))
+            .collect();
+        if images.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for (index, source) in images {
+                if tx.send((index, icons::load(&source))).is_err() {
+                    break;
+                }
+            }
+        });
+        self.plugin_image_updates = Some(rx);
+    }
+}
+
+impl Render for Home {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.poll(window, cx);
+        let content = self.view(window, cx);
+        div()
+            .id("astrodeck-root")
+            .size_full()
+            .when_some(self.focus.as_ref(), |view, focus| view.track_focus(focus))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.is_held {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        // An open sheet closes along with whatever else Escape does.
+                        this.ui.sheets.close();
+                        if this.update_asked() {
+                            this.update_prompt = false;
+                        } else if window.is_fullscreen() {
+                            this.set_fullscreen(false, window, cx);
+                        }
+                    }
+                    "f11" => this.set_fullscreen(!window.is_fullscreen(), window, cx),
+                    _ => return,
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }))
+            .child(ui::press_tracker(cx))
+            .child(content)
+    }
+}
+
+impl Home {
+    /// Takes in what the background workers reported since the last frame.
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_websites(window, cx);
+        self.sync_audio_capture(
+            self.shown && self.ui.backdrop.shows() && self.preferences.audio_visualizer,
+        );
+        if let Some(rx) = &self.audio_updates {
+            while let Ok(frame) = rx.try_recv() {
+                self.ui.settings.audio_error =
+                    frame.error.clone().filter(|error| !error.is_empty());
+                self.audio_frame = Some(frame);
+            }
+        }
+        if self.page != Page::Performance && self.speed_stop.is_some() {
+            if let Some(stop) = &self.speed_stop {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.speed_stop = None;
+            self.speed_updates = None;
+            self.speed_progress = None;
+        }
+        let youtube_visible = self.shown
+            && self.youtube_job.is_some()
+            && matches!(self.page, Page::YouTube | Page::Home);
+        if self.youtube_visible != youtube_visible {
+            self.youtube_visible = youtube_visible;
+            if let Some(job) = &self.youtube_job {
+                if let Err(error) = job.send(youtube::Command::SetVisible(youtube_visible)) {
+                    self.youtube_message = error;
+                }
+            }
+        }
+        self.follow_spotify();
+        if let Some(rx) = &self.performance {
+            while let Ok(snapshot) = rx.try_recv() {
+                self.snapshot = Some(snapshot);
+            }
+        }
+        let updates: Vec<_> = self
+            .media_job
+            .iter()
+            .flat_map(|job| job.updates.try_iter())
+            .collect();
+        for update in updates {
+            self.media_update(update);
+        }
+        self.follow_ai(cx);
+        if let Some(result) = self
+            .ai_usage_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.ai_usage_busy = false;
+            self.ai_usage_result = None;
+            match result {
+                Ok(usage) => {
+                    self.ai_usage_arrived(usage, cx);
+                    self.ai_usage_error.clear();
+                }
+                Err(error) => self.ai_usage_error = error,
+            }
+        }
+        let mut speed_finished = false;
+        if let Some(rx) = &self.speed_updates {
+            while let Ok(progress) = rx.try_recv() {
+                speed_finished = matches!(progress.phase.as_str(), "done" | "error");
+                let progress = match self.speed_progress.take() {
+                    Some(known) => progress.keep(known),
+                    None => progress,
+                };
+                self.speed_progress = Some(progress);
+            }
+        }
+        if speed_finished {
+            self.speed_stop = None;
+            self.speed_updates = None;
+        }
+        if let Some(result) = self
+            .update_check_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.update_check_result = None;
+            match result {
+                Ok(info) => {
+                    if let Some(version) = info.latest_version.as_ref().filter(|_| info.available) {
+                        self.log(
+                            "Updater",
+                            format!(
+                                "Update available: {version} (current {})",
+                                info.current_version
+                            ),
+                        );
+                        self.update_prompt = std::mem::take(&mut self.update_ask)
+                            && self.preferences.show_update_popups
+                            && self.preferences.skipped_update_version.as_ref() != Some(version);
+                        if self.update_prompt {
+                            self.wish = Some(Wish::Show);
+                        }
+                    }
+                    self.update_info = Some(info);
+                }
+                Err(error) => {
+                    self.log_error("Updater", format!("Update check failed: {error}"));
+                    self.ui.settings.update_error = Some(error);
+                }
+            }
+            self.update_ask = false;
+        }
+        if let Some(result) = self
+            .update_install_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.update_install_result = None;
+            match result {
+                Ok(()) => self.quit(window, cx),
+                Err(error) => {
+                    self.log_error("Updater", format!("Update install failed: {error}"));
+                    self.ui.settings.update_error = Some(error);
+                    self.update_prompt = true;
+                }
+            }
+        }
+        if let Some(job) = &self.teams_job {
+            while let Ok(status) = job.updates.try_recv() {
+                self.teams_status = status;
+            }
+        }
+        let mut youtube_art_request = None;
+        let updates: Vec<_> = self
+            .youtube_job
+            .iter()
+            .flat_map(|job| job.updates.try_iter())
+            .collect();
+        {
+            for update in updates {
+                match update {
+                    youtube::Update::Status(status) => {
+                        if let Some(url) = status
+                            .current_cover_art_url
+                            .as_ref()
+                            .filter(|url| self.youtube_art_url.as_deref() != Some(url.as_str()))
+                            .cloned()
+                        {
+                            self.youtube_art_url = Some(url.clone());
+                            self.youtube_art = None;
+                            self.youtube_palette = None;
+                            youtube_art_request = Some(url);
+                        } else if status.current_cover_art_url.is_none() {
+                            self.youtube_art_url = None;
+                            self.youtube_art = None;
+                            self.youtube_palette = None;
+                        }
+                        self.youtube_status = Some(status);
+                    }
+                    youtube::Update::Search(result) => {
+                        self.youtube_searching = false;
+                        match result {
+                            Ok(tracks) => {
+                                self.youtube_message = if tracks.is_empty() {
+                                    "No YouTube Music results found.".into()
+                                } else {
+                                    String::new()
+                                };
+                                self.youtube_results = tracks;
+                            }
+                            Err(error) => {
+                                self.youtube_message = error;
+                            }
+                        }
+                    }
+                    youtube::Update::PlaylistCreated(result) => {
+                        self.youtube_playlist_creating = false;
+                        match result {
+                            Ok(library) => {
+                                self.youtube_library = Some(library);
+                                self.youtube_message.clear();
+                                if let Some(input) = &self.youtube_playlist_name {
+                                    input.update(cx, |input, cx| input.clear(cx));
+                                }
+                            }
+                            Err(error) => self.youtube_message = error,
+                        }
+                    }
+                    youtube::Update::Library(result) => match result {
+                        Ok(library) => {
+                            self.youtube_library = Some(library);
+                        }
+                        Err(error) => {
+                            self.log_error(
+                                "YouTube Music",
+                                format!("Failed to load YouTube Music local library: {error}"),
+                            );
+                        }
+                    },
+                    youtube::Update::Action(result) => {
+                        self.youtube_action_done(&result, cx);
+                        if let Err(error) = result {
+                            self.youtube_message = error;
+                        } else if !self.youtube_searching {
+                            self.youtube_message.clear();
+                        }
+                    }
+                    youtube::Update::Player(name, result) => {
+                        if let Err(error) = result {
+                            self.player_failed(ui::player::Source::YouTube, name, &error);
+                        }
+                    }
+                    youtube::Update::Artwork(url, image) => {
+                        if self.youtube_art_url.as_deref() == Some(url.as_str()) {
+                            self.youtube_palette = image.as_deref().map(media::album_palette);
+                            self.youtube_art = image;
+                        }
+                    }
+                    youtube::Update::Lyrics(result) => {
+                        let id = result.as_ref().ok().map(|lyrics| lyrics.track_id.clone());
+                        self.lyrics_arrived(id.as_deref(), result);
+                    }
+                }
+            }
+        }
+        if let Some(url) = youtube_art_request {
+            self.send_youtube(youtube::Command::Artwork(url), cx);
+        }
+        let updates: Vec<_> = self
+            .spotify_job
+            .iter()
+            .flat_map(|job| job.updates.try_iter())
+            .collect();
+        {
+            for update in updates {
+                match update {
+                    spotify::Update::Status(Ok(status)) => self.spotify_status_arrived(status),
+                    spotify::Update::Status(Err(error)) => {
+                        self.log_error(
+                            "Spotify",
+                            format!("Failed to fetch Spotify status: {error}"),
+                        );
+                        self.spotify_message = error;
+                    }
+                    spotify::Update::Preview(song) => self.spotify_preview_arrived(song),
+                    spotify::Update::Player(command, result) => {
+                        self.spotify_player_done(&command, result)
+                    }
+                    spotify::Update::Playlists(result) => self.playlists_arrived(result),
+                    spotify::Update::Queue(result) => self.queue_arrived(result),
+                    spotify::Update::AddPlaylists(track, result) => {
+                        self.add_playlists_arrived(track, result)
+                    }
+                    spotify::Update::SongLyrics(id, result) => {
+                        self.lyrics_arrived(Some(&id), result)
+                    }
+                    spotify::Update::Artwork(url, image) => {
+                        if self.spotify_art_url.as_deref() == Some(url.as_str()) {
+                            self.spotify_palette = image.as_deref().map(media::album_palette);
+                            self.spotify_art = image.clone();
+                        }
+                        if let Some(image) = image {
+                            self.spotify_playlist_art.insert(url, image);
+                        }
+                    }
+                    spotify::Update::Action(Ok(())) => {
+                        self.sheet_action_done(&Ok(()), cx);
+                        self.spotify_task_done(Ok(()));
+                        self.spotify_message.clear();
+                    }
+                    spotify::Update::Action(Err(error)) => {
+                        self.sheet_action_done(&Err(error.clone()), cx);
+                        self.spotify_task_done(Err(error.clone()));
+                        self.spotify_message = error;
+                    }
+                    spotify::Update::SigningIn(true) => self.spotify_task_done(Ok(())),
+                    spotify::Update::SigningIn(false) => {}
+                    spotify::Update::ClientConfig(config) => {
+                        let input = self.ui.settings.client_id.clone();
+                        input.update(cx, |input, cx| input.set_text(&config.client_id, cx));
+                        self.spotify_client_config = Some(config);
+                    }
+                }
+            }
+        }
+        if let Some(loader) = &self.spotify_artwork_loader {
+            while let Ok((url, image)) = loader.updates.try_recv() {
+                if let Some(image) = image {
+                    self.spotify_playlist_art.insert(url, image);
+                }
+            }
+        }
+        if let Some(result) = self
+            .teams_setup_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.teams_setup_result = None;
+            match result {
+                Ok(status) => self.teams_setup_status = status,
+                Err(error) => {
+                    self.log_error(
+                        "Teams",
+                        format!("Failed to enable the Teams integration: {error}"),
+                    );
+                    self.ui.settings.teams_error = Some(error);
+                }
+            }
+        }
+        if let Some(result) = self
+            .location_lookup
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.location_lookup = None;
+            match result {
+                Ok(places) if places.is_empty() => {
+                    self.location_error = "No matching place. Try a city name.".into();
+                }
+                Ok(places) if places.len() == 1 => {
+                    self.choose_location(places[0].display_name(), cx)
+                }
+                Ok(places) => self.location_matches = places,
+                Err(error) => self.location_error = error,
+            }
+        }
+        if let Some(result) = self
+            .settings_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.settings_result = None;
+            if let Err(error) = result {
+                self.log_error("Settings", format!("Failed to save preferences: {error}"));
+                self.ui.settings.error = Some(error);
+                self.settings_queue.clear();
+                // Show again what is really saved.
+                self.preferences = existing_preferences();
+                self.youtube_lyrics_provider_order = saved_lyrics_provider_order();
+            } else if std::mem::take(&mut self.pins_changed) {
+                if let (Some(job), Some(page)) = (&self.spotify_job, &self.spotify_playlists) {
+                    let _ = job.send(spotify::Command::Playlists(page.offset));
+                }
+            }
+            self.write_settings();
+        }
+        if let Some(result) = self
+            .autostart_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.autostart_result = None;
+            match result {
+                Ok(enabled) => {
+                    self.autostart_enabled = Some(enabled);
+                    self.log(
+                        "Settings",
+                        if enabled {
+                            "Enabled start on computer sign-in"
+                        } else {
+                            "Disabled start on computer sign-in"
+                        },
+                    );
+                }
+                Err(error) => {
+                    self.log_error(
+                        "Settings",
+                        format!("Failed to update start on boot: {error}"),
+                    );
+                    self.ui.settings.error = Some(error);
+                }
+            }
+        }
+        if let Some(rx) = &self.plugin_image_updates {
+            while let Ok((index, image)) = rx.try_recv() {
+                if let Some(image) = image {
+                    self.plugin_images.insert(index, image);
+                }
+            }
+        }
+        if let Some(rx) = &self.plugin_refresh {
+            let mut refreshed = None;
+            while let Ok(plugins) = rx.try_recv() {
+                refreshed = Some(plugins);
+            }
+            if let Some(plugins) = refreshed {
+                let old = serde_json::to_value(&self.plugins).ok();
+                let new = serde_json::to_value(&plugins).ok();
+                if old != new {
+                    let selected_id = match self.page {
+                        Page::Plugin(index) => {
+                            self.plugins.get(index).map(|plugin| plugin.id.clone())
+                        }
+                        _ => None,
+                    };
+                    self.plugins = plugins;
+                    self.plugin_images.clear();
+                    self.plugin_image_updates = None;
+                    if let Some(selected_id) = selected_id {
+                        if let Some(index) = self
+                            .plugins
+                            .iter()
+                            .position(|plugin| plugin.id == selected_id)
+                        {
+                            self.page = Page::Plugin(index);
+                            self.resume_plugin_images();
+                        } else {
+                            self.page = Page::Home;
+                        }
+                    }
+                    cx.notify();
+                }
+            }
+        }
+        let scene = self.scenes.lock().active.clone();
+        if scene != self.scene {
+            self.scene_changed(scene, cx);
+        }
+        if let Some(job) = &self.weather_job {
+            while let Ok(update) = job.updates.try_recv() {
+                match update {
+                    weather::Update::Status(status) => self.weather_status = status.into(),
+                    weather::Update::Done(Ok(weather)) => {
+                        self.weather = Some(weather);
+                        self.weather_status.clear();
+                    }
+                    weather::Update::Done(Err(error)) => {
+                        self.weather = None;
+                        self.weather_status = error.into();
+                    }
+                }
+            }
+        }
+        while let Ok(done) = self.actions.1.try_recv() {
+            self.action_done(done);
+        }
+    }
+}
+
+impl Home {
+    /// Draws again as often as what is on screen needs.
+    fn redraw(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let interval = this
+                .update(cx, |view: &mut Home, cx| {
+                    cx.notify();
+                    let home_wave_active = view.page == Page::Home
+                        && (view
+                            .media_snapshot
+                            .as_ref()
+                            .is_some_and(|media| media.playing)
+                            || view
+                                .youtube_status
+                                .as_ref()
+                                .is_some_and(|status| status.is_playing)
+                            || view
+                                .spotify_status
+                                .as_ref()
+                                .is_some_and(|status| status.is_playing));
+                    if !view.shown {
+                        Duration::from_secs(1)
+                    } else if home_wave_active || (cfg!(target_os = "linux") && view.websites.any())
+                    {
+                        Duration::from_millis(16)
+                    } else if view.audio_capture_active
+                        || view.preferences.scene_background != "off"
+                            && matches!(
+                                view.page,
+                                Page::Home
+                                    | Page::Performance
+                                    | Page::Weather
+                                    | Page::Media
+                                    | Page::Editor
+                                    | Page::Teams
+                                    | Page::YouTube
+                                    | Page::Spotify
+                                    | Page::Plugin(_)
+                            )
+                    {
+                        Duration::from_millis(33)
+                    } else {
+                        // Often enough that new data shows without a noticeable wait.
+                        Duration::from_millis(100)
+                    }
+                })
+                .unwrap_or(Duration::from_secs(1));
+            cx.background_executor().timer(interval).await;
+            if this.update(cx, |_, _| ()).is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// `live` starts the background workers. Without it nothing on the system is read, which the
+    /// screenshots for the comparison with the Tauri app rely on.
+    fn new(
+        preferences: AppPreferences,
+        tray_available: bool,
+        live: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let home_hue = Local::now().timestamp_millis().unsigned_abs() as u16 % 360;
+        let youtube_search = cx.new(|cx| text_input::TextInput::new("Search YouTube Music", cx));
+        let youtube_playlist_name =
+            cx.new(|cx| text_input::TextInput::new("New local playlist", cx));
+        cx.subscribe(&youtube_search, |home: &mut Home, input, event, cx| {
+            if matches!(event, text_input::InputEvent::Submitted)
+                && !input.read(cx).text().trim().is_empty()
+            {
+                home.search_youtube(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(
+            &youtube_playlist_name,
+            |home: &mut Home, input, event, cx| {
+                if matches!(event, text_input::InputEvent::Submitted)
+                    && !input.read(cx).text().trim().is_empty()
+                {
+                    home.create_youtube_playlist(cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        let (plugin_tx, plugin_refresh) = mpsc::sync_channel(1);
+        if live {
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(3));
+                if plugin_tx.send(plugins::load_external()).is_err() {
+                    break;
+                }
+            });
+        }
+        if live {
+            Self::redraw(cx);
+        }
+        let mut home = Home {
+            ui: ui::UiState::new(cx),
+            live,
+            preferences,
+            home_hue,
+            home_hue_changed: Instant::now(),
+            page: Page::Home,
+            settings_section: "general".into(),
+            performance: None,
+            snapshot: None,
+            weather_job: None,
+            weather: None,
+            weather_status: "Finding location…".into(),
+            plugins: if live {
+                plugins::load_external()
+            } else {
+                Vec::new()
+            },
+            plugin_refresh: live.then_some(plugin_refresh),
+            scenes: detection::Scenes::start(live, settings::path().filter(|_| live)),
+            scene: "clock".into(),
+            actions: mpsc::channel(),
+            media_job: None,
+            media_snapshot: None,
+            media_skip: None,
+            plugin_images: std::collections::HashMap::new(),
+            plugin_image_updates: None,
+            teams_job: None,
+            teams_status: astrodeck_core::teams::TeamsStatus::default(),
+            teams_setup_status: if live {
+                astrodeck_core::teams::setup_status()
+            } else {
+                Default::default()
+            },
+            teams_setup_result: None,
+            settings_result: None,
+            settings_queue: Default::default(),
+            pins_changed: false,
+            autostart_enabled: live.then(|| autostart::is_enabled().ok()).flatten(),
+            autostart_result: None,
+            focus: Some(cx.focus_handle()),
+            tray_available,
+            shown: !live || !tray_available,
+            wish: None,
+            geometry: None,
+            youtube_job: None,
+            youtube_status: None,
+            youtube_lyrics_provider_order: if live {
+                saved_lyrics_provider_order()
+            } else {
+                default_lyrics_provider_order()
+            },
+            youtube_library: None,
+            youtube_message: String::new(),
+            youtube_search: Some(youtube_search),
+            youtube_results: Vec::new(),
+            youtube_results_heading: String::new(),
+            youtube_searching: false,
+            youtube_playlist_name: Some(youtube_playlist_name),
+            youtube_playlist_creating: false,
+            youtube_visible: false,
+            youtube_art_url: None,
+            youtube_art: None,
+            youtube_palette: None,
+            spotify_job: None,
+            spotify_status: None,
+            spotify_client_config: None,
+            spotify_playlists: None,
+            spotify_artwork_loader: None,
+            spotify_playlist_art: std::collections::HashMap::new(),
+            spotify_playlist_art_requested: std::collections::HashSet::new(),
+            spotify_art_url: None,
+            spotify_art: None,
+            spotify_palette: None,
+            spotify_message: String::new(),
+            follow: Default::default(),
+            location_lookup: None,
+            location_matches: Vec::new(),
+            location_error: String::new(),
+            ai_sessions: None,
+            ai_watch: live.then(ai_watch::start),
+            ai_limits: Default::default(),
+            ai_usage: None,
+            ai_usage_result: None,
+            ai_usage_error: String::new(),
+            ai_usage_busy: false,
+            speed_updates: None,
+            speed_stop: None,
+            speed_progress: None,
+            audio_updates: None,
+            audio_sender: None,
+            audio_frame: None,
+            audio_capture_active: false,
+            websites: Default::default(),
+            update_info: None,
+            update_check_result: None,
+            update_install_result: None,
+            update_ask: false,
+            update_prompt: false,
+        };
+        if live {
+            home.resume_weather();
+            home.media_job = Some(media::start());
+            home.ensure_spotify();
+            home.ask_spotify(true);
+            home.ensure_youtube();
+            home.start_teams();
+            home.log("App", "AstroDeck started");
+            if tray_available {
+                home.log("Tray", "Initializing system tray");
+            }
+            home.log("Scenes", "Active scene: clock");
+            let place = home.preferences.clock_location.clone();
+            home.ui
+                .settings
+                .location
+                .update(cx, |input, cx| input.set_text(&place, cx));
+            home.update_ask = true;
+            home.check_for_updates(cx);
+        }
+        home
+    }
+}
+
+/// With a tray icon the window starts hidden, and `keep_window` shows it.
+fn open_window(cx: &mut App, tray_available: bool) -> gpui::WindowHandle<Home> {
+    let preferences = existing_preferences();
+    let geometry = window_ops::Geometry::load();
+    let bounds = geometry.filter(|_| cfg!(not(windows))).map_or(
+        Bounds::new(point(px(120.), px(80.)), size(px(800.), px(600.))),
+        |place| {
+            Bounds::new(
+                point(px(place.x as f32), px(place.y as f32)),
+                size(px(place.width as f32), px(place.height as f32)),
+            )
+        },
+    );
+    let window_bounds = if cfg!(not(windows)) && preferences.start_fullscreen {
+        WindowBounds::Fullscreen(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    };
+    let options = WindowOptions {
+        window_bounds: Some(window_bounds),
+        titlebar: Some(gpui::TitlebarOptions {
+            title: Some("AstroDeck".into()),
+            ..Default::default()
+        }),
+        show: cfg!(not(windows)),
+        focus: cfg!(not(windows)),
+        ..Default::default()
+    };
+    cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| {
+            let mut home = Home::new(preferences, tray_available, true, cx);
+            home.geometry = geometry;
+            home
+        });
+        if let Some(focus) = view.read(cx).focus.as_ref() {
+            window.focus(focus);
+        }
+        view.update(cx, |_, cx| {
+            cx.observe_window_activation(window, |home, window, _| {
+                if window.is_window_active() {
+                    home.window_focused();
+                }
+            })
+            .detach();
+        });
+        let home = view.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let hides = home.update(cx, |home, _| {
+                home.save_place(window);
+                if home.tray_available {
+                    home.wish = Some(Wish::Hide);
+                }
+                home.tray_available
+            });
+            !hides.unwrap_or(false)
+        });
+        view
+    })
+    .expect("open GPUI window")
+}
+
+/// Shows and hides the window, for as long as the app runs. This is separate from the interface
+/// because that does not draw while hidden, and because the system may only be asked to change the
+/// window while nothing holds on to the app.
+#[cfg(windows)]
+async fn keep_window(
+    handle: gpui::WindowHandle<Home>,
+    events: Receiver<tray::Event>,
+    force_show: bool,
+    cx: &mut gpui::AsyncApp,
+) -> gpui::Result<()> {
+    let native = handle.update(cx, |home, window, _| {
+        if force_show || !home.tray_available {
+            home.wish = Some(Wish::Show);
+        } else {
+            home.sync_presence();
+        }
+        window_ops::NativeWindow::of(window).expect("a window on Windows")
+    })?;
+    let saved = handle.read_with(cx, |home, _| home.geometry)?;
+    if window_ops::quiet() {
+        native.cloak();
+    }
+    native.place(saved);
+    focus::install(native.key());
+    let mut maximize = saved.is_some_and(|place| place.maximized);
+    let mut first = true;
+    let mut button_hidden = None;
+    let mut shown_at = None::<Instant>;
+    for tick in 0u64.. {
+        cx.background_executor()
+            .timer(Duration::from_millis(if tick == 0 { 0 } else { 100 }))
+            .await;
+        let slow = tick % 10 == 0;
+        let news = handle.update(cx, |home, window, cx| {
+            while let Ok(event) = events.try_recv() {
+                home.tray_event(event, window, cx);
+            }
+            // The interface only looks for news when it draws.
+            if slow && (!native.is_visible() || native.is_minimized()) {
+                home.poll(window, cx);
+            }
+            let wish = home.wish.take();
+            match wish {
+                Some(Wish::Show) => {
+                    home.shown = true;
+                    home.ui.backdrop.hidden = false;
+                    home.resume_sampling();
+                    cx.notify();
+                }
+                Some(Wish::Hide) => {
+                    home.save_place(window);
+                    home.shown = false;
+                    home.ui.backdrop.hidden = true;
+                    home.pause_sampling();
+                }
+                Some(Wish::Quit) | None => {}
+            }
+            let hide_button = home.tray_available && home.preferences.hide_taskbar_icon;
+            (
+                wish,
+                text_input::typing(window),
+                home.websites.any(),
+                hide_button,
+            )
+        });
+        // Fails while a dialog of the system waits inside the app.
+        let Ok((wish, typing, websites, hide_button)) = news else {
+            continue;
+        };
+        focus::set_typing(typing);
+        if slow && websites {
+            focus::cover(native.key());
+        }
+        match wish {
+            Some(Wish::Show) => {
+                native.show(std::mem::take(&mut maximize));
+                if std::mem::take(&mut first) {
+                    let _ = handle.update(cx, |home, window, _| {
+                        if home.preferences.start_fullscreen {
+                            home.remember_place(window);
+                            window.toggle_fullscreen();
+                        }
+                    });
+                }
+                shown_at = Some(Instant::now());
+            }
+            Some(Wish::Hide) => native.hide(),
+            Some(Wish::Quit) => return Ok(()),
+            None => {}
+        }
+        tray::WINDOW_SHOWN.store(native.is_visible(), std::sync::atomic::Ordering::Relaxed);
+        // Windows puts the taskbar button back a moment after showing.
+        let settled = shown_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(400));
+        if settled {
+            shown_at = None;
+        }
+        if button_hidden != Some(hide_button) || settled || wish == Some(Wish::Show) {
+            button_hidden = Some(hide_button);
+            native.set_taskbar_hidden(hide_button);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+impl Home {
+    fn tray_event(&mut self, event: tray::Event, window: &mut Window, cx: &mut Context<Self>) {
+        use tray::{Entry, Event};
+        match event {
+            Event::Click if self.shown => {}
+            Event::Click => {
+                self.log("Tray", "Tray icon clicked: showing window");
+                self.show_from_tray(cx);
+            }
+            Event::Action(action) if action == "show" => self.show_from_tray(cx),
+            Event::Action(_) => {}
+            Event::Menu(Entry::Toggle) if self.shown => {
+                self.log("Tray", "Hid AstroDeck window from tray menu");
+                self.wish = Some(Wish::Hide);
+            }
+            Event::Menu(Entry::Toggle) => self.show_from_tray(cx),
+            Event::Menu(Entry::Settings) => {
+                self.log("Tray", "Settings requested from tray menu");
+                self.open_app("settings", cx);
+                self.wish = Some(Wish::Show);
+            }
+            Event::Menu(Entry::Quit) => {
+                self.log("Tray", "Quit requested from tray menu");
+                self.quit(window, cx);
+            }
+        }
+    }
+
+    fn show_from_tray(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Settings {
+            self.leave_settings(cx);
+        }
+        self.wish = Some(Wish::Show);
+        self.log(
+            "Tray",
+            format!("Showed AstroDeck window from tray ({})", self.scene),
+        );
+    }
+}
+
+fn main() {
+    #[cfg(all(windows, debug_assertions))]
+    if let Some(plan) = parity::plan() {
+        return parity::run(plan);
+    }
+    env_logger::init();
+    log_bus::start();
+    #[cfg(target_os = "linux")]
+    let _using_xwayland = prefer_xwayland_for_embedded_webviews();
+    #[cfg(windows)]
+    let Some(_instance) = tray::single_instance(&IDENTITY) else {
+        if !std::env::args().any(|arg| arg == "--autostart")
+            && !tray::forward_action(&IDENTITY, "show")
+        {
+            eprintln!("Could not contact the running AstroDeck");
+        }
+        return;
+    };
+    Application::new()
+        .with_assets(ui::kit::InlineSvgs)
+        .run(move |cx: &mut App| {
+            text_input::bind_keys(cx);
+            #[cfg(windows)]
+            {
+                let (tx, events) = mpsc::channel();
+                let tray = tray::start(&IDENTITY, tx)
+                    .map_err(|error| eprintln!("Could not start tray: {error}"))
+                    .ok();
+                let window = open_window(cx, tray.is_some());
+                let force_show = std::env::args().any(|argument| argument == "--show");
+                cx.spawn(async move |cx| {
+                    let _ = keep_window(window, events, force_show, cx).await;
+                    drop(tray);
+                    let _ = cx.update(|cx| cx.quit());
+                })
+                .detach();
+            }
+            #[cfg(not(windows))]
+            {
+                open_window(cx, false);
+                cx.activate(true);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AppContext;
+
+    use super::{
+        format_home_date, home_shader_palette, parse_color, AppPreferences, Home, Page,
+        X11WebViewParent,
+    };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn embedded_webviews_prefer_xwayland_only_when_available() {
+        assert!(!super::should_use_xwayland(false, true));
+        assert!(!super::should_use_xwayland(true, false));
+        assert!(super::should_use_xwayland(true, true));
+    }
+
+    #[test]
+    fn wry_x11_parent_preserves_the_shared_xcb_window_id() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let parent = X11WebViewParent { window_id: 42 };
+        let handle = parent.window_handle().unwrap();
+        assert!(matches!(
+            handle.as_raw(),
+            RawWindowHandle::Xlib(window) if window.window == 42
+        ));
+    }
+
+    #[test]
+    fn date_matches_home_ordinal_format() {
+        let date = |day| chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap();
+        assert_eq!(format_home_date(date(1)), "Sunday, 1st of November");
+        assert_eq!(format_home_date(date(2)), "Monday, 2nd of November");
+        assert_eq!(format_home_date(date(3)), "Tuesday, 3rd of November");
+        assert_eq!(format_home_date(date(11)), "Wednesday, 11th of November");
+        assert_eq!(format_home_date(date(21)), "Saturday, 21st of November");
+    }
+
+    #[test]
+    fn invalid_colors_fall_back() {
+        assert_eq!(parse_color("#abcdef", 0), 0xabcdef);
+        assert_eq!(parse_color("#xyzxyz", 42), 42);
+        assert_eq!(parse_color("#fff", 42), 42);
+        assert_eq!(parse_color("ééé", 42), 42);
+    }
+
+    #[test]
+    fn home_shader_palette_uses_neutral_accent_hue_and_custom_background() {
+        let mut preferences = AppPreferences {
+            clock_digit_color: "#f5f5f7".into(),
+            ..Default::default()
+        };
+        assert_ne!(
+            home_shader_palette(&preferences, 35),
+            home_shader_palette(&preferences, 220)
+        );
+        preferences.clock_bg_color_custom = true;
+        preferences.clock_bg_color = "#3b82f6".into();
+        assert_eq!(
+            home_shader_palette(&preferences, 35),
+            home_shader_palette(&preferences, 220)
+        );
+    }
+
+    #[gpui::test]
+    fn sampling_can_pause_and_resume_without_losing_selected_view(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(|cx| Home::new(AppPreferences::default(), false, false, cx));
+        view.update(cx, |view, _| {
+            view.live = true;
+            view.page = Page::Performance;
+            view.resume_sampling();
+            assert!(view.performance.is_some());
+            view.pause_sampling();
+            assert!(view.performance.is_none());
+            assert!(view.page == Page::Performance);
+            view.resume_sampling();
+            assert!(view.performance.is_some());
+            view.pause_sampling();
+        });
+    }
+}

@@ -1,0 +1,92 @@
+[package]
+name = "astrodeck-gpui"
+version = "0.2.7"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[package.metadata.packager]
+product-name = "AstroDeck"
+identifier = "com.astrodeck.gpui"
+description = "AstroDeck native desktop app"
+icons = [
+  "../../src-tauri/icons/32x32.png",
+  "../../src-tauri/icons/128x128.png",
+  "../../src-tauri/icons/icon.icns",
+  "../../src-tauri/icons/icon.ico",
+]
+
+[package.metadata.packager.deb]
+depends = [
+  "libasound2",
+  "libfontconfig1",
+  "libgtk-3-0",
+  "libvulkan1",
+  "libwayland-client0",
+  "libwebkit2gtk-4.1-0",
+  "libxkbcommon0",
+]
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+gpui = "0.2.2"
+chrono = "0.4"
+futures-lite = "2"
+unicode-segmentation = "1"
+dirs = "6"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+tokio-tungstenite = "0.28"
+futures-util = "0.3"
+base64 = "0.22"
+flate2 = "1"
+resvg = "0.45"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sysinfo = "0.36"
+rusqlite = { version = "0.32", features = ["bundled"] }
+url = "2"
+raw-window-handle = "0.6"
+astrodeck-core = { path = "../../crates/astrodeck-core" }
+astrodeck-youtube = { path = "../../crates/astrodeck-youtube" }
+astrodeck-spotify = { path = "../../crates/astrodeck-spotify" }
+fontdue = "0.9.5"
+glow = "0.16"
+glutin = "0.32"
+log = "0.4"
+env_logger = "0.11"
+
+# The interface and the backgrounds are too slow to use without optimization.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[dev-dependencies]
+gpui = { version = "0.2.2", features = ["test-support"] }
+
+[patch.crates-io]
+vergen-gitcl = { path = "../../src-tauri/vendor/vergen-gitcl" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Security", "Win32_Storage_Xps", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_WinRT", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_UI_WindowsAndMessaging", "Devices_Geolocation", "Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams"] }
+wasapi = "0.19"
+rustfft = "6.4"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+wry = { version = "0.55.1", default-features = false, features = ["os-webview"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mpris = "2.1.0"
+wry = { version = "0.55.1", default-features = false, features = ["os-webview"] }
+gtk = "0.18"
+x11rb = "0.13.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+media-remote = "0.3"
