@@ -61,7 +61,12 @@ if (installers.length === 0) {
 }
 
 for (const { name, fullPath } of installers) {
-  copyArtifact(fullPath, `installer-${name}`);
+  // The Mac installer is named after the product, but the app's updater only takes
+  // files with "gpui" in the name, as the Windows and Linux installers have.
+  copyArtifact(
+    fullPath,
+    `installer-${name.replace(/^AstroDeck_/, "astrodeck-gpui_")}`,
+  );
 }
 
 console.log(

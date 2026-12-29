@@ -548,7 +548,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn selects_the_gpui_dmg_alongside_the_tauri_installer() {
-        let gpui = "installer-AstroDeck GPUI_0.2.7_aarch64.dmg";
+        let gpui = "installer-astrodeck-gpui_0.2.7_aarch64.dmg";
         let assets = [asset("installer-AstroDeck_0.2.7_aarch64.dmg"), asset(gpui)];
         assert_eq!(
             pick_installer_asset(&assets).map(|asset| asset.name.as_str()),

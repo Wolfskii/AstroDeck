@@ -115,9 +115,9 @@ const body = [
   "",
   "| Platform | Installers | Portable |",
   "| --- | --- | --- |",
-  "| Windows | `.msi`, NSIS `.exe` setup | standalone `.exe` |",
-  "| Linux | `.deb` | `.AppImage` |",
-  "| macOS | `.dmg` | `.app` bundle |",
+  "| Windows | `.msi` | standalone `.exe` |",
+  "| Linux | `.deb` | standalone program |",
+  "| macOS (Apple silicon) | `.dmg` | standalone program |",
   "",
 ].join("\n");
 

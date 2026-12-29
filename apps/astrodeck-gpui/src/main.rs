@@ -1,5 +1,8 @@
 //! Native GPUI port of AstroDeck.
 
+// Without this, Windows opens a terminal with the app, and closing it ends the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use astrodeck_core::preferences::load_preferences;
 use astrodeck_core::preferences::AppPreferences;
 use astrodeck_core::system_stats::{get_system_stats, SystemSnapshot};
