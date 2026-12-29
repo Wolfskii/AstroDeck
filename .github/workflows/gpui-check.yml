@@ -2,7 +2,10 @@ name: GPUI port checks
 
 on:
   pull_request:
+  # Other branches are checked through their pull request, so nothing runs twice.
   push:
+    branches:
+      - develop
   workflow_dispatch:
 
 permissions:

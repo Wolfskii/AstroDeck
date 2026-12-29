@@ -38,7 +38,10 @@ if (!existsSync(binaryPath)) {
   console.error(`[ci-collect-artifacts] GPUI binary not found: ${binaryPath}`);
   process.exit(1);
 }
-copyArtifact(binaryPath, `portable-${binaryName}`);
+// Linux and macOS name the program alike, and a release holds only one file per name.
+const portableName =
+  platform === "windows" ? binaryName : `${binaryName}-${platform}`;
+copyArtifact(binaryPath, `portable-${portableName}`);
 
 const installers = existsSync(gpuiTargetRoot)
   ? readdirSync(gpuiTargetRoot)
